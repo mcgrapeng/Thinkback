@@ -1,0 +1,222 @@
+"""自建抽取的接线：抽取权归属 + 失败不得静默降级。
+
+三条关键判据：
+
+1. **默认 mem0**：不改变现网行为（抽取质量需真实栈 A/B 评测背书）。
+2. **own 模式真接管**：引擎只做嵌入 + 落库（``infer=False``），抽取结果作为
+   message 逐条写入。
+3. **声明 own 却没给抽取器 ⇒ 构造期报错**：不允许静默回退到 mem0 —— 那会把
+   「自建抽取没接上」伪装成「mem0 抽取正常」。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from thinkback.domain.enums import TaskStatus
+from thinkback.memory.backends import FakeMemoryBackend
+from thinkback.memory.own_extraction import OwnExtractionError, OwnExtractionResult
+from thinkback.memory.repositories import InMemoryMemoryRepository
+from thinkback.memory.schemas import AppendMemoryRequest
+from thinkback.memory.service import MemoryService
+
+
+def _request(round_id: str = "round-own") -> AppendMemoryRequest:
+    return AppendMemoryRequest(
+        request_id=f"req-{round_id}",
+        user_id="user-1",
+        session_id="session-1",
+        round_id=round_id,
+        source_timestamp="2026-12-08T10:00:00Z",
+        messages=[
+            {
+                "role": "user",
+                "content": "我负责 28nm 工艺，良率目标 99.5%",
+                "message_id": f"m-{round_id}",
+                "timestamp": "2026-12-08T10:00:00Z",
+            }
+        ],
+    )
+
+
+class _RecordingBackend(FakeMemoryBackend):
+    """记录每次 add 的 infer 参数 —— 用来证明 own 模式确实关掉了引擎抽取。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.infer_flags: list[bool] = []
+        self.added_contents: list[str] = []
+
+    def add(self, messages: list[dict[str, str]], **kwargs: Any) -> list[dict[str, Any]]:
+        self.infer_flags.append(bool(kwargs.get("infer", True)))
+        for message in messages:
+            self.added_contents.append(str(message.get("content", "")))
+        return super().add(messages, **kwargs)
+
+
+def _extractor_returning(*texts: str):
+    def extract(messages: list[dict[str, Any]], instructions: str) -> OwnExtractionResult:
+        return OwnExtractionResult(candidates=tuple(texts), dropped=0, payload_parsed=True)
+
+    return extract
+
+
+def _extractor_raising(reason: str):
+    def extract(messages: list[dict[str, Any]], instructions: str) -> OwnExtractionResult:
+        raise OwnExtractionError(reason)
+
+    return extract
+
+
+# ---------------------------------------------------------------------------
+# 默认不改变现网行为
+# ---------------------------------------------------------------------------
+
+
+def test_default_extraction_mode_is_mem0() -> None:
+    """默认 mem0 —— 抽取质量需真实栈 A/B 评测背书才切。"""
+    service = MemoryService(repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend())
+
+    assert service.extraction_mode == "mem0"
+
+
+def test_default_mode_delegates_extraction_to_the_engine() -> None:
+    """默认模式下引擎自己做抽取（infer=True）。"""
+    backend = _RecordingBackend()
+    service = MemoryService(repository=InMemoryMemoryRepository(), backend=backend)
+
+    service.append(_request())
+
+    assert backend.infer_flags, "没有调用后端"
+    assert all(backend.infer_flags), "默认模式不该关掉引擎抽取"
+
+
+# ---------------------------------------------------------------------------
+# own 模式：抽取权真接管
+# ---------------------------------------------------------------------------
+
+
+def test_own_mode_turns_off_engine_extraction() -> None:
+    """own 模式必须用 ``infer=False`` —— 否则会双重抽取（多花一次 LLM 且结果混杂）。"""
+    backend = _RecordingBackend()
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=backend,
+        extraction_mode="own",
+        own_extractor=_extractor_returning("用户的工艺节点是 28nm。"),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    service.append(_request())
+
+    assert backend.infer_flags
+    assert not any(backend.infer_flags), "own 模式下引擎不该再做抽取"
+
+
+def test_own_mode_writes_each_extracted_fact_as_its_own_memory() -> None:
+    """抽取结果逐条作为 message 写入 —— infer=False 时 mem0 每条 message 存一条记忆。"""
+    backend = _RecordingBackend()
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=backend,
+        extraction_mode="own",
+        own_extractor=_extractor_returning("用户的工艺节点是 28nm。", "用户的良率目标是 99.5%。"),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    service.append(_request())
+
+    assert "用户的工艺节点是 28nm。" in backend.added_contents
+    assert "用户的良率目标是 99.5%。" in backend.added_contents
+
+
+def test_own_mode_passes_the_assembled_instructions_to_the_extractor() -> None:
+    """指令正文必须传到抽取器 —— 指令是实测调优的，丢了等于抽不出东西。"""
+    seen: dict[str, str] = {}
+
+    def extract(messages: list[dict[str, Any]], instructions: str) -> OwnExtractionResult:
+        seen["instructions"] = instructions
+        return OwnExtractionResult(candidates=("事实",), dropped=0, payload_parsed=True)
+
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=FakeMemoryBackend(),
+        extraction_mode="own",
+        own_extractor=extract,
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    service.append(_request())
+
+    assert seen["instructions"], "抽取器没收到指令"
+    assert "memory" in seen["instructions"], "指令正文不是拼接后的版本"
+
+
+def test_own_mode_with_no_facts_writes_nothing() -> None:
+    """寒暄抽不出事实 ⇒ 不写后端（也不该把原文当事实存进去）。"""
+    backend = _RecordingBackend()
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=backend,
+        extraction_mode="own",
+        own_extractor=_extractor_returning(),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    service.append(_request("round-none"))
+
+    assert backend.added_contents == []
+
+
+# ---------------------------------------------------------------------------
+# 失败不得静默降级
+# ---------------------------------------------------------------------------
+
+
+def test_own_extraction_failure_marks_task_failed() -> None:
+    """抽取失败 ⇒ 任务 FAILED，不得报完成。"""
+    repository = InMemoryMemoryRepository()
+    service = MemoryService(
+        repository=repository,
+        backend=FakeMemoryBackend(),
+        extraction_mode="own",
+        own_extractor=_extractor_raising("llm call failed: RuntimeError"),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    with pytest.raises(OwnExtractionError):
+        service.append(_request())
+
+    task = repository.get_task("memory-extract:round-own")
+    assert task is not None
+    assert task.status is TaskStatus.FAILED, "抽取失败却报了完成"
+
+
+def test_own_extraction_failure_does_not_fall_back_to_raw_storage() -> None:
+    """抽取失败时**不得**把原文存成事实 —— 那会把「没抽出来」伪装成「记住了」。"""
+    backend = _RecordingBackend()
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=backend,
+        extraction_mode="own",
+        own_extractor=_extractor_raising("llm call failed"),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    with pytest.raises(OwnExtractionError):
+        service.append(_request())
+
+    assert backend.added_contents == [], "抽取失败却把原文写进了后端"
+
+
+def test_declaring_own_without_extractor_is_rejected_at_construction() -> None:
+    """声明 own 却没给抽取器 ⇒ 构造期报错，不允许静默回退到 mem0。"""
+    with pytest.raises(ValueError, match="requires own_extractor"):
+        MemoryService(
+            repository=InMemoryMemoryRepository(),
+            backend=FakeMemoryBackend(),
+            extraction_mode="own",
+            own_extractor=None,
+        )
