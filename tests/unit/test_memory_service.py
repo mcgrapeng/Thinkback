@@ -8776,11 +8776,16 @@ def test_recall_does_not_skip_semantic_search_for_slot_query() -> None:
 
 
 def test_recall_keeps_paraphrase_match() -> None:
-    """同义表达不能被词典交集硬过滤掉（User is vegetarian ↔ What should I eat）。"""
+    """同义表达不能被词典交集硬过滤掉（User is vegetarian ↔ What should I eat）。
+
+    ``fixed_memory`` 硬编码了 ``vegetarian``，所以 user 输入必须真的说过它 ——
+    归属门禁（enforce）要求确定值有据，否则这条 fixture 会被判成编造。真实
+    mem0 不会从「饮食偏好」凭空抽出 ``vegetarian``（那是本 fixture 硬编码的）。
+    """
     repository = InMemoryMemoryRepository()
     backend = _CountingSearchBackend(fixed_memory="User is vegetarian.")
     service = MemoryService(repository=repository, backend=backend, l3_write_mode="sync")
-    service.append(make_append(round_id="round-paraphrase", content="饮食偏好"))
+    service.append(make_append(round_id="round-paraphrase", content="I am vegetarian"))
 
     response = service.recall(
         RecallMemoryRequest(

@@ -246,12 +246,34 @@ def test_off_mode_does_not_touch_attribution() -> None:
     assert repository.active_memories("user-1", "thinkback")
 
 
-def test_default_mode_is_shadow() -> None:
-    """默认 shadow —— 接线不改变现网行为，误杀要先被观测到。"""
+def test_default_mode_is_enforce() -> None:
+    """默认 enforce —— 真实栈门禁验证零误杀后切过来的。
+
+    依据（2026-12-08，commit fe99d1f）：半导体语料（MA6000 / 28nm / Neovim）
+    shadow 模式零拒绝；反向注入编造数字被正确拦下。shadow 保留给误杀观测，
+    off 是应急回滚路径。
+    """
     repository = InMemoryMemoryRepository()
     service = MemoryService(repository=repository, backend=FakeMemoryBackend())
 
-    assert service.attribution_mode == "shadow"
+    assert service.attribution_mode == "enforce"
+
+
+def test_default_mode_rejects_fabricated_values() -> None:
+    """默认模式必须真能拦住编造 —— 不只是声明了一个默认值。"""
+    backend = _ScriptedBackend(
+        [{"id": "mem-fabricated", "memory": "用户的产能规划是 1.2 亿颗", "event": "ADD"}]
+    )
+    repository = InMemoryMemoryRepository()
+    service = MemoryService(
+        repository=repository,
+        backend=backend,
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    service.append(_request())
+
+    assert repository.active_memories("user-1", "thinkback") == [], "默认 enforce 没拦住编造"
 
 
 def test_verdict_is_exposed_for_callers() -> None:
