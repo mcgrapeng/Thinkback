@@ -76,6 +76,7 @@ from thinkback.infra.structured_logging import LOGGER_MEMORY
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.l2_refresh import L2BackgroundRefresher
 from thinkback.memory.l3 import L3WriteExecutor
+from thinkback.memory.own_extraction import OwnExtractionResult
 from thinkback.memory.repositories import (
     InMemoryMemoryRepository,
     JournalEntry,
@@ -119,6 +120,12 @@ from thinkback.memory.task_state import is_dead_letter, is_finalized, is_retryab
 # 拼接摘要用的轮次窗口：summarize_rounds 只取最后 10 轮，
 # 这里多留 40 轮余量以容忍被排除（已删除/被取代）的轮次占位。
 SUMMARY_ROUNDS_WINDOW = 50
+
+# 自建抽取的注入形态：``(messages, instructions) -> OwnExtractionResult``。
+# 与 ``l2_summary_composer`` 同口径（可注入的 callable），测试里不需要真 LLM。
+# 放在这里而不是 import 时从 own_extraction 取：service 只依赖这个形状，
+# 不依赖抽取器的实现细节。
+OwnExtractor = Callable[[list[dict[str, Any]], str], OwnExtractionResult]
 
 # 请求 metadata 里的保留键：由 Thinkback 自己解释（类型、分类、来源、
 # 抽取开关等）。其余键视为调用方的自定义业务属性，原样保留。
@@ -288,6 +295,8 @@ class MemoryService:
         verify_l3_writes: bool = True,
         verify_l3_write_retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0),
         attribution_mode: Literal["off", "shadow", "enforce"] = "enforce",
+        extraction_mode: Literal["mem0", "own"] = "mem0",
+        own_extractor: OwnExtractor | None = None,
     ) -> None:
         """初始化记忆服务的核心依赖与运行边界。
 
@@ -319,6 +328,14 @@ class MemoryService:
               默认值由 shadow 切过来，依据是 2026-12-08 真实栈门禁（commit fe99d1f）：
               半导体语料（MA6000 / 28nm / Neovim）零拒绝，反向注入编造数字
               （user 只说「产线正常」、候选编出「良率 99.5%」）被正确拦下。
+          extraction_mode: 谁来做事实抽取。
+            - ``mem0``（默认）：引擎抽取（``infer=True``），现网行为
+            - ``own``：Thinkback 自己调 LLM 抽取，mem0 退化为纯向量存储
+              （``infer=False``）。拿回抽取权才能做归属校验与精确的
+              degraded 归因。**默认不切**：抽取质量需真实栈 A/B 评测背书。
+          own_extractor: ``extraction_mode="own"`` 时必填的抽取入口
+            ``(messages, instructions) -> OwnExtractionResult``。缺它时
+            构造期就报错 —— 不允许「声明了 own 却静默回退到 mem0」。
 
         核心不变量：
         - repository 和 backend 作为依赖，必须提供
@@ -344,6 +361,16 @@ class MemoryService:
         # 事实归属门禁：默认 enforce（2026-12-08 真实栈门禁验证零误杀后切过来）。
         # shadow 保留给误杀观测，应急回滚用 off。
         self.attribution_mode = attribution_mode
+        # 抽取权归属：默认 mem0（不改变现网行为），own 需真实栈 A/B 评测背书。
+        # 声明了 own 却没给抽取器 ⇒ 构造期报错，不允许静默回退（那会把
+        # 「自建抽取没接上」伪装成「mem0 抽取正常」）。
+        if extraction_mode == "own" and own_extractor is None:
+            raise ValueError(
+                "extraction_mode='own' requires own_extractor; "
+                "refusing to silently fall back to mem0 extraction"
+            )
+        self.extraction_mode = extraction_mode
+        self.own_extractor = own_extractor
         # 最近一次 _add_l3_from_messages 的拒记录（append 写进 task.result 用）。
         self._last_attribution_rejected: list[dict[str, Any]] = []
         self.l3_write_mode = l3_write_mode
@@ -4837,6 +4864,57 @@ L2 更新 (缓存失效)
             return events, rejected
         return admitted, rejected
 
+    def _add_with_own_extraction(
+        self,
+        trusted_messages: list[dict[str, str]],
+        *,
+        extraction_prompt: str | None,
+        user_id: str,
+        memory_scope_id: str,
+        l3_metadata: dict[str, Any],
+        expiration_date: str | None,
+        add_log: Any,
+    ) -> list[dict[str, Any]]:
+        """自建抽取后逐条写入后端（``infer=False``）。
+
+        ``infer=False`` 时 mem0 把**每条 message 原样存为一条记忆**并返回 ADD
+        事件（``mem0/memory/main.py`` 的 ``_add_to_vector_store``），所以抽取
+        结果作为 message 传入即可 —— 引擎只负责嵌入 + 落库。
+
+        抽取失败**上抛**（OwnExtractionError），由调用方把任务标 FAILED +
+        ``degradation_reasons`` —— 与既有 L3 写失败同口径。**不静默降级成
+        ``infer=False``**：那会把「没抽出来」伪装成「原样存了一条」，正是
+        P0 修掉的那类静默失败。
+        """
+        extractor = self.own_extractor
+        if extractor is None:  # pragma: no cover - 构造期已拦住
+            raise ValueError("extraction_mode='own' but own_extractor is missing")
+        result = extractor(trusted_messages, extraction_prompt or "")
+        if not result.candidates:
+            add_log.bind(
+                reason="own_extraction_no_candidates",
+                dropped=result.dropped,
+                payload_parsed=result.payload_parsed,
+            ).info("memory l3 add skipped: own extraction found no facts")
+            return []
+        events: list[dict[str, Any]] = []
+        for text in result.candidates:
+            written = self.backend.add(
+                [{"role": "user", "content": text}],
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                metadata=l3_metadata,
+                infer=False,
+                expiration_date=expiration_date,
+            )
+            events.extend(written)
+        add_log.bind(
+            own_candidate_count=len(result.candidates),
+            own_dropped=result.dropped,
+            backend_event_count=len(events),
+        ).info("memory l3 add completed via own extraction")
+        return events
+
     def _add_l3_from_messages(
         self,
         messages: list[dict[str, str]],
@@ -4947,6 +5025,18 @@ L2 更新 (缓存失效)
             events = [dict(event) for event in prefetched_events]
             add_log.bind(reason="prefetched_from_backend", backend_event_count=len(events)).info(
                 "memory l3 add reused existing backend records"
+            )
+        elif self.extraction_mode == "own":
+            # 自建抽取：Thinkback 自己调 LLM，mem0 退化为纯向量存储（infer=False）。
+            # 拿回抽取权才能做归属校验与精确的 degraded 归因。
+            events = self._add_with_own_extraction(
+                trusted_messages,
+                extraction_prompt=extraction_prompt,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                l3_metadata=l3_metadata,
+                expiration_date=expiration_date,
+                add_log=add_log,
             )
         else:
             events = self.backend.add(
