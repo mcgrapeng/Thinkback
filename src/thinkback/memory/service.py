@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from loguru import logger
 
+from thinkback.domain.attribution import resolve_attribution, verify_grounding
 from thinkback.domain.classification import (
     assert_storable,
     resolve_classification,
@@ -286,6 +287,7 @@ class MemoryService:
         task_heartbeat_seconds: float = 60.0,
         verify_l3_writes: bool = True,
         verify_l3_write_retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0),
+        attribution_mode: Literal["off", "shadow", "enforce"] = "shadow",
     ) -> None:
         """初始化记忆服务的核心依赖与运行边界。
 
@@ -309,6 +311,11 @@ class MemoryService:
           verify_l3_write_retry_delays: 回读不可见时的退避秒数。Milvus growing
             segment 的 pk 点查在写入后短窗口内不可见（真实复现，见
             ``Mem0LibraryMemoryBackend.update`` 注释），不重试会把正常写入判成失败。
+          attribution_mode: 事实归属门禁的模式。
+            - ``off``：不调用门禁（应急回滚，零开销）
+            - ``shadow``（默认）：跑一遍但**不拦截**，只记录「会拒掉哪些」——
+              门禁会改变写入行为，而 eval 基线是 1.0 门槛，先观测误杀再切拦截
+            - ``enforce``：拦截未接地的事实（跳过本地索引，不物理删除）
 
         核心不变量：
         - repository 和 backend 作为依赖，必须提供
@@ -331,6 +338,10 @@ class MemoryService:
         # 也不谎报完成。
         self.verify_l3_writes = verify_l3_writes
         self.verify_l3_write_retry_delays = verify_l3_write_retry_delays
+        # 事实归属门禁：默认 shadow —— 接线不改变现网行为，误杀要先被观测到。
+        self.attribution_mode = attribution_mode
+        # 最近一次 _add_l3_from_messages 的拒记录（append 写进 task.result 用）。
+        self._last_attribution_rejected: list[dict[str, Any]] = []
         self.l3_write_mode = l3_write_mode
         # 后台写入期间刷新任务行的间隔：必须显著小于孤儿回收阈值，
         # 否则健康的长任务会被误判成孤儿。
@@ -892,6 +903,10 @@ L2 更新 (缓存失效)
         task.result = {
             "round_id": request.round_id,
             "l3_events": [self._redact_event(event) for event in l3_events],
+            # 归属门禁的拒记录：shadow 模式下是「会拒掉哪些」的观测信号，
+            # enforce 模式下是「为什么这条没进记忆」的对账凭据。缺了它，
+            # 「被拦掉」就伪装成「没抽到」—— 那是新的静默失败。
+            "attribution_rejected": list(self._last_attribution_rejected),
         }
         # S3 (P1a 自动重放): append 终态写走 _mutate_task_with_retry，
         # 跨副本 CAS 冲突时重读快照重放。status=COMPLETED 是幂等转换；
@@ -1186,6 +1201,9 @@ L2 更新 (缓存失效)
         task.result = {
             "round_id": round_id,
             "l3_events": [MemoryService._redact_event(event) for event in l3_events],
+            # 归属门禁的拒记录（shadow 观测 / enforce 对账）。终态写只能在这里：
+            # append 里先写的那份会被本回调覆盖。
+            "attribution_rejected": list(self._last_attribution_rejected),
         }
 
     def _register_pending_l3_cleanup(self, task_id: str | None) -> None:
@@ -4763,6 +4781,58 @@ L2 更新 (缓存失效)
             time.sleep(delay)
         return False
 
+    def _apply_attribution_gate(
+        self,
+        messages: list[dict[str, str]],
+        events: list[dict[str, Any]],
+        add_log: Any,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """归属门禁：返回 (放行的事件, 被拒记录)。
+
+        三种模式（见 ``attribution_mode``）：``off`` 不调用门禁；``shadow``
+        （默认）跑一遍但只记录；``enforce`` 拦下未接地的事实。
+
+        被拒的处理（2026-12-08 裁定）：**跳过本地索引，不物理删除** —— 与现有
+        ``_memory_supported_by_source`` 同口径。召回路径有 ``by_backend_id``
+        白名单，没进本地索引的事实召回不到；擦除路径仍能清掉它。也不进
+        ``degradation_reasons``：``degraded`` 的语义是「服务降级/不完整」，而
+        门禁拒绝是「正确地拦下了编造」，混进去会让调用方误判系统状态。
+
+        必须留痕：否则「被拦掉」伪装成「没抽到」，那是新的静默失败。
+        """
+        if self.attribution_mode == "off":
+            return events, []
+
+        attribution = resolve_attribution(messages)
+        admitted: list[dict[str, Any]] = []
+        rejected: list[dict[str, Any]] = []
+        for event in events:
+            memory_text = str(event.get("memory", ""))
+            verdict = verify_grounding(memory_text, attribution)
+            if verdict.admitted:
+                admitted.append(event)
+                continue
+            rejected.append(
+                {
+                    "backend_memory_id": str(event.get("id", "")),
+                    "reason": verdict.reason,
+                    "rejected_tokens": list(verdict.rejected_tokens),
+                }
+            )
+        if not rejected:
+            return events, []
+
+        add_log.bind(
+            attribution_mode=self.attribution_mode,
+            rejected_count=len(rejected),
+            reasons=sorted({item["reason"] for item in rejected}),
+        ).warning("memory l3 events rejected by attribution gate")
+
+        if self.attribution_mode == "shadow":
+            # shadow：只记录，不改变放行集合 —— 误杀要先被观测到。
+            return events, rejected
+        return admitted, rejected
+
     def _add_l3_from_messages(
         self,
         messages: list[dict[str, str]],
@@ -4908,6 +4978,15 @@ L2 更新 (缓存失效)
                 "memory l3 write verification failed: backend reported success but record is absent"
             )
             raise L3WriteUnverifiedError(unverified_ids)
+        # 事实归属门禁：挡确定值编造，保留工具观测。
+        #
+        # 位置：与写入后回读校验相邻（都是「引擎返回后、索引前」的闸门）。只有
+        # 这里同时拿到**原始三侧消息**与引擎返回的 events —— _index_l3_event_locked
+        # 只收到 l3_metadata（source_text 是 allowed_roles 过滤后的拼接），拿不到
+        # assistant / tool 区分。
+        events, attribution_rejected = self._apply_attribution_gate(messages, events, add_log)
+        # 留给 append 写进 task.result（shadow 观测靠它；enforce 靠它对账）。
+        self._last_attribution_rejected = attribution_rejected
         for event in events:
             self._index_l3_event(
                 event,
