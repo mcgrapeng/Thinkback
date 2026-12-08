@@ -38,3 +38,31 @@ class TaskLockExhaustedError(RuntimeError):
         super().__init__(
             f"task optimistic lock contention exhausted after {attempts} attempts: {task_id}"
         )
+
+
+class L3WriteUnverifiedError(RuntimeError):
+    """L3 写入后回读校验失败：引擎报成功，但记录不在后端。
+
+    静默失败的两种已知形态（2026-12 核实）：
+
+    - mem0ai/mem0#7997：向量库 ``insert`` 失败被 catch 后 return，``add()``
+      仍返回 ``{"event": "ADD"}`` 并写 history 行，而记忆不在集合里。
+    - mem0ai/mem0#8201：实体链接失败只 ``logger.warning``，``add()`` 仍报 ADD。
+
+    为什么必须当成硬错误：Thinkback 的差异化是「诚实失败」（``degraded=true``
+    + ``degradation_reasons``），而这个契约原先只覆盖**抛出的**异常 ——
+    ``_run_l3_write`` 要求 ``backend.add`` 抛 ``RuntimeError`` 才会把任务标
+    FAILED。静默成功走的是 COMPLETED 分支，系统会一边报 ``degraded=false``
+    一边给出一条从未落盘的记忆。
+
+    继承 ``RuntimeError`` 是为了保持 HTTP/gRPC 的消息子串映射兼容
+    （见 ``api/memory.py`` 与 ``rpc/servicer.py``）。
+    """
+
+    def __init__(self, memory_ids: list[str]) -> None:
+        self.memory_ids = list(memory_ids)
+        super().__init__(
+            "l3 write unverified: backend reported success but "
+            f"{len(self.memory_ids)} record(s) are absent from the backend "
+            f"(ids: {', '.join(sorted(self.memory_ids))})"
+        )
