@@ -332,3 +332,4 @@ docs/report/
 # *-full 与 07-integration-* 是 web/take-screenshots*.mjs 的可再生副产物，不进版本库。
 assets/screenshots/*-full.png
 assets/screenshots/07-integration-*.png
+.codegraph
