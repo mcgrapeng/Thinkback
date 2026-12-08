@@ -287,7 +287,7 @@ class MemoryService:
         task_heartbeat_seconds: float = 60.0,
         verify_l3_writes: bool = True,
         verify_l3_write_retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0),
-        attribution_mode: Literal["off", "shadow", "enforce"] = "shadow",
+        attribution_mode: Literal["off", "shadow", "enforce"] = "enforce",
     ) -> None:
         """初始化记忆服务的核心依赖与运行边界。
 
@@ -313,9 +313,12 @@ class MemoryService:
             ``Mem0LibraryMemoryBackend.update`` 注释），不重试会把正常写入判成失败。
           attribution_mode: 事实归属门禁的模式。
             - ``off``：不调用门禁（应急回滚，零开销）
-            - ``shadow``（默认）：跑一遍但**不拦截**，只记录「会拒掉哪些」——
-              门禁会改变写入行为，而 eval 基线是 1.0 门槛，先观测误杀再切拦截
-            - ``enforce``：拦截未接地的事实（跳过本地索引，不物理删除）
+            - ``shadow``：跑一遍但**不拦截**，只记录「会拒掉哪些」——
+              上线前的误杀观测用
+            - ``enforce``（默认）：拦截未接地的事实（跳过本地索引，不物理删除）。
+              默认值由 shadow 切过来，依据是 2026-12-08 真实栈门禁（commit fe99d1f）：
+              半导体语料（MA6000 / 28nm / Neovim）零拒绝，反向注入编造数字
+              （user 只说「产线正常」、候选编出「良率 99.5%」）被正确拦下。
 
         核心不变量：
         - repository 和 backend 作为依赖，必须提供
@@ -338,7 +341,8 @@ class MemoryService:
         # 也不谎报完成。
         self.verify_l3_writes = verify_l3_writes
         self.verify_l3_write_retry_delays = verify_l3_write_retry_delays
-        # 事实归属门禁：默认 shadow —— 接线不改变现网行为，误杀要先被观测到。
+        # 事实归属门禁：默认 enforce（2026-12-08 真实栈门禁验证零误杀后切过来）。
+        # shadow 保留给误杀观测，应急回滚用 off。
         self.attribution_mode = attribution_mode
         # 最近一次 _add_l3_from_messages 的拒记录（append 写进 task.result 用）。
         self._last_attribution_rejected: list[dict[str, Any]] = []
