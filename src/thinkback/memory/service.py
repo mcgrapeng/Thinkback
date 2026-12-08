@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
@@ -25,7 +26,11 @@ from thinkback.domain.classification import (
     strictest_classification,
 )
 from thinkback.domain.entities import memory_is_expired
-from thinkback.domain.errors import TaskLockExhaustedError, TaskStaleWriteError
+from thinkback.domain.errors import (
+    L3WriteUnverifiedError,
+    TaskLockExhaustedError,
+    TaskStaleWriteError,
+)
 from thinkback.domain.memory_types import (
     MemoryTypeRegistry,
     MemoryTypeSpec,
@@ -279,6 +284,8 @@ class MemoryService:
         l2_refresh_interval_rounds: int = 5,
         decay_sweeper: MemoryDecaySweeper | None = None,
         task_heartbeat_seconds: float = 60.0,
+        verify_l3_writes: bool = True,
+        verify_l3_write_retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0),
     ) -> None:
         """初始化记忆服务的核心依赖与运行边界。
 
@@ -296,6 +303,12 @@ class MemoryService:
           l2_summary_composer: L2 LLM 综合摘要合成器；None = L2 保持拼接降级（V1 行为）
           l2_refresh_interval_rounds: L2 去抖间隔（每作用域累计 N 个 append 触发刷新）
           decay_sweeper: 遗忘 decay 清扫器；None = 不启用（默认，V1 行为）
+          verify_l3_writes: 写入后回读校验（默认开）。挡的是引擎**静默失败**：
+            mem0ai/mem0#7997（写失败仍返回 ADD）、#8201（实体链接失败被吞）。
+            关掉它等于恢复「引擎报成功就信」的行为。
+          verify_l3_write_retry_delays: 回读不可见时的退避秒数。Milvus growing
+            segment 的 pk 点查在写入后短窗口内不可见（真实复现，见
+            ``Mem0LibraryMemoryBackend.update`` 注释），不重试会把正常写入判成失败。
 
         核心不变量：
         - repository 和 backend 作为依赖，必须提供
@@ -313,6 +326,11 @@ class MemoryService:
         # 后续如需热读缓存，加在仓库层（SQLite materialized view 或专用 KV），
         # 不放服务层。
         self.mem0_infer_facts = mem0_infer_facts
+        # 写入后回读校验（P0）：引擎谎报成功时不得把未落盘的记忆当事实。
+        # 口径与擦除复核 ``_present_backend_ids`` 同源 —— 宁可任务失败重试，
+        # 也不谎报完成。
+        self.verify_l3_writes = verify_l3_writes
+        self.verify_l3_write_retry_delays = verify_l3_write_retry_delays
         self.l3_write_mode = l3_write_mode
         # 后台写入期间刷新任务行的间隔：必须显著小于孤儿回收阈值，
         # 否则健康的长任务会被误判成孤儿。
@@ -4672,6 +4690,79 @@ L2 更新 (缓存失效)
     def _context_terms(text: str) -> set[str]:
         return context_terms(text)
 
+    def _unverified_l3_write_ids(self, events: list[dict[str, Any]]) -> list[str]:
+        """回读校验：返回引擎报成功但后端查不到的 memory_id。
+
+        三条分支必须分开（判错的代价是双向的）：
+
+        - **点查抛异常**（后端不可达）⇒ 无法确认，**不判失败**。把网络抖动
+          当成写入失败会制造新的假失败（与 ``_present_backend_ids`` 相反：
+          那里是「查不到就按还在」，因为擦除的谎报代价更高）。
+        - **点查重试后仍 None** ⇒ 确认未落盘（mem0 #7997 / #8201），判失败。
+        - **backend 没有 ``get``** ⇒ 跳过校验。协议未强制它，现有测试里有
+          17 处 mock 只实现 ``add``（实测），用 ``getattr`` 防御而不是让
+          整片测试基线崩掉。
+
+        合成 ID（``local-p0:`` 前缀）不参与校验：它们是 Thinkback 自己合成的，
+        后端没有对应行，拿去点查会恒返回 None，把正常写入判成失败。判据与
+        二次遮罩回滚共用 ``_is_backend_managed_memory_id``。
+
+        **只校验 ``ADD`` 事件**（2026-12 修正）：引擎一次 ``add`` 返回的事件流
+        里可能混着 ``DELETE`` / ``UPDATE`` ——
+
+        - ``DELETE`` 的目标本就不该在后端（引擎刚把它删了），拿它点查恒 None，
+          会把一次正常的「引擎判定旧事实不成立」判成写入失败。
+        - ``UPDATE`` 走的是后端自己的 update 路径（已有 not-found 退避重试），
+          不是本次 ``add`` 落的新行。
+        """
+        if not self.verify_l3_writes:
+            return []
+        getter = getattr(self.backend, "get", None)
+        if not callable(getter):
+            # 老式 backend / 测试 mock 未实现 get：跳过而不是 AttributeError。
+            return []
+        unverified: list[str] = []
+        for event in events:
+            if str(event.get("event", "")).upper() != "ADD":
+                continue
+            memory_id = str(event.get("id", ""))
+            if not self._is_backend_managed_memory_id(memory_id):
+                continue
+            if self._backend_record_present(getter, memory_id):
+                continue
+            unverified.append(memory_id)
+        return unverified
+
+    def _backend_record_present(self, getter: Any, memory_id: str) -> bool:
+        """回读一条记录；不可达/异常一律按「已落盘」处理（不制造假失败）。
+
+        退避重试是必须的：Milvus growing segment 的 pk 点查在写入后短窗口内
+        不可见（真实 Milvus 上复现，见 ``Mem0LibraryMemoryBackend.update``
+        的注释）—— 不重试会把正常写入判成失败。
+        """
+        delays = (*self.verify_l3_write_retry_delays, None)
+        for attempt, delay in enumerate(delays):
+            try:
+                found = getter(memory_id)
+            except Exception as exc:  # noqa: BLE001 - 查不到不等于没写入
+                logger.bind(
+                    memory_id=memory_id,
+                    error_type=type(exc).__name__,
+                    attempt=attempt,
+                ).warning("l3 write verification lookup failed; treating as present")
+                return True
+            if found:
+                return True
+            if delay is None:
+                return False
+            logger.bind(
+                memory_id=memory_id,
+                attempt=attempt,
+                delay_seconds=delay,
+            ).debug("l3 write verification target not visible yet; retrying")
+            time.sleep(delay)
+        return False
+
     def _add_l3_from_messages(
         self,
         messages: list[dict[str, str]],
@@ -4805,6 +4896,18 @@ L2 更新 (缓存失效)
                 "memory l3 add skipped"
             )
             return [{"event": "SKIP", "reason": "source_ref_excluded"}]
+        # 写入后回读校验（P0）：引擎报 ADD 不等于真落库（mem0ai/mem0#7997 / #8201）。
+        # 放在遮罩回滚之后、索引循环之前 —— 未落盘的事件不得进本地索引，否则
+        # recall 的 by_backend_id 白名单会放行一条后端不存在的记忆。
+        unverified_ids = self._unverified_l3_write_ids(events)
+        if unverified_ids:
+            add_log.bind(
+                unverified_count=len(unverified_ids),
+                unverified_ids=sorted(unverified_ids),
+            ).error(
+                "memory l3 write verification failed: backend reported success but record is absent"
+            )
+            raise L3WriteUnverifiedError(unverified_ids)
         for event in events:
             self._index_l3_event(
                 event,
