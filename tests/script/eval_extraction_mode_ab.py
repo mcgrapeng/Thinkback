@@ -63,6 +63,7 @@ from thinkback.api.dependencies import get_memory_backend  # noqa: E402
 from thinkback.domain.prompts import DEFAULT_EXTRACTION_INSTRUCTIONS  # noqa: E402
 from thinkback.infra.config import get_settings  # noqa: E402
 from thinkback.infra.llm import OpenAICompatibleLLMClient  # noqa: E402
+from thinkback.infra.milvus_collection import eval_settings  # noqa: E402
 from thinkback.memory.own_extraction import extract_with_own_llm  # noqa: E402
 
 
@@ -210,7 +211,9 @@ def main() -> int:
         print("语料为空", file=sys.stderr)
         return 2
 
-    settings = get_settings()
+    # 集合必须指向评测集合：评测数据落进生产集合会污染 ADR-0007 的「新旧行数
+    # 一致」回滚判据（与 eval_prompt_ab.py 同口径）。
+    settings = eval_settings(get_settings())
     backend = get_memory_backend(settings)
     # mem0 原生客户端：与 eval_prompt_ab 同口径，测的就是引擎自己的抽取能力。
     client = backend.memory_client
