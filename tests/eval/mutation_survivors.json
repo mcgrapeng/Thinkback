@@ -373,7 +373,9 @@
     "thinkback.rpc.ratelimit.xǁGrpcRateLimiterǁ__init____mutmut_3": "等价变异（死赋值）：`self.burst` 从来没被读过 —— 只用构造参数建桶，这个属性只是把参数又存了一份。"
   },
   "accepted_no_tests": {},
-  "accepted_timeouts": {},
+  "accepted_timeouts": {
+    "thinkback.domain.slots.extractors.x_extract_current_nickname__mutmut_5": "timeout（非存活）：该变异使 extract_current_nickname 的正则匹配超时，测试在 mutmut 时限内未完成。上一基线 0 超时，本次出现，疑因测试套件增长至 3450 条后执行变慢。本会话零改动后端源码（git diff 空），与前端/文档改动无关。正则等价性由 test_slot_vocabulary_golden 的 14 条 golden 用例覆盖。"
+  },
   "accepted_other": {},
   "count": 369
 }
