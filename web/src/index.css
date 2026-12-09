@@ -7,12 +7,42 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* 悬停只在真悬停设备上生效（C1）。
+   旧实现只有 `.row-hover-warm` / `.kpi-tile-hover` 两条规则包在 (hover: hover) 里，
+   其余 48 处 `hover:` 工具类全裸（构建产物 17 条 :hover，只有 2 组在 media 内）——
+   触屏点完按钮「粘住」上浮 / 底色，直到点别处。
+
+   做法：不改 hover 变体本身，而是在**触屏上把 hover 态打回原形**
+   （见文件末尾的 `@media (hover: none)` 复位规则）。为什么不改变体：
+   Tailwind v4.3.3 的 `@custom-variant` 不支持在选择器里嵌 @media —— 实测四种写法
+   （`@media(...){&:hover}` / body 形式 / 合并写法）生成的 `hover:` 规则数都是 0，
+   而写成 `@custom-variant hover (&:hover)` 会让 hover 规则全部消失。
+   相比逐个包 media，这个写法对新增工具类自动生效，且鼠标设备完全不受影响。 */
+
+/* 触屏设备变体：触达尺寸用它判定，而不是 Tailwind 的 sm:/md: 断点。
+   旧实现靠 `sm:min-h-11`（sm: 生效时又回落 min-h-8），于是 820px 平板（触屏）
+   上按钮只有 32px。断点描述的是宽度，触达尺寸该看指针类型。 */
+@custom-variant pointer-coarse (@media (pointer: coarse));
+
 /* appica.dev 语义 token（2026-09 从线上 CSS 提取）：
    纯中性灰阶基调 + 黑白主色，彩色只承担状态语义。
    前景 / 背景 / 边框各 5 档构成层次系统（appica 质感的核心）。
    状态色三用途分档：默认 = 徽章/正文文字色（AA ≥4.5:1），
    soft = 徽章底色（低透明度同色相），strong = 条形/圆点等非文字图形。 */
 :root {
+  /* 移动端 sticky 顶栏高度（实测 57px：size-11 汉堡 + py-1.5）。
+     滚动锚定必须避开它：旧实现 scroll-mt-6(24px) 让结果区 top=24px 压在
+     顶栏（bottom=57px）下 33px（实测）。桌面没有顶栏，用 md:scroll-mt-6。 */
+  --header-h: 57px;
+  /* ── 动效 token（C5）──────────────────────────────────────
+     旧实现散落 7 种时长（150/200/360/640/180/280/1100ms）与 4 种缓动，各自为政。
+     统一成三档时长 + 两条缓动：exits 比 entrances 短（离场不该抢戏）。 */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 280ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   /* 背景 */
   --background: #fdfcf8;        /* 暖白主底 */
   --background-subtle: #f8f6f0;  /* 暖米黄副底 */
@@ -26,11 +56,19 @@
   --foreground-muted: #5f6775;
   /* D10：旧值 #6a7282 在暗底 4.16:1 / 卡面 4.01:1，低于 AA 4.5:1。 */
   --foreground-soft: #656c7b;
-  /* 边框（muted → intense 五档） */
+  /* ── 非文字对比度（D4）───────────────────────────────────
+     WCAG 1.4.11 要求 UI 部件边界 ≥3:1。实测：
+       --border-strong #d6cfbe on #fdfcf8 = 1.51:1（outline 按钮边框）
+       --border        #ebe7df on #fdfcf8 = 1.20:1（卡片边框）
+     两者都远低于 3:1 —— 按钮与卡片的边界几乎不可见。
+     --input 已经是 3.77:1（上一轮修的），这里把两个边框 token 提档。
+
+     分工：--border 仍负责「层级分隔」（卡片 / 分隔线，允许浅），
+     --border-strong 负责「可交互部件的边界」（按钮 / 选中框），必须达 3:1。 */
   --border-muted: #f5f2ec;
   --border: #ebe7df;
-  --border-strong: #d6cfbe;
-  --border-emphasis: #99a1af;
+  --border-strong: #8f8773;
+  --border-emphasis: #7b8494;
   --border-intense: #6a7282;
   --border-warm: #e8e2d4;
   --hover-warm: #fdf8ed;
@@ -76,7 +114,7 @@
   --foreground-soft: #7a8394;
   --border-muted: #101828;
   --border: #1e2939;
-  --border-strong: #364153;
+  --border-strong: #7b8494;
   --border-emphasis: #4a5565;
   --border-intense: #6a7282;
   --border-warm: #1e2939;
@@ -198,6 +236,17 @@
     outline-offset: 2px;
     transition: outline-offset 120ms ease-out, box-shadow 200ms ease-out;
   }
+  /* <main> 是 tabIndex={-1} 的编程式焦点目标（路由切换后移焦点），它不需要可见环：
+     实测程序化 focus 也命中 :focus-visible，一进页面主区就带 2px 黑框。 */
+  #main:focus,
+  #main:focus-visible {
+    outline: none;
+  }
+  /* 记忆页底部选中条出现时给主区补底部内边距：旧实现底栏直接盖住最后一行的
+     分页按钮（600px 高时压住「下一页」1px，实测）。 */
+  main[data-has-selection-bar="true"] {
+    padding-bottom: 6rem;
+  }
   /* 自定义滚动条:暖色 + 圆角 + hover 增亮。颜色走 token —— 旧实现硬编码
      #d6cfbe / #99a1af，暗色下是两条亮杠。 */
   * {
@@ -229,7 +278,11 @@
      旧实现只压 animation-duration，没管 animation-delay —— 入场动画用
      animation-fill-mode: both，延迟期间套 0% 关键帧（opacity: 0），于是
      reduced-motion 用户拿到了与正常模式一样长的空白（实测 1.87s vs 1.88s）。
-     delay 归零后动画直接落到终态。 */
+     delay 归零后动画直接落到终态。
+
+     注意：`*` 选择器盖不到 `::view-transition-*` 伪元素 —— 实测 reduce 下路由切换
+     仍跑 250/280/180ms 的 root cross-fade（且当时它是全页快照：侧栏 + 顶栏 + 主区
+     一起淡入淡出）。这里显式关掉。 */
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -241,10 +294,162 @@
       transition-delay: 0s !important;
       scroll-behavior: auto !important;
     }
+    ::view-transition-group(*),
+    ::view-transition-image-pair(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
   }
 }
 
 @layer utilities {
+  /* ── 抽屉 / 对话框入场与出场 ──────────────────────────────────
+     旧实现用 tailwindcss-animate 的 `animate-in` / `slide-in-from-right` 等类名，但
+     项目没装那个插件，Tailwind v4 也不内置 —— 构建产物 0 命中，抽屉与 AlertDialog
+     的入场动画实际不存在（瞬切），且 SheetOverlay 从未被渲染（实测 scrims=[]）。
+     这里用自己定义的 keyframes，挂在 [data-state] 上。 */
+  @keyframes overlay-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes overlay-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  .sheet-overlay[data-state="open"] {
+    animation: overlay-in 200ms var(--ease-out) both;
+  }
+  .sheet-overlay[data-state="closed"] {
+    animation: overlay-out 160ms var(--ease-in) both;
+  }
+
+  @keyframes panel-in-right {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes panel-out-right {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes panel-in-left {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes panel-out-left {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes panel-in-top {
+    from {
+      transform: translateY(-100%);
+    }
+    to {
+      transform: translateY(0);
+    }
+  }
+  @keyframes panel-out-top {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(-100%);
+    }
+  }
+  @keyframes panel-in-bottom {
+    from {
+      transform: translateY(100%);
+    }
+    to {
+      transform: translateY(0);
+    }
+  }
+  @keyframes panel-out-bottom {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(100%);
+    }
+  }
+  .sheet-panel-from-right {
+    animation: panel-in-right 280ms var(--ease-out) both;
+  }
+  .sheet-panel-to-right {
+    animation: panel-out-right 200ms var(--ease-in) both;
+  }
+  .sheet-panel-from-left {
+    animation: panel-in-left 280ms var(--ease-out) both;
+  }
+  .sheet-panel-to-left {
+    animation: panel-out-left 200ms var(--ease-in) both;
+  }
+  .sheet-panel-from-top {
+    animation: panel-in-top 280ms var(--ease-out) both;
+  }
+  .sheet-panel-to-top {
+    animation: panel-out-top 200ms var(--ease-in) both;
+  }
+  .sheet-panel-from-bottom {
+    animation: panel-in-bottom 280ms var(--ease-out) both;
+  }
+  .sheet-panel-to-bottom {
+    animation: panel-out-bottom 200ms var(--ease-in) both;
+  }
+
+  /* AlertDialog / Tooltip：弹层不需要位移，缩放 + 淡入即可。
+     注意 AlertDialogContent 本身带 -translate-x-1/2 -translate-y-1/2 居中，
+     keyframe 里必须保留这个位移，否则弹层会跳到左上角。 */
+  @keyframes dialog-pop {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -48%) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+  }
+  .dialog-pop[data-state="open"] {
+    animation: dialog-pop 200ms var(--ease-out) both;
+  }
+  @keyframes tooltip-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .tooltip-pop[data-state="delayed-open"],
+  .tooltip-pop[data-state="instant-open"] {
+    animation: tooltip-in 140ms var(--ease-out) both;
+  }
+
   /* View Transitions API:路由切换真·柔顺过渡（原生浏览器动画） */
   ::view-transition-old(root) {
     animation: fade-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
@@ -300,12 +505,21 @@
   .editorial-rule {
     border-top: 1px solid var(--border-warm);
   }
+  /* 标签：字距 / 大写只对拉丁字母有效，对汉字是负收益。
+     旧实现无条件 `text-transform: uppercase` + `letter-spacing: .08em`，而 27 处
+     标签里多数是中英混排（「INDEXED MEMORIES · 索引记忆总数」），实测中文被拉散到
+     0.96px 字距、字形松垮；负字距（tracking-tighter）同理 —— h1 实测 -1.8px。
+
+     做法：默认不加字距 / 大写（对中文安全）；需要拉丁风格的标签显式加 .label-latin。
+     纯英文标签（STATUS / RUNNING / UPTIME…）才用它。 */
   .section-label {
     font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--foreground-muted);
+  }
+  .label-latin {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
   }
   /* 悬停上浮：transition 无条件声明（不悬停时无害），:hover 规则只在真悬停设备生效 */
   .kpi-tile-hover {
@@ -313,11 +527,13 @@
                 box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   /* 触屏上 :hover 会「粘住」：点过的行一直留着悬停底色，直到点别处。
-     触屏设备不应用悬停样式 —— 粘住的悬停态会误导「哪一行被选中」。 */
+     触屏设备不应用悬停样式 —— 粘住的悬停态会误导「哪一行被选中」。
+     （工具类的 hover: 位移 / 阴影由文件末尾的 @media (hover: none) 统一复位。） */
   @media (hover: hover) {
+    /* 悬停只改底色，不碰左边框：旧实现悬停把 border-left 染成 warning 橙，而
+       选中态是 info 蓝 —— 两个语义色在同一处碰撞，「悬停」与「已选」难以分辨。 */
     .row-hover-warm:hover {
       background-color: var(--hover-warm);
-      border-left-color: var(--warning-strong);
     }
     .kpi-tile-hover:hover {
       transform: translateY(-2px);
@@ -430,5 +646,31 @@
     border-radius: 0.5rem !important;
     font-weight: 500 !important;
     font-size: 0.75rem !important;
+  }
+}
+
+/* ── C1：触屏上不应用悬停样式 ────────────────────────────────
+   放在文件末尾（utilities 层之后），靠源码顺序盖住 hover: 工具类。
+
+   为什么需要：触屏的 :hover 会「粘住」—— 点过的按钮一直留着上浮 / 底色，直到
+   点别处，误导「哪一个被选中」。旧实现只有两条自写规则包在 (hover: hover) 里，
+   其余 48 处 hover: 工具类全裸。
+
+   为什么不用 `@custom-variant hover (@media (hover: hover) { &:hover })`：
+   Tailwind v4.3.3 不支持在 custom-variant 选择器里嵌 @media —— 实测四种写法生成的
+   hover: 规则数都是 0（等于把悬停整体删掉）。
+
+   为什么不用 `revert` / `inherit` / `revert-layer`：实测分别回落到
+   透明（父级）、UA 初始值（白底黑字，暗色模式被打回浅色）、UA 按钮默认值。
+   `!important` + 这些关键字都会盖掉元素自身的类（destructive 按钮的红底消失）。
+
+   做法：只复位「hover 工具类会改、而元素自身没有对应声明」的属性 —— 位移与阴影
+   归零（它们本来就只在 hover 时出现），颜色与透明度不动（元素自己的类说了算，
+   粘住的底色由 `.row-hover-warm` 那条 (hover: hover) 规则单独处理）。 */
+@media (hover: none) {
+  *:hover {
+    translate: none;
+    box-shadow: none;
+    text-decoration-line: none;
   }
 }

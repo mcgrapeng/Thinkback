@@ -12,16 +12,18 @@ const SheetOverlay = React.forwardRef<
   React.ComponentRef<typeof SheetPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof SheetPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
-  <SheetPrimitive.Portal>
-    <SheetPrimitive.Overlay
-      className={cn(
-        "fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out",
-        className,
-      )}
-      {...props}
-      ref={ref}
-    />
-  </SheetPrimitive.Portal>
+  <SheetPrimitive.Overlay
+    className={cn(
+      // 旧实现用 `data-[state=open]:animate-in` 等类名，但项目没装
+      // tailwindcss-animate / tw-animate-css，Tailwind v4 也不内置它们 —— 构建产物
+      // 里 0 命中，遮罩与面板的入场 / 出场动画实际不存在（瞬切）。
+      // 改用 index.css 里自己定义的 keyframes（.sheet-overlay / .sheet-panel）。
+      "sheet-overlay fixed inset-0 z-50 bg-black/60",
+      className,
+    )}
+    {...props}
+    ref={ref}
+  />
 ));
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
@@ -30,18 +32,21 @@ const SheetContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content> & { side?: "top" | "bottom" | "left" | "right" }
 >(({ side = "right", className, children, ...props }, ref) => (
   <SheetPortal>
+    {/* 旧实现定义了 SheetOverlay 但从未渲染：实测打开详情抽屉 / 移动导航时
+        scrims=[]，面板直接浮在内容上，没有遮罩。 */}
+    <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out data-[state=closed]:duration-200 data-[state=open]:duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out",
+        "sheet-panel fixed z-50 flex flex-col gap-4 bg-background shadow-lg",
         side === "right" &&
-          "inset-y-0 right-0 h-full w-full rounded-l-3xl border-l border-border bg-background p-8 data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-[480px]",
+          "inset-y-0 right-0 h-full w-full rounded-l-3xl border-l border-border bg-background p-8 sm:max-w-[480px] data-[state=open]:sheet-panel-from-right data-[state=closed]:sheet-panel-to-right",
         side === "left" &&
-          "inset-y-0 left-0 h-full w-full rounded-r-3xl border-r border-border bg-background p-8 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-[480px]",
+          "inset-y-0 left-0 h-full w-full rounded-r-3xl border-r border-border bg-background p-8 sm:max-w-[480px] data-[state=open]:sheet-panel-from-left data-[state=closed]:sheet-panel-to-left",
         side === "top" &&
-          "inset-x-0 top-0 rounded-b-3xl border-b border-border bg-background p-8 data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
+          "inset-x-0 top-0 rounded-b-3xl border-b border-border bg-background p-8 data-[state=open]:sheet-panel-from-top data-[state=closed]:sheet-panel-to-top",
         side === "bottom" &&
-          "inset-x-0 bottom-0 rounded-t-3xl border-t border-border bg-background p-8 data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+          "inset-x-0 bottom-0 rounded-t-3xl border-t border-border bg-background p-8 data-[state=open]:sheet-panel-from-bottom data-[state=closed]:sheet-panel-to-bottom",
         className,
       )}
       {...props}

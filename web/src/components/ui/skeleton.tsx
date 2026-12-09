@@ -15,6 +15,23 @@ function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
 
 const LINE_WIDTHS = ["w-full", "w-[85%]", "w-[70%]", "w-[55%]", "w-[40%]", "w-[92%]", "w-[65%]"];
 
+/**
+ * 间距的显式映射。
+ *
+ * 旧实现用模板字符串动态拼类名 —— Tailwind 扫源码时看不到拼接结果，只能靠别的
+ * 地方恰好用到才生成对应规则，实测超出 1..4 的取值会静默解析成 `normal`（没有
+ * 任何报错，间距直接消失）。写成映射表让类名是字面量，Tailwind 扫得到。
+ *
+ * 注意：注释里不要写具体类名字面量 —— Tailwind 会扫源码文本，注释里的类名也会
+ * 被生成成无用规则。
+ */
+const GAP_CLASSES = {
+  1: "gap-1",
+  2: "gap-2",
+  3: "gap-3",
+  4: "gap-4",
+} as const;
+
 function SkeletonLines({
   count = 3,
   gap = 2,
@@ -29,7 +46,7 @@ function SkeletonLines({
   return (
     <div
       aria-hidden="true"
-      className={cn(`flex flex-col gap-${gap}`, className)}
+      className={cn("flex flex-col", GAP_CLASSES[gap], className)}
     >
       {Array.from({ length: count }).map((_, i) => {
         const w = LINE_WIDTHS[i % LINE_WIDTHS.length]!;

@@ -71,10 +71,10 @@ export function FormField({
 
 export const OPERATION_KIND_META: Record<
   "delete" | "update" | "rebuild",
-  { icon: typeof Trash2; label: string; tone: "error" | "info" | "violet" }
+  { icon: typeof Trash2; label: string; tone: "error" | "info" | "neutral" }
 > = {
   delete: { icon: Trash2, label: "DELETE", tone: "error" },
   update: { icon: Wrench, label: "UPDATE", tone: "info" },
-  rebuild: { icon: RefreshCw, label: "REBUILD", tone: "violet" },
+  rebuild: { icon: RefreshCw, label: "REBUILD", tone: "neutral" },
 };
 
