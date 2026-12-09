@@ -2,8 +2,8 @@
  *
  * 分组 key-value + 敏感值脱敏 + 搜索;含 secret 标记(URL/TOKEN/KEY/PASSWORD/SECRET 关键词)。 */
 
-import { useMemo, useState } from "react";
-import { useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, Check, Lock, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { useConfig } from "@/api/queries";
@@ -16,6 +16,8 @@ import { EmptyState } from "@/components/empty-state";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { copyText, copyFailureMessage } from "@/lib/clipboard";
+import { useDocumentTitle } from "@/lib/document-title";
 
 const GROUP_LABELS: Record<string, string> = {
   app: "应用标识",
@@ -103,12 +105,18 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
   return (
     <button
       type="button"
-      className="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-xs text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
+      // 旧实现只有 20px 高（实测），远低于 44px 触达指引。用 min-h-11 扩热区，
+      // 负 margin 抵消占位不撑开行高。
+      className="-my-2 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md px-1.5 font-mono text-xs text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
       title={`${text}（点击复制）`}
       // title 不能当唯一可访问名称（axe: label-title-only）。给读屏一个真名字。
       aria-label={`复制${label ? ` ${label}` : ""}的值 ${text}`}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
+        void copyText(text).then((outcome) => {
+          if (outcome !== "copied") {
+            toast.error(copyFailureMessage(outcome));
+            return;
+          }
           setCopied(true);
           toast.success(label ? `已复制 ${label}` : "已复制");
           setTimeout(() => setCopied(false), 1500);
@@ -126,9 +134,20 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
 }
 
 export function ConfigPage() {
-  const search = useSearch({ from: "/config" }) as { q?: string };
-  const { data, isPending, isError } = useConfig();
-  const [searchInput, setSearchInput] = useState(search.q ?? "");
+  useDocumentTitle("系统配置");
+  const navigate = useNavigate({ from: "/config" });
+  const search = useSearch({ from: "/config" });
+  const { data, isPending, isError, error, refetch } = useConfig();
+  const [searchInput, setSearchInput] = useState(search.q);
+
+  // q 同步 URL（可深链 / 刷新保持）。旧实现不写 URL：搜「数据库」后 URL 仍是 ?q=
+  // （实测），刷新即丢搜索词。
+  const lastUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastUrlRef.current === searchInput) return;
+    lastUrlRef.current = searchInput;
+    void navigate({ search: { q: searchInput }, replace: true, resetScroll: false });
+  }, [searchInput, navigate]);
 
   const groups = useMemo(() => {
     if (!data) return [];
@@ -204,7 +223,8 @@ export function ConfigPage() {
           icon={AlertTriangle}
           title="无法加载配置"
           description="请确认后端服务可达。"
-          action={{ label: "重试", onClick: () => window.location.reload() }}
+          detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
+          action={{ label: "重试", onClick: () => void refetch() }}
         />
       ) : isPending ? (
         <div aria-busy="true" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -244,14 +264,19 @@ export function ConfigPage() {
                         <span className="truncate">{field.name}</span>
                         {field.secret ? (
                           <Tooltip>
+                            {/* 旧实现的 TooltipTrigger 包的是 <span>（实测 tabindex=null），
+                                键盘与触屏拿不到说明。改成真 button + 44px 热区。 */}
                             <TooltipTrigger asChild>
-                              <span
-                                aria-label="敏感字段"
-                                className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-[0.625rem] font-medium text-warning"
+                              <button
+                                type="button"
+                                aria-label={`敏感字段 ${field.name}:值已脱敏,不回明文`}
+                                className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-warning focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
                               >
-                                <Lock aria-hidden="true" className="size-2.5" />
-                                SECRET
-                              </span>
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-[0.625rem] font-medium text-warning">
+                                  <Lock aria-hidden="true" className="size-2.5" />
+                                  SECRET
+                                </span>
+                              </button>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-xs">
                               敏感字段:值已脱敏,不回明文。

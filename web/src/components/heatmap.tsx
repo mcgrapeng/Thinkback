@@ -1,7 +1,7 @@
 /** 热力图:60 格 5×12 网格,每格颜色深浅代表数值大小,悬停 tooltip。
  * 用于总览 5min 吞吐可视化。底部带色带图例 + 时间轴标注。 */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export function Heatmap({
@@ -24,6 +24,7 @@ export function Heatmap({
   showLegend?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const summaryId = useId();
   // 后端可能不返回 timeline（真实 metrics.snapshot() 只有 count / per_minute）。
   // 缺字段必须降级到 emptyHint，不能抛错 —— 抛错会被路由级 CatchBoundary 吃掉整个外壳。
   const flat = (data ?? []).slice(0, rows * cols);
@@ -35,11 +36,19 @@ export function Heatmap({
       </div>
     );
   }
+  // 读屏 / 键盘拿到的数值摘要：旧实现整个热力图是一个 role="img" + 一句 label，
+  // 60 格的数值只能靠鼠标 hover（实测 cell 无 tabindex / title / 文本），触屏与键盘
+  // 完全拿不到数据。
+  const summary = flat
+    .map((value, index) => `${index + 1}:${value}`)
+    .join(" ");
   return (
     <div className={cn("space-y-1.5", className)}>
       <div
         role="img"
         aria-label={ariaLabel}
+        // 数值摘要挂在 aria-describedby 上，读屏在报完标签后能读到具体数值。
+        aria-describedby={summaryId}
         className="grid gap-1"
         style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
         onMouseLeave={() => setHover(null)}
@@ -67,6 +76,10 @@ export function Heatmap({
           );
         })}
       </div>
+      {/* 数值摘要（读屏可读；键 / 触屏拿不到 hover 的数值）。 */}
+      <p id={summaryId} className="sr-only">
+        每格次数（从旧到新）：{summary}
+      </p>
       {/* 图例:色带 + 少→多 + 时间轴 */}
       {showLegend ? (
         <div className="flex items-center gap-2 text-[0.625rem] text-foreground-soft">
@@ -84,11 +97,13 @@ export function Heatmap({
           <span className="ml-auto tabular-nums">-5min ← 现在</span>
         </div>
       ) : null}
-      {hover !== null && flat[hover] !== undefined ? (
-        <p className="text-xs text-foreground-muted tabular-nums">
-          第 {hover + 1} 格 · {flat[hover]} 次
-        </p>
-      ) : null}
+      {/* 悬停读数：预留固定高度，旧实现是条件渲染 —— 实测 hover 时下方内容被推下 22px
+          （布局跳动）。 */}
+      <p className="h-4 text-xs text-foreground-muted tabular-nums" aria-hidden="true">
+        {hover !== null && flat[hover] !== undefined
+          ? `第 ${hover + 1} 格 · ${flat[hover]} 次`
+          : ""}
+      </p>
     </div>
   );
 }

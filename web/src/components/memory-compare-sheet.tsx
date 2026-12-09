@@ -25,7 +25,7 @@ export function MemoryCompareSheet({
           <div className="space-y-6">
             <div>
               <p className="section-label mb-1">COMPARISON · 记忆对比</p>
-              <h2 className="text-2xl font-semibold tracking-tight">并排比较</h2>
+              <h2 className="text-2xl font-semibold">并排比较</h2>
             </div>
             <div className="grid grid-cols-2 gap-4">
               {[items[0], items[1]].map((item, idx) => {

@@ -6,7 +6,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type * as React from "react";
 import {
   AlertTriangle,
   ChevronLeft,
@@ -14,6 +13,7 @@ import {
   Columns2,
   Loader2,
   Search,
+  SearchX,
 } from "lucide-react";
 import { useMemories, type MemoryFilters } from "@/api/queries";
 import type { AdminMemoryItem } from "@/api/client";
@@ -28,6 +28,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/status-badge";
 import { useListKeyboardNavigation, LIST_ITEM_ATTR } from "@/lib/use-list-keyboard-nav";
 import { pruneSelection, selectionCount } from "@/lib/selection";
+import { shouldOpenOnClick } from "@/lib/click-intent";
 import {
   prefersReducedMotion,
   scrollBehaviorFor,
@@ -37,6 +38,7 @@ import {
 import { MemoryDetail } from "@/components/memory-detail";
 import { MemoryCompareSheet } from "@/components/memory-compare-sheet";
 import { cn, formatTime } from "@/lib/utils";
+import { useDocumentTitle } from "@/lib/document-title";
 
 type StatusValue = "ALL" | "ACTIVE" | "SUPERSEDED" | "DELETED" | "SUPPRESSED";
 
@@ -51,94 +53,86 @@ const STATUS_CHIPS: Array<{ value: StatusValue; label: string; dot: string }> = 
 const PAGE_SIZE = 50;
 
 export function MemoriesPage() {
+  useDocumentTitle("记忆浏览器");
   const navigate = useNavigate({ from: "/memories" });
   // 类型由路由的 validateSearch 保证（见 main.tsx）：page ≥ 1，status 在白名单内。
   const search = useSearch({ from: "/memories" });
+  // 输入框（受控，未应用）
   const [userIdInput, setUserIdInput] = useState(search.user_id);
   const [scopeInput, setScopeInput] = useState(search.memory_scope_id);
-  const [statusInput, setStatusInput] = useState<StatusValue>(search.status);
-  const [applied, setApplied] = useState<MemoryFilters>({ page: search.page });
+  // 已应用的筛选（唯一真源）。初值必须带上深链里的 user_id / scope：
+  // 旧实现初值只有 `{ page: search.page }`，于是深链 ?user_id=u_8421 的**第一枪
+  // 是不带 user_id 的全库读**（后端对全量读写审计），第二枪才带过滤。
+  const [applied, setApplied] = useState<MemoryFilters & { status: StatusValue }>(() => ({
+    user_id: search.user_id || undefined,
+    memory_scope_id: search.memory_scope_id || undefined,
+    status: search.status,
+    page: search.page,
+  }));
   const [selected, setSelected] = useState<AdminMemoryItem | null>(null);
   const [compareItems, setCompareItems] = useState<[AdminMemoryItem, AdminMemoryItem] | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const lastListStateRef = useRef<ListState | null>(null);
 
-  // 键盘 Enter 在 selectedIndex 打开详情。
-  // 旧实现的 deps 只有 [selectedIndex]，却读 data —— 翻页后 data 换了但闭包没换，
-  // Enter 打开的是上一页的那一行（实测：page2 按 Enter 打开 PAGE1-ROW1）。
-  // 用 ref 镜像 data.items，handler 不再依赖 data / selectedIndex。
-  const itemsRef = useRef<AdminMemoryItem[]>([]);
-  const selectedIndexRef = useRef(0);
-  const setSelectedRef = useRef(setSelected);
-  setSelectedRef.current = setSelected;
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        !target ||
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable
-      )
-        return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // 只在焦点位于列表项上时接管 Enter（行自身 onKeyDown 已处理，
-      // 这里覆盖的是「焦点在行外但有高亮项」的场景）。
-      if (!target.closest?.(`[${LIST_ITEM_ATTR}]`)) return;
-      const item = itemsRef.current[selectedIndexRef.current];
-      if (e.key === "Enter" && item) {
-        e.preventDefault();
-        setSelectedRef.current(item);
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-
-  // 同步筛选 → URL(可分享、可深链)
-  //
-  // resetScroll: false 是必须的：开了 scrollRestoration 之后，router 的 onRendered
-  // 钩子默认 scrollTo({top:0})。同页 search 变化不是用户主动导航 —— 打字时页面
-  // 自己滚到顶（实测：scrollY 900 → 0，且没有任何 scrollIntoView 调用，是 router 干的）。
-  useEffect(() => {
-    navigate({
-      search: {
-        user_id: applied.user_id ?? "",
-        memory_scope_id: applied.memory_scope_id ?? "",
-        status: statusInput,
-        page: applied.page,
-      },
-      replace: true,
-      resetScroll: false,
-    });
-  }, [applied.user_id, applied.memory_scope_id, statusInput, applied.page, navigate]);
+  // 打开详情前的焦点元素：Radix 的 triggerRef 在「没用 SheetTrigger、靠受控
+  // state 打开」时是空的，实测关闭后焦点回 BODY（焦点丢失）。自己记一份。
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const openDetail = (item: AdminMemoryItem) => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelected(item);
+  };
 
   const trimmedUserId = userIdInput.trim() || undefined;
   const trimmedScope = scopeInput.trim() || undefined;
 
-  // 文本输入 300ms debounce → 自动应用
+  // 文本输入 300ms debounce → 自动应用（page 回 1）
   useEffect(() => {
     const timer = setTimeout(() => {
-      setApplied((prev) => {
-        if (prev.user_id === trimmedUserId && prev.memory_scope_id === trimmedScope) {
-          return prev;
-        }
-        return { user_id: trimmedUserId, memory_scope_id: trimmedScope, page: 1 };
-      });
+      setApplied((prev) =>
+        prev.user_id === trimmedUserId && prev.memory_scope_id === trimmedScope
+          ? prev
+          : { user_id: trimmedUserId, memory_scope_id: trimmedScope, status: prev.status, page: 1 },
+      );
     }, 300);
     return () => clearTimeout(timer);
   }, [trimmedUserId, trimmedScope]);
 
-  // status 切换立即应用 → 但必须重置 page 到 1
+  // 同步筛选 → URL（可分享、可深链）。
+  //
+  // 两个实测缺陷：
+  //   1. resetScroll: false 是必须的 —— 开了 scrollRestoration 之后 router 的
+  //      onRendered 默认 scrollTo({top:0})，打字时页面自己滚到顶（900 → 0）。
+  //   2. 旧实现无条件 navigate：深链 ?page=2 会被改写成 page=1（因为 applied 初值
+  //      只有 page，且 status effect 在 mount 时就把 page 夹回 1）。现在只在值真的
+  //      变了才发。
+  const urlSearch = useMemo(
+    () => ({
+      user_id: applied.user_id ?? "",
+      memory_scope_id: applied.memory_scope_id ?? "",
+      status: applied.status,
+      page: applied.page,
+    }),
+    [applied.user_id, applied.memory_scope_id, applied.status, applied.page],
+  );
+  const lastUrlRef = useRef<typeof urlSearch | null>(null);
   useEffect(() => {
-    setApplied((prev) => (prev.page === 1 ? prev : { ...prev, page: 1 }));
-  }, [statusInput]);
+    const last = lastUrlRef.current;
+    if (
+      last &&
+      last.user_id === urlSearch.user_id &&
+      last.memory_scope_id === urlSearch.memory_scope_id &&
+      last.status === urlSearch.status &&
+      last.page === urlSearch.page
+    ) {
+      return;
+    }
+    lastUrlRef.current = urlSearch;
+    void navigate({ search: urlSearch, replace: true, resetScroll: false });
+  }, [urlSearch, navigate]);
 
-  const { data, isPending, isError, isFetching } = useMemories({
+  const { data, isPending, isError, isFetching, error, refetch } = useMemories({
     ...applied,
-    statuses: statusInput === "ALL" ? undefined : statusInput,
+    statuses: applied.status === "ALL" ? undefined : applied.status,
   });
 
   // 选择集存的是稳定 memory_id（不是行下标）。旧实现用 String(i) 当 key：
@@ -149,16 +143,19 @@ export function MemoriesPage() {
   // 键盘导航只在「焦点确实位于列表项上」时接管（opt-in）。
   // 旧实现无条件监听 window keydown：焦点在「下一页」按钮上按 Space 不激活，
   // 按 ArrowUp/ArrowDown 页面不滚动（WCAG 2.1.1）。
-  const {
-    selectedIndex,
-    selectedIds,
-    setSelectedIds,
-    clearSelection,
-  } = useListKeyboardNavigation(itemIds.length, { enabled: true });
+  //
+  // ids 必须传：hook 与页面共用同一份 memory_id 空间。旧实现 hook 用
+  // `String(index)` 而页面用 memory_id，两套 key —— 按 x 后底栏显示「2 条已选」
+  // 但两个 checkbox 都是 aria-checked=false、点「对比」无任何反应（实测）。
+  const { selectedIndex, setSelectedIndex, selectedIds, setSelectedIds, clearSelection } =
+    useListKeyboardNavigation(itemIds.length, { enabled: true, ids: itemIds });
 
-  // Enter handler 与 hook 读的是最新值（见上方 itemsRef / selectedIndexRef 声明）
-  itemsRef.current = data?.items ?? [];
-  selectedIndexRef.current = selectedIndex;
+  // 高亮索引跟着数据行数夹回合法范围：翻到末页后行数变少，旧索引会越界
+  // （旧实现不夹，于是高亮指向不存在的行）。
+  useEffect(() => {
+    if (itemIds.length === 0 || selectedIndex < itemIds.length) return;
+    setSelectedIndex(itemIds.length - 1);
+  }, [selectedIndex, itemIds.length, setSelectedIndex]);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -170,10 +167,20 @@ export function MemoriesPage() {
   const selectableCount = selectionCount(itemIds.length);
   const selectAll = () => setSelectedIds(new Set(itemIds));
 
+  // 选中条出现时给 main 加底部内边距（CSS 按 data 属性生效，见 index.css）。
+  // 旧实现底栏直接盖住分页按钮（600px 高时压住「下一页」1px，实测）。
+  useEffect(() => {
+    const main = document.getElementById("main");
+    if (!main) return;
+    if (selectedIds.size > 0) main.setAttribute("data-has-selection-bar", "true");
+    else main.removeAttribute("data-has-selection-bar");
+    return () => main.removeAttribute("data-has-selection-bar");
+  }, [selectedIds.size]);
+
   // 筛选 / 分页 / 状态变化 → 滚到结果顶部。
   //
   // 三个旧缺陷（判定逻辑抽到 lib/scroll-anchor.ts 便于单测）：
-  //   1. 落点贴着视口最上沿，筛选区被推出视口 → 容器加 scroll-mt-6
+  //   1. 落点贴着视口最上沿，筛选区被推出视口 → 容器加 scroll-mt-*
   //   2. behavior:"smooth" 不受 CSS 的 prefers-reduced-motion 约束 → 按 matchMedia 决定
   //   3. 筛选框打字也触发滚动（打字时页面自己跑掉）→ 只在分页/状态变化时滚
   useEffect(() => {
@@ -181,7 +188,7 @@ export function MemoriesPage() {
     const next: ListState = {
       userId: applied.user_id ?? "",
       scope: applied.memory_scope_id ?? "",
-      status: statusInput,
+      status: applied.status,
       page: applied.page,
     };
     const trigger = scrollTriggerFor(lastListStateRef.current, next);
@@ -191,44 +198,49 @@ export function MemoriesPage() {
       behavior: scrollBehaviorFor(prefersReducedMotion()),
       block: "start",
     });
-  }, [data, applied.user_id, applied.memory_scope_id, applied.page, statusInput]);
+  }, [data, applied.user_id, applied.memory_scope_id, applied.page, applied.status]);
 
   const applyFilters = () => {
-    setApplied({
+    setApplied((prev) => ({
       user_id: trimmedUserId,
       memory_scope_id: trimmedScope,
+      status: prev.status,
       page: 1,
-    });
+    }));
   };
 
   const clearFilters = () => {
     setUserIdInput("");
     setScopeInput("");
-    setStatusInput("ALL");
+    setApplied({ user_id: undefined, memory_scope_id: undefined, status: "ALL", page: 1 });
   };
 
   const hasActiveFilter =
-    userIdInput.trim() !== "" || scopeInput.trim() !== "" || statusInput !== "ALL";
+    userIdInput.trim() !== "" || scopeInput.trim() !== "" || applied.status !== "ALL";
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
-  const openDetail = (item: AdminMemoryItem) => setSelected(item);
-  const onRowKeyDown = (event: React.KeyboardEvent, item: AdminMemoryItem) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      openDetail(item);
-    }
-  };
+  // 越界页码夹回末页（?page=999 旧实现直接发出 offset=49900，拿回空列表且
+  // 没有任何解释）。
+  useEffect(() => {
+    if (!data) return;
+    if (applied.page <= totalPages) return;
+    setApplied((prev) => ({ ...prev, page: totalPages }));
+  }, [data, applied.page, totalPages]);
+
+  // 行主体现在是真 <button>：Enter / Space 由原生激活，不需要自写 keydown。
+  // 旧实现是 <li onKeyDown> + tabIndex={0}（无 role），读屏当普通 listitem；
+  // 后来改成 role="button" 又被 axe 判 list + nested-interactive（<ul> 不允许
+  // role=button 的直接子元素，且行内还嵌着 checkbox）。
+  // 现在：<li> 是纯列表项，可点区域是真 button，与 checkbox 是兄弟。
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="MEMORY BROWSER · 记忆浏览器"
-        description={
-          data
-            ? `${data.total.toLocaleString()} memories · indexed for retrieval`
-            : "本地索引多用户视图 · 点击行查看详情与来源反链"
-        }
+        // 旧实现把 total 写进描述（「8,247 memories · indexed for retrieval」），而
+        // 紧跟其后的 hero 就是同一个 8,247 —— 同一屏出现两次同一个事实。
+        description="本地索引多用户视图 · 点击行查看详情与来源反链"
       />
 
       {/* HERO: 总数大字 + 搜索 + 状态 chip */}
@@ -244,7 +256,10 @@ export function MemoriesPage() {
       {/* 搜索 + 状态 chip 区 */}
       <section className="space-y-4 animate-editorial-fade-up" style={{ animationDelay: "80ms" }}>
         <form
-          className="flex flex-col gap-3 sm:flex-row sm:items-center"
+          // 旧实现 sm:flex-row：768/820px 下两个输入框各只剩 94/120px 宽，
+          // 扣掉 pl-11 后文本区只有 36/62px —— placeholder「用户 ID / 记忆 ID / scope...」
+          // 被截断（实测）。改成 lg 才并排。
+          className="flex flex-col gap-3 lg:flex-row lg:items-center"
           onSubmit={(event) => {
             event.preventDefault();
             applyFilters();
@@ -282,7 +297,7 @@ export function MemoriesPage() {
               onChange={(event) => setScopeInput(event.target.value)}
             />
           </div>
-          <Button type="submit" className="sm:w-28">
+          <Button type="submit" className="lg:w-28">
             <Search aria-hidden="true" /> 检索
           </Button>
           <button
@@ -295,24 +310,35 @@ export function MemoriesPage() {
           </button>
         </form>
 
+        {/* 筛选 chip 组：一组互斥开关，用 group + pressed（不是 tab 语义）。
+            旧实现三页都声称标签页语义，但没有 aria-controls、没有 roving tabindex、
+            没有 tabpanel（实测 tabindex 全 null、方向键不动）—— 读屏把它当标签页，
+            键盘要 Tab 5 次才能过一遍。筛选不是「同一内容的不同视图」，group + pressed
+            语义才对，且不需要 tabpanel。 */}
         <div
-          className="flex flex-wrap items-center gap-2"
-          role="tablist"
+          className="flex flex-wrap items-center gap-2 sm:gap-3"
+          role="group"
           aria-label="记忆状态筛选"
         >
-          <p className="section-label mr-2" aria-hidden="true">
+          <p className="section-label label-latin mr-2" aria-hidden="true">
             STATUS
           </p>
           {STATUS_CHIPS.map((chip) => {
-            const active = statusInput === chip.value;
+            const active = applied.status === chip.value;
             return (
               <button
                 key={chip.value}
-                role="tab"
-                aria-selected={active}
-                onClick={() => setStatusInput(chip.value)}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  setApplied((prev) =>
+                    prev.status === chip.value
+                      ? prev
+                      : { ...prev, status: chip.value, page: 1 },
+                  )
+                }
                 className={cn(
-                  "relative flex items-center gap-1.5 rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
+                  "relative flex min-h-11 items-center gap-1.5 rounded-xl border px-4 text-sm font-medium transition-colors",
                   active
                     ? "border-foreground-intense text-foreground-intense bg-background"
                     : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
@@ -344,7 +370,8 @@ export function MemoriesPage() {
           icon={AlertTriangle}
           title="无法加载记忆列表"
           description="请确认后端服务可达、且在内网可访问。"
-          action={{ label: "重试", onClick: () => window.location.reload() }}
+          detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
+          action={{ label: "重试", onClick: () => void refetch() }}
         />
       ) : null}
 
@@ -363,108 +390,165 @@ export function MemoriesPage() {
         {data ? `已加载 ${data.items.length} 条记忆，共 ${data.total} 条` : ""}
       </p>
 
-      <div ref={resultsRef} aria-busy={isFetching} className="scroll-mt-6">
-        {data ? (
+      <div ref={resultsRef} aria-busy={isFetching} className="scroll-mt-[calc(var(--header-h)+1rem)] md:scroll-mt-6">
+        {data && data.items.length === 0 ? (
+          <EmptyState
+            icon={SearchX}
+            title={hasActiveFilter ? "没有匹配的记忆" : "还没有记忆"}
+            description={
+              hasActiveFilter
+                ? "试试放宽筛选条件，或用「清空」回到全量视图。"
+                : "记忆会在对话抽取后出现在这里。"
+            }
+            action={hasActiveFilter ? { label: "清空筛选", onClick: clearFilters } : undefined}
+          />
+        ) : null}
+        {data && data.items.length > 0 ? (
           <>
-            {/* 桌面:editorial card 列表 */}
+            {/* 桌面:editorial card 列表。
+                行不再逐条 stagger：实测翻页 / 筛选后最后一行 775-785ms 不可见
+                （400ms delay + 640ms duration），首行 374-382ms —— 50 行时底部整片
+                空白近 0.8s。入场动画只留给路由切换（main.tsx 的 View Transition）。 */}
             <ul className="hidden md:block divide-y divide-border-muted border-t border-b border-border-muted">
               {data.items.map((memory, i) => {
                 const isSelected = selectedIds.has(memory.memory_id);
                 const isFocused = selectedIndex === i;
                 return (
+                  // <li> 保持纯列表项：不挂 role="button"、不挂 tabIndex。
+                  // 实测挂上后 axe 报两条 serious：list（<ul> 直接子元素不允许
+                  // role=button）+ nested-interactive（可交互元素不能嵌套）。
+                  // 行的可点击区域由内部的真 <button> 承担，checkbox 与它是兄弟。
                   <li
                     key={memory.memory_id}
                     {...{ [LIST_ITEM_ATTR]: "true" }}
                     className={cn(
-                      "group cursor-pointer row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-5 animate-editorial-fade-up transition-colors",
+                      "group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-5 transition-colors",
                       isSelected
                         ? "border-info bg-info-soft/20"
                         : isFocused
                           ? "border-foreground-intense"
                           : "border-transparent",
                     )}
-                    style={{ animationDelay: `${Math.min(i * 40, 400)}ms` }}
-                    onClick={() => openDetail(memory)}
-                    onKeyDown={(e) => onRowKeyDown(e, memory)}
-                    tabIndex={0}
-                    aria-label={`打开记忆 ${memory.memory_id}`}
                   >
-                    <div className="flex items-baseline gap-3 mb-2">
+                    <div className="flex items-start gap-3">
+                      {/* 旧实现是 10×16px 的文字 checkbox：点它右侧 6px 就开抽屉
+                          （实测 nearMiss）。用 min-h/min-w 扩到 44px 热区，负 margin
+                          抵消占位。 */}
                       <button
                         type="button"
                         role="checkbox"
                         aria-checked={isSelected}
                         aria-label={`选择记忆 ${memory.memory_id} 以便对比`}
-                        className="cursor-pointer select-none text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        className="-m-4 inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center p-4 text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        onClick={() =>
                           setSelectedIds((prev) => {
                             const next = new Set(prev);
                             if (next.has(memory.memory_id)) next.delete(memory.memory_id);
                             else next.add(memory.memory_id);
                             return next;
-                          });
-                        }}
-                        title="选中后可对比"
+                          })
+                        }
                       >
-                        {isSelected ? "☑" : "☐"}
+                        <span aria-hidden="true">{isSelected ? "☑" : "☐"}</span>
                       </button>
-                      <span className="section-label text-[0.625rem]">
-                        MEMORY · {memory.memory_id.slice(-3)}
+                      {/* 行主体是真 <button>：点击 / Enter / Space 都打开详情。
+                          拖选文字不是「打开详情」——旧实现只要 mouseup 在行内就开抽屉，
+                          选中一段文本准备复制时抽屉直接盖上来（实测 selection 有内容
+                          且 drawer 打开）。右键 / ⌘-click 同理。 */}
+                      <button
+                        type="button"
+                        aria-label={`打开记忆 ${memory.memory_id}`}
+                        // select-text：<button> 的 UA 默认是 user-select: none，
+                        // 不加就把「拖选记忆正文去复制」这个能力弄丢了（实测拖选拿不到
+                        // 选区）。配上 shouldOpenOnClick，拖选仍然不会开抽屉。
+                        className="flex min-w-0 flex-1 cursor-pointer select-text flex-col text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        onClick={(e) => {
+                          if (!shouldOpenOnClick(e)) return;
+                          openDetail(memory);
+                        }}
+                      >
+                      <span className="flex w-full items-baseline gap-3 mb-2">
+                        <span className="section-label text-[0.625rem] label-latin">
+                          MEMORY · {memory.memory_id.slice(-3)}
+                        </span>
+                        <span className="font-mono text-xs text-foreground-soft">
+                          {memory.last_recalled_at ? formatTime(memory.last_recalled_at) : "never"}
+                        </span>
+                        <span className="ml-auto text-sm text-foreground-muted tabular-nums">
+                          recalled <strong className="font-semibold text-foreground-intense">{memory.recall_count}×</strong>
+                        </span>
                       </span>
-                      <span className="font-mono text-xs text-foreground-soft">
-                        {memory.last_recalled_at ? formatTime(memory.last_recalled_at) : "never"}
+                      <span className="block text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
+                        {memory.memory_text}
                       </span>
-                      <span className="ml-auto text-sm text-foreground-muted tabular-nums">
-                        recalled <strong className="font-semibold text-foreground-intense">{memory.recall_count}×</strong>
+                      <span className="flex w-full flex-wrap items-center gap-3 text-xs text-foreground-muted">
+                        <span className="font-mono">{memory.user_id}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{memory.memory_scope_id}</span>
+                        {memory.conflict_slot ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{memory.conflict_slot}</span>
+                          </>
+                        ) : null}
+                        <StatusBadge status={memory.memory_status} />
+                        <Badge variant="neutral">{memory.data_classification}</Badge>
                       </span>
-                    </div>
-                    <p className="text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
-                      {memory.memory_text}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-foreground-muted">
-                      <span className="font-mono">{memory.user_id}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{memory.memory_scope_id}</span>
-                      {memory.conflict_slot ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{memory.conflict_slot}</span>
-                        </>
-                      ) : null}
-                      <StatusBadge status={memory.memory_status} />
-                      <Badge variant="neutral">{memory.data_classification}</Badge>
+                      </button>
                     </div>
                   </li>
                 );
               })}
             </ul>
 
-            {/* 移动卡片(触达 ≥44px) */}
+            {/* 移动卡片（触达 ≥44px）。
+                旧实现移动卡片里没有 checkbox —— 触屏用户无法选择 / 对比，而键盘
+                hook 仍 enabled: true，按 x 会出幽灵选择（实测 checkbox 与 row 全部
+                vis=false）。这里补上真 checkbox。 */}
             <div className="space-y-2 md:hidden">
-              {data.items.map((item) => (
-                <Card key={item.memory_id} className="border-border-muted">
-                  <CardContent className="p-4">
-                    <button
-                      type="button"
-                      className="flex min-h-11 w-full flex-col gap-1 text-left"
-                      onClick={() => openDetail(item)}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-sm text-foreground-emphasis line-clamp-2">{item.memory_text}</span>
-                        <StatusBadge status={item.memory_status} />
-                      </span>
-                      <span className="flex gap-2 text-xs text-foreground-muted">
-                        <span>{item.conflict_slot ?? "无槽位"}</span>
-                        <span>·</span>
-                        <span>{formatTime(item.valid_at)}</span>
-                        <span>·</span>
-                        <span className="font-mono tabular-nums">{item.recall_count}×</span>
-                      </span>
-                    </button>
-                  </CardContent>
-                </Card>
-              ))}
+              {data.items.map((item) => {
+                const isSelected = selectedIds.has(item.memory_id);
+                return (
+                  <Card key={item.memory_id} className="border-border-muted">
+                    <CardContent className="flex items-start gap-1 p-4">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`选择记忆 ${item.memory_id} 以便对比`}
+                        className="-m-4 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center p-4 text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        onClick={() =>
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.memory_id)) next.delete(item.memory_id);
+                            else next.add(item.memory_id);
+                            return next;
+                          })
+                        }
+                      >
+                        <span aria-hidden="true">{isSelected ? "☑" : "☐"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="flex min-h-11 w-full flex-col gap-1 text-left"
+                        onClick={() => openDetail(item)}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm text-foreground-emphasis line-clamp-2">{item.memory_text}</span>
+                          <StatusBadge status={item.memory_status} />
+                        </span>
+                        <span className="flex gap-2 text-xs text-foreground-muted">
+                          <span>{item.conflict_slot ?? "无槽位"}</span>
+                          <span>·</span>
+                          <span>{formatTime(item.valid_at)}</span>
+                          <span>·</span>
+                          <span className="font-mono tabular-nums">{item.recall_count}×</span>
+                        </span>
+                      </button>
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
 
             {/* 分页器 */}
@@ -481,7 +565,7 @@ export function MemoriesPage() {
                     variant="outline"
                     size="sm"
                     disabled={applied.page <= 1}
-                    onClick={() => setApplied({ ...applied, page: applied.page - 1 })}
+                    onClick={() => setApplied((prev) => ({ ...prev, page: prev.page - 1 }))}
                   >
                     <ChevronLeft aria-hidden="true" /> 上一页
                   </Button>
@@ -489,7 +573,7 @@ export function MemoriesPage() {
                     variant="outline"
                     size="sm"
                     disabled={applied.page >= totalPages}
-                    onClick={() => setApplied({ ...applied, page: applied.page + 1 })}
+                    onClick={() => setApplied((prev) => ({ ...prev, page: prev.page + 1 }))}
                   >
                     下一页 <ChevronRight aria-hidden="true" />
                   </Button>
@@ -500,15 +584,29 @@ export function MemoriesPage() {
         ) : null}
       </div>
 
-      <Sheet open={selected !== null} onOpenChange={(open) => (open ? null : setSelected(null))}>
+      <Sheet
+        open={selected !== null}
+        onOpenChange={(open) => {
+          if (open) return;
+          setSelected(null);
+          // Radix 的 triggerRef 在「靠受控 state 打开、没用 SheetTrigger」时是空的，
+          // 实测关闭后焦点回 BODY。自己恢复到打开前的元素。
+          const target = returnFocusRef.current;
+          returnFocusRef.current = null;
+          requestAnimationFrame(() => target?.focus?.());
+        }}
+      >
         <SheetContent className="p-0">
           {selected ? <MemoryDetail memory={selected} /> : null}
         </SheetContent>
       </Sheet>
 
-      {/* 底部操作条:多选时显示 */}
+      {/* 底部操作条：多选时显示。
+          旧实现是 `fixed left-0 right-0 z-40` 全宽：实测盖住侧栏底部「重新打开引导」
+          「切换深色」两个按钮（probe 命中 DIV），600px 高时压住「下一页」1px。
+          桌面让出侧栏宽度，并在 main 上补 pb。 */}
       {selectedIds.size > 0 ? (
-        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-background/95 backdrop-blur-sm px-6 py-3 flex items-center justify-between animate-editorial-fade-up">
+        <div className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-between border-t border-border bg-background/95 px-6 py-3 backdrop-blur-sm md:left-64">
           <div className="flex items-center gap-3 text-sm text-foreground-muted">
             <span className="font-mono tabular-nums text-foreground-emphasis">
               {selectedIds.size}
@@ -517,7 +615,7 @@ export function MemoriesPage() {
             <button
               type="button"
               onClick={clearSelection}
-              className="text-xs text-foreground-soft hover:text-foreground-emphasis underline-offset-2 hover:underline"
+              className="min-h-11 px-2 text-xs text-foreground-soft hover:text-foreground-emphasis underline-offset-2 hover:underline"
             >
               清除
             </button>
