@@ -77,18 +77,20 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
       <svg
         aria-hidden="true"
         viewBox="0 0 24 24"
-        className="size-7 shrink-0 text-foreground-intense"
+        className="size-7 shrink-0"
         fill="none"
-        stroke="currentColor"
         strokeLinecap="round"
       >
-        <line x1="6" y1="6" x2="12" y2="18" strokeWidth="1.5" stroke="var(--violet-strong)" opacity="0.7" />
-        <line x1="18" y1="6" x2="12" y2="18" strokeWidth="1.5" stroke="var(--violet-strong)" opacity="0.7" />
-        <line x1="6" y1="6" x2="18" y2="6" strokeWidth="1.5" stroke="var(--foreground-emphasis)" opacity="0.45" />
-        <circle cx="6" cy="6" r="2.4" fill="var(--foreground-intense)" />
-        <circle cx="18" cy="6" r="2.4" fill="var(--foreground-intense)" />
-        <circle cx="12" cy="18" r="3" fill="var(--violet)" />
-        <circle cx="12" cy="18" r="1.2" fill="var(--background)" />
+        {/* 三角形态：青→蓝→紫渐变连接线 */}
+        <line x1="6" y1="6" x2="12" y2="18" stroke="#06B6D4" strokeWidth="1.8" opacity="0.8" />
+        <line x1="18" y1="6" x2="12" y2="18" stroke="#8B5CF6" strokeWidth="1.8" opacity="0.8" />
+        <line x1="6" y1="6" x2="18" y2="6" stroke="#3B82F6" strokeWidth="1.5" opacity="0.5" />
+        {/* 两个源节点 */}
+        <circle cx="6" cy="6" r="2.6" fill="#06B6D4" />
+        <circle cx="18" cy="6" r="2.6" fill="#8B5CF6" />
+        {/* 汇聚节点 */}
+        <circle cx="12" cy="18" r="3.2" fill="#3B82F6" />
+        <circle cx="12" cy="18" r="1.3" fill="#0C1222" opacity="0.5" />
       </svg>
       <p
         className={cn(
