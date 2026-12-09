@@ -2,7 +2,6 @@
  * 设计原则与历史决策见 docs/admin/overview.md */
 
 import { useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { AppLink } from "@/components/app-link";
 import {
   CLASSIFICATION_ORDER,
   DistributionBars,
@@ -38,6 +38,7 @@ import {
 import { formatUptime, Mini, Row, truncateMiddle } from "@/components/overview-parts";
 import { useCountUp } from "@/lib/use-count-up";
 import { deltaTone, deltaToneClass, type DeltaPolarity } from "@/lib/delta-tone";
+import { useDocumentTitle } from "@/lib/document-title";
 
 type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
 
@@ -47,6 +48,7 @@ type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
 const REFETCH_SECONDS = 30;
 
 export function OverviewPage() {
+  useDocumentTitle("总览");
   const { data, isPending, isError, error, refetch, dataUpdatedAt } = useOverview();
   const health = useHealthDetail();
   const reclaim = useReclaimOrphanTasks();
@@ -82,6 +84,11 @@ export function OverviewPage() {
   const activeMemories = data?.memories.ACTIVE ?? 0;
   const animatedActive = useCountUp(activeMemories);
 
+  // 错误分两种：从来没有数据（整页错误态）与「有旧数据但本次刷新失败」。
+  // 旧实现只要 isError 就整页换成错误态：实测 30s 轮询里一次失败就把 hero 数字、
+  // 4 张 pulse 卡全换成「无法加载总览数据」。现在保留旧值，顶部条幅提示。
+  const hasStaleData = isError && data !== undefined;
+
   if (isPending) {
     return (
       <div aria-busy="true" className="space-y-4">
@@ -96,7 +103,7 @@ export function OverviewPage() {
     );
   }
 
-  if (isError) {
+  if (isError && !hasStaleData) {
     const errMsg = error instanceof Error ? error.message : String(error);
     return (
       <div className="space-y-4">
@@ -107,7 +114,7 @@ export function OverviewPage() {
           title="无法加载总览数据"
           description="请确认后端服务可达。"
           detail={errMsg.slice(0, 240)}
-          action={{ label: "重试", onClick: () => refetch() }}
+          action={{ label: "重试", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -165,12 +172,32 @@ export function OverviewPage() {
       tone: "neutral" as const,
       delta: undefined,
       polarity: "higher-better" as DeltaPolarity,
-      trend: data.trends?.recall_24h ?? [],
+      // 旧实现这里画的是 recall_24h —— 运行时长根本没有「趋势」，用检索量当趋势
+      // 是把两个无关指标绑在一起（实测 aria-label 写「UPTIME 过去 24h 趋势」）。
+      trend: [],
     },
   ];
 
   return (
     <div className="space-y-6">
+      {/* 刷新失败但仍有旧数据：保留仪表盘，顶部说明「下面的数字是旧的」。 */}
+      {hasStaleData ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-strong/30 bg-warning-soft px-4 py-3"
+        >
+          <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
+          <p className="min-w-0 flex-1 text-sm text-foreground-emphasis">
+            刷新失败,下面是上一次成功的数据。
+            <span className="ml-1 break-words font-mono text-xs text-warning">
+              {error instanceof Error ? error.message.slice(0, 160) : ""}
+            </span>
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            <RefreshCw aria-hidden="true" /> 重试
+          </Button>
+        </div>
+      ) : null}
       <PageHeader
         title="总览"
         actions={
@@ -231,26 +258,33 @@ export function OverviewPage() {
           <span className="text-display-xl text-foreground-intense leading-none">
             {animatedActive.toLocaleString()}
           </span>
-          <div className="flex-1 min-w-[180px] max-w-[280px] pb-2">
-            <Sparkline
-              data={data.trends?.active_memories_24h ?? []}
-              width={260}
-              height={48}
-              fill
-              smooth
-              strokeClass="stroke-foreground-intense"
-              endClass="fill-foreground-intense"
-              ariaLabel="过去 24 小时有效记忆数趋势"
-            />
-            <p className="mt-1 flex items-center justify-between text-xs text-foreground-muted">
-              <span>过去 24h</span>
-              <span>
-                {data.trends?.active_memories_24h?.[0] !== undefined
-                  ? `起 ${data.trends.active_memories_24h[0].toLocaleString()}`
-                  : "—"}
+          {/* 趋势区：真实后端的 overview_stats() 不产出 trends（只有 mock 有）。
+              旧实现在缺趋势时只留一个「过去 24h —」，像坏掉了。改为明说「后端未提供」。 */}
+          {data.trends?.active_memories_24h?.length ? (
+            <div className="flex-1 min-w-[180px] max-w-[280px] pb-2">
+              <Sparkline
+                data={data.trends.active_memories_24h}
+                width={260}
+                height={48}
+                fill
+                smooth
+                strokeClass="stroke-foreground-intense"
+                endClass="fill-foreground-intense"
+                ariaLabel="过去 24 小时有效记忆数趋势"
+              />
+              <p className="mt-1 flex items-center justify-between text-xs text-foreground-muted">
+                <span>过去 24h</span>
+                <span>起 {data.trends.active_memories_24h[0]!.toLocaleString()}</span>
+              </p>
+            </div>
+          ) : (
+            <p className="pb-2 text-sm text-foreground-muted">
+              后端未提供 24h 趋势数据
+              <span className="block text-xs text-foreground-soft">
+                下方为当前快照值，30s 刷新一次
               </span>
             </p>
-          </div>
+          )}
           <div className="flex flex-col gap-1 pb-2">
             {activeDelta !== 0 ? (
               <span
@@ -290,13 +324,9 @@ export function OverviewPage() {
       <section className="animate-editorial-fade-up" style={{ animationDelay: "80ms" }}>
         <p className="section-label mb-5">SYSTEM PULSE · 系统脉搏</p>
         <div className="grid grid-cols-2 gap-8 lg:grid-cols-4">
-          {pulses.map((pulse, i) => (
-            <div
-              key={pulse.label}
-              className="space-y-3 animate-editorial-fade-up"
-              style={{ animationDelay: `${120 + i * 80}ms` }}
-            >
-              <p className="section-label">{pulse.label}</p>
+          {pulses.map((pulse) => (
+            <div key={pulse.label} className="space-y-3">
+              <p className="section-label label-latin">{pulse.label}</p>
               <p
                 className={cn(
                   "text-display-md tabular-nums leading-none",
@@ -351,7 +381,7 @@ export function OverviewPage() {
         >
           <div className="mb-4 flex items-baseline justify-between">
             <p className="section-label text-error">NEEDS ATTENTION · 需关注</p>
-            <Link
+            <AppLink
               to="/tasks"
               search={{
                 tab: failedTasks[0]?.status === "dead_letter" ? "dead_letter" : "failed",
@@ -359,7 +389,7 @@ export function OverviewPage() {
               className="text-sm text-foreground-emphasis hover:underline"
             >
               {failed} item{failed !== 1 ? "s" : ""} →
-            </Link>
+            </AppLink>
           </div>
           <ul className="divide-y divide-border-muted border-y border-border-muted">
             {failedTasks.slice(0, 5).map((task) => (
@@ -372,7 +402,7 @@ export function OverviewPage() {
                     aria-hidden="true"
                     className="block size-1.5 shrink-0 rounded-full bg-error"
                   />
-                  <Link
+                  <AppLink
                     to="/tasks"
                     search={{
                       tab: task.status === "dead_letter" ? "dead_letter" : "failed",
@@ -381,7 +411,7 @@ export function OverviewPage() {
                     title={task.task_id}
                   >
                     {truncateMiddle(task.task_id, 16, 8)}
-                  </Link>
+                  </AppLink>
                   <StatusBadge status={task.status} />
                   <span className="text-sm text-foreground-muted">{task.op_type}</span>
                 </div>
@@ -487,12 +517,8 @@ export function OverviewPage() {
           { title: "数据分类", description: "合规审计", rows: CLASSIFICATION_ORDER, counts: data.by_classification, className: undefined },
           { title: "记忆来源", description: "人工干预量", rows: SOURCE_TYPE_ORDER, counts: data.by_source_type, className: undefined },
           { title: "记忆状态", description: "本地索引 · 长期趋势观察对象", rows: MEMORY_STATUS_ORDER, counts: data.memories, className: "sm:col-span-2 xl:col-span-3" },
-        ].map((cfg, i) => (
-          <div
-            key={cfg.title}
-            className="animate-editorial-fade-up"
-            style={{ animationDelay: `${300 + i * 60}ms` }}
-          >
+        ].map((cfg) => (
+          <div key={cfg.title}>
             <DistributionBars {...cfg} />
           </div>
         ))}
@@ -564,25 +590,52 @@ export function OverviewPage() {
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {/* 真实后端的 metrics.snapshot() 只回 {count, per_minute}，没有 timeline：
+                    旧实现在这种情况下把整张卡 80% 的面积留成两个「过去 5min 无数据」。
+                    有 timeline 就画热力图；没有就回落到每分钟速率（那是真有数据的）。 */}
                 <div>
                   <p className="section-label mb-2">append 写入</p>
-                  <Heatmap
-                    data={throughput.append_ok.timeline ?? []}
-                    rows={5}
-                    cols={12}
-                    ariaLabel="过去 5 分钟 append 写入分布"
-                    cellClassName="bg-success"
-                  />
+                  {throughput.append_ok.timeline?.length ? (
+                    <Heatmap
+                      data={throughput.append_ok.timeline}
+                      rows={5}
+                      cols={12}
+                      ariaLabel="过去 5 分钟 append 写入分布"
+                      cellClassName="bg-success"
+                    />
+                  ) : (
+                    <p className="text-sm text-foreground-muted">
+                      <span className="font-mono text-lg tabular-nums text-foreground-emphasis">
+                        {throughput.append_ok.per_minute}
+                      </span>{" "}
+                      次 / 分钟
+                      <span className="block text-xs text-foreground-soft">
+                        后端未提供逐格分布
+                      </span>
+                    </p>
+                  )}
                 </div>
                 <div>
                   <p className="section-label mb-2">recall 检索</p>
-                  <Heatmap
-                    data={throughput.recall_ok.timeline ?? []}
-                    rows={5}
-                    cols={12}
-                    ariaLabel="过去 5 分钟 recall 检索分布"
-                    cellClassName="bg-info"
-                  />
+                  {throughput.recall_ok.timeline?.length ? (
+                    <Heatmap
+                      data={throughput.recall_ok.timeline}
+                      rows={5}
+                      cols={12}
+                      ariaLabel="过去 5 分钟 recall 检索分布"
+                      cellClassName="bg-info"
+                    />
+                  ) : (
+                    <p className="text-sm text-foreground-muted">
+                      <span className="font-mono text-lg tabular-nums text-foreground-emphasis">
+                        {throughput.recall_ok.per_minute}
+                      </span>{" "}
+                      次 / 分钟
+                      <span className="block text-xs text-foreground-soft">
+                        后端未提供逐格分布
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -595,9 +648,9 @@ export function OverviewPage() {
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">最近治理动作</CardTitle>
-              <Link to="/audit" search={{ action: "all" }} className="text-xs text-foreground-intense hover:underline">
+              <AppLink to="/audit" search={{ action: "all" }} className="text-xs text-foreground-intense hover:underline">
                 查看全部 →
-              </Link>
+              </AppLink>
             </div>
             <CardDescription className="text-xs flex items-center gap-2">
               Top-5
@@ -607,13 +660,12 @@ export function OverviewPage() {
           <CardContent className="p-0">
             <ol className="relative pl-6 pr-4">
               {data.recent_audit_actions.map((action, i) => {
-                const tone = action.action === "delete" ? "bg-error" : action.action === "update" ? "bg-info" : "bg-violet";
+                const tone = action.action === "delete" ? "bg-error" : action.action === "update" ? "bg-info" : "bg-neutral-strong";
                 const label = action.action === "delete" ? "删除" : action.action === "update" ? "更新" : "重建";
                 return (
                   <li
                     key={action.audit_id}
-                    className="relative flex items-center gap-3 py-3 animate-editorial-fade-up"
-                    style={{ animationDelay: `${i * 40}ms` }}
+                    className="relative flex items-center gap-3 py-3"
                   >
                     <div className="absolute -left-3.5 top-1/2 -translate-y-1/2 flex flex-col items-center">
                       <span className={cn("z-10 size-2.5 rounded-full ring-4 ring-background", tone)} />
@@ -621,17 +673,17 @@ export function OverviewPage() {
                         <span className="absolute top-2.5 h-[calc(100%+0.5rem)] w-px bg-border" />
                       ) : null}
                     </div>
-                    <Badge variant={action.action === "delete" ? "error" : action.action === "update" ? "info" : "violet"}>
+                    <Badge variant={action.action === "delete" ? "error" : action.action === "update" ? "info" : "neutral"}>
                       {label}
                     </Badge>
-                    <Link
+                    <AppLink
                       to="/audit"
                       search={{ action: "all" }}
                       className="flex-1 truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline"
                       title={action.target}
                     >
                       {truncateMiddle(action.target, 18, 6)}
-                    </Link>
+                    </AppLink>
                     <span className="text-xs text-foreground-muted tabular-nums">
                       {action.created_at
                         ? new Date(action.created_at).toLocaleString("zh-CN", {

@@ -46,8 +46,37 @@ describe("C1 滚动位置恢复（部分生效，见注释）", () => {
     expect(router).toContain("scrollRestoration: true");
   });
 
-  it("仍保留 defaultViewTransition（不回归）", () => {
-    expect(MAIN).toContain("defaultViewTransition: true");
+  it("View Transition 默认关闭，只在换页面时开（B3）", () => {
+    // 旧实现 defaultViewTransition: true + 各页用 navigate({replace:true}) 同步筛选
+    // → 实测在筛选框打一个字就触发整页 root 快照 cross-fade（1 次 startViewTransition、
+    // 18 帧 VT 动画），侧栏 / 顶栏 / 主区一起淡入淡出。
+    expect(MAIN).toContain("defaultViewTransition: false");
+    // 过渡由 AppLink 按 pathname 判定
+    const APP_LINK = code("src/components/app-link.tsx");
+    expect(APP_LINK).toContain("isPathChange");
+    expect(APP_LINK).toContain("viewTransition={viewTransition}");
+  });
+
+  it("同页改 search 的 navigate 不开过渡", () => {
+    for (const [name, source] of [
+      ["memories", code("src/pages/memories.tsx")],
+      ["tasks", code("src/pages/tasks.tsx")],
+      ["govern", code("src/pages/govern.tsx")],
+      ["audit", code("src/pages/audit.tsx")],
+      ["config", code("src/pages/config.tsx")],
+    ] as const) {
+      // 这些 navigate 都是同页 search 同步，不应带 viewTransition: true
+      expect(source, `${name} 不应显式开 viewTransition`).not.toContain("viewTransition: true");
+    }
+  });
+
+  it("reduced-motion 下 View Transition 动画被关掉（* 盖不到 ::view-transition-*）", () => {
+    const css = src("src/index.css");
+    const block = css.match(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\n  \}/)?.[0] ?? "";
+    expect(block, "找不到 reduced-motion 块").not.toBe("");
+    expect(block).toMatch(/::view-transition-old\(\*\)/);
+    expect(block).toMatch(/::view-transition-new\(\*\)/);
+    expect(block).toMatch(/animation:\s*none\s*!important/);
   });
 
   it("滚动 key 用 pathname + page（纯函数，见 lib/scroll-key.ts）", () => {
@@ -77,10 +106,28 @@ describe("C1 滚动位置恢复（部分生效，见注释）", () => {
 
 describe("C2 路由切换后焦点移入主区", () => {
   it("焦点 effect 依赖 pathname（不是空 deps）", () => {
-    const block = MAIN.match(/useEffect\(\(\) => \{\s*document\.getElementById\("main"\)\?\.focus\(\);[\s\S]*?\}, \[([^\]]*)\]\);/)?.[0] ?? "";
-    expect(block, "找不到 main focus 的 useEffect").not.toBe("");
-    expect(block).not.toMatch(/\}, \[\]\);/);
-    expect(block).toMatch(/\[pathname\]/);
+    // 断言写在「移动焦点」那一行上：effect 现在有一个 isFirstRender 早退分支，
+    // 整块匹配会把早退分支也含进来，所以只钉关键那一句。
+    const block = MAIN.match(/document\.getElementById\("main"\)\?\.focus\([^)]*\);/)?.[0] ?? "";
+    expect(block, "找不到 main focus 调用").not.toBe("");
+    expect(MAIN).not.toMatch(/\}, \[\]\);/);
+    expect(MAIN).toMatch(/\}, \[pathname\]\);/);
+  });
+
+  it("首次挂载不抢焦点（否则一进页面主区就带焦点环，且 skip link 要 Shift+Tab 15 次）", () => {
+    // 实测：程序化 focus 也命中 :focus-visible，一进页面 <main> 就带 2px 环，
+    // 且第一次 Tab 直接从第一个输入框开始 —— skip link 被抢先。
+    expect(MAIN).toMatch(/isFirstRender/);
+    expect(MAIN).toMatch(/if \(isFirstRender\.current\)[\s\S]{0,80}return;/);
+  });
+
+  it("移焦点时用 preventScroll（否则导航后页面被滚到奇怪的位置）", () => {
+    expect(MAIN).toMatch(/focus\(\{\s*preventScroll:\s*true\s*\}\)/);
+  });
+
+  it("main 自身不画焦点环（tabIndex={-1} 的编程式焦点目标不需要可见环）", () => {
+    const css = src("src/index.css");
+    expect(css).toMatch(/#main:focus[\s\S]{0,80}outline:\s*none/);
   });
 
   it("用 useRouterState 取 pathname（只在路径变化时移焦点）", () => {

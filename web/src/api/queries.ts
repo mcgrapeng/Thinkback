@@ -22,6 +22,10 @@ export function useOverview() {
     queryKey: ["admin", "overview"],
     queryFn: ({ signal }) => api.overview(signal),
     refetchInterval: 30_000,
+    // 30s 轮询里一次失败不该把整个仪表盘换成错误态。旧实现没有 placeholderData：
+    // 实测有数据时 abort 一次轮询 → hero 数字消失、4 张 pulse 卡全没、整页变成
+    // 「无法加载总览数据」。保留上一次的数据，错误用顶部条幅提示。
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -30,6 +34,7 @@ export function useHealthDetail() {
     queryKey: ["admin", "health-detail"],
     queryFn: ({ signal }) => api.healthDetail(signal),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -51,7 +56,12 @@ export function useTasks(statuses: string | undefined, page = 1) {
     queryKey: ["admin", "tasks", statuses ?? "all", page],
     queryFn: ({ signal }) =>
       api.tasks(
-        { statuses, limit: TASKS_PAGE_SIZE, offset: (page - 1) * TASKS_PAGE_SIZE },
+        // 多要 1 行用于判定 hasMore（后端只回裸数组，没有 total）。见 tasks.tsx。
+        {
+          statuses,
+          limit: TASKS_PAGE_SIZE + 1,
+          offset: (page - 1) * TASKS_PAGE_SIZE,
+        },
         signal,
       ),
     refetchInterval: 30_000,
