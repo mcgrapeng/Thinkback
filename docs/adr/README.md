@@ -1,0 +1,40 @@
+# 架构决策记录
+
+每条记录写清三件事：**决定什么**、**为什么**、**代价是什么**。这些是 Thinkback 在设计上的取舍，不是事后合理化。
+
+记录按编号顺序追加，不修改已采纳的条目；推翻某条决定时新开一条并注明被取代者。
+
+## 记忆与擦除
+
+| # | 决定 | 代价 |
+| --- | --- | --- |
+| [0001](0001-erase-four-tier-and-engine-purge.md) | 擦除对外分四档声明：不可召回、逻辑删除、物理擦除、备份过期。前两档由服务保证，第三档在单副本下成立，第四档无机制故不宣称 | 绑定 mem0 内部表结构，因此固定 mem0 版本为 2.2.1；表结构对不上必须 fail-visible |
+| [0006](0006-unreachable-before-physical-delete.md) | 到期记忆先抑制成不可达（保留记录与墓碑），物理删除是独立作业。两者不合并 | 存储占用在保留期内不会下降 |
+| [0010](0010-retention-three-stages.md) | 保留期分三段执行 | — |
+
+## 抽取与归属
+
+| # | 决定 | 代价 |
+| --- | --- | --- |
+| [0008](0008-one-event-per-append.md) | 一次 append 收一条事件，幂等锚点就是事件 ID | 批量写入需多次调用，不引入批次 ID |
+| [0012](0012-extraction-prompt-as-versioned-file.md) | 抽取指令随 profile 存放，文件名带版本 | — |
+| [0014](0014-merge-extraction-prompts-service-side.md) | 抽取指令在服务侧拼接后传给引擎 | — |
+| [0015](0015-engine-silent-failure-and-attribution.md) | 引擎静默失败必须可见，事实归属需校验（P0） | — |
+| [0009](0009-policy-version-on-every-memory.md) | 每条记忆记录产生它的策略版本 | — |
+
+## 检索与分类
+
+| # | 决定 | 代价 |
+| --- | --- | --- |
+| [0002](0002-classification-authority.md) | 数据分类的判定权在服务端 | — |
+| [0003](0003-engine-score-is-relative.md) | 引擎分数只在同一次查询内可比 | — |
+| [0004](0004-chinese-bm25-before-filter-removal.md) | 中文词命中先于硬过滤下线 | — |
+| [0013](0013-context-view-is-structured.md) | 上下文视图是分段结构化的，不是自由文本 | — |
+
+## 契约与存储
+
+| # | 决定 | 代价 |
+| --- | --- | --- |
+| [0005](0005-global-round-id.md) | `round_id` 保持全局唯一 | — |
+| [0007](0007-thinkback-owns-collection-schema.md) | Milvus collection 由 Thinkback 预建，mem0 接管 | — |
+| [0011](0011-contract-replaces-in-place.md) | v2 契约直接替换现有端点，不并存 | 旧契约不留兼容层 |
