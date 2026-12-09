@@ -10,12 +10,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+  // signal 只在调用方给了时才带上：省略键比传 undefined 更干净，
+  // 也避免某些环境对显式 undefined 的 init 字段报错。
   const response = await fetch(path, {
     ...init,
     headers: {
       ...init?.headers,
     },
+    ...(signal ? { signal } : {}),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -38,7 +41,8 @@ export interface OverviewResponse {
   tasks: Record<string, number>;
   by_classification: Record<string, number>;
   by_source_type: Record<string, number>;
-  trends: {
+  /** 可选：真实后端 overview_stats() 不产出趋势，只有 mock 有。缺失时趋势区降级为空。 */
+  trends?: {
     active_memories_24h: number[];
     running_tasks_24h: number[];
     failed_24h: number[];
@@ -47,10 +51,11 @@ export interface OverviewResponse {
   };
   l3: L3BackgroundStatus;
   throughput_5min: {
-    append_ok: { count: number; per_minute: number; timeline: number[] };
-    append_fail: { count: number; per_minute: number; timeline: number[] };
-    recall_ok: { count: number; per_minute: number; timeline: number[] };
-    recall_fail: { count: number; per_minute: number; timeline: number[] };
+    /** 可选：真实 metrics.snapshot() 只返回 {count, per_minute}，不含 timeline。 */
+    append_ok: { count: number; per_minute: number; timeline?: number[] };
+    append_fail: { count: number; per_minute: number; timeline?: number[] };
+    recall_ok: { count: number; per_minute: number; timeline?: number[] };
+    recall_fail: { count: number; per_minute: number; timeline?: number[] };
   };
   recent_failed_tasks: Array<{
     task_id: string;
@@ -159,13 +164,18 @@ export interface ConfigResponse {
   fields: Array<{ name: string; value: unknown }>;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+async function post<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
     headers: {
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -184,34 +194,47 @@ function queryOf(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
-  overview: () => request<OverviewResponse>("/admin/api/overview"),
-  healthDetail: () => request<HealthDetailResponse>("/admin/api/health/detail"),
+  overview: (signal?: AbortSignal) =>
+    request<OverviewResponse>("/admin/api/overview", undefined, signal),
+  healthDetail: (signal?: AbortSignal) =>
+    request<HealthDetailResponse>("/admin/api/health/detail", undefined, signal),
   reclaimOrphanTasks: () =>
     post<ReclaimResponse>("/admin/api/maintenance/reclaim-orphan-tasks", {}),
-  tasks: (params: { statuses?: string; limit?: number; offset?: number }) => {
+  tasks: (
+    params: { statuses?: string; limit?: number; offset?: number },
+    signal?: AbortSignal,
+  ) => {
     const query = new URLSearchParams();
     if (params.statuses) query.set("statuses", params.statuses);
     if (params.limit) query.set("limit", String(params.limit));
-    if (params.offset) query.set("offset", String(params.offset));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
     const suffix = query.toString();
-    return request<TaskItem[]>(`/admin/api/tasks${suffix ? `?${suffix}` : ""}`);
+    return request<TaskItem[]>(`/admin/api/tasks${suffix ? `?${suffix}` : ""}`, undefined, signal);
   },
-  memories: (params: {
-    user_id?: string;
-    memory_scope_id?: string;
-    statuses?: string;
-    limit?: number;
-    offset?: number;
-  }) => request<MemoryListResponse>(`/admin/api/memories${queryOf(params)}`),
-  memorySource: (memoryId: string) =>
-    request<MemorySourceResponse>(`/admin/api/memories/${encodeURIComponent(memoryId)}/source`),
-  audit: (params: { action?: string; limit?: number; offset?: number }) =>
-    request<AuditItem[]>(`/admin/api/audit${queryOf(params)}`),
-  config: () => request<ConfigResponse>("/admin/api/config"),
-  deleteMemory: (body: Record<string, unknown>) =>
-    post<Record<string, unknown>>("/admin/api/delete", body),
-  updateMemory: (body: Record<string, unknown>) =>
-    post<Record<string, unknown>>("/admin/api/update", body),
-  rebuildMemory: (body: Record<string, unknown>) =>
-    post<Record<string, unknown>>("/admin/api/rebuild", body),
+  memories: (
+    params: {
+      user_id?: string;
+      memory_scope_id?: string;
+      statuses?: string;
+      limit?: number;
+      offset?: number;
+    },
+    signal?: AbortSignal,
+  ) => request<MemoryListResponse>(`/admin/api/memories${queryOf(params)}`, undefined, signal),
+  memorySource: (memoryId: string, signal?: AbortSignal) =>
+    request<MemorySourceResponse>(
+      `/admin/api/memories/${encodeURIComponent(memoryId)}/source`,
+      undefined,
+      signal,
+    ),
+  audit: (params: { action?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
+    request<AuditItem[]>(`/admin/api/audit${queryOf(params)}`, undefined, signal),
+  config: (signal?: AbortSignal) =>
+    request<ConfigResponse>("/admin/api/config", undefined, signal),
+  deleteMemory: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    post<Record<string, unknown>>("/admin/api/delete", body, signal),
+  updateMemory: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    post<Record<string, unknown>>("/admin/api/update", body, signal),
+  rebuildMemory: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    post<Record<string, unknown>>("/admin/api/rebuild", body, signal),
 };

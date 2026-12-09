@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useListKeyboardNavigation } from "@/lib/use-list-keyboard-nav";
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -59,7 +58,7 @@ function FieldHint({ text }: { text: string }) {
         <button
           type="button"
           aria-label="字段说明"
-          className="inline-flex size-3.5 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+          className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         >
           <Info aria-hidden="true" className="size-3" />
         </button>
@@ -77,7 +76,6 @@ function TimelineNode({
   detail,
   isLast,
   index,
-  isFocused,
 }: {
   createdAt: string;
   action: string;
@@ -86,16 +84,12 @@ function TimelineNode({
   detail: Record<string, unknown>;
   isLast: boolean;
   index: number;
-  isFocused: boolean;
 }) {
   const tone = ACTION_TONE[action] ?? "neutral";
   const label = ACTION_LABELS[action] ?? action;
   return (
     <li
-      className={cn(
-        "relative flex gap-4 pb-6 animate-editorial-fade-up transition-colors",
-        isFocused && "bg-background-muted/30 rounded-lg",
-      )}
+      className="relative flex gap-4 pb-6 animate-editorial-fade-up"
       style={{ animationDelay: `${Math.min(index * 30, 400)}ms` }}
     >
       {/* 左侧:时间 + 时间轴竖线 */}
@@ -108,7 +102,7 @@ function TimelineNode({
             hour12: false,
           })}
         </time>
-        <time className="text-[10px] text-foreground-muted tabular-nums" dateTime={createdAt}>
+        <time className="text-[0.625rem] text-foreground-muted tabular-nums" dateTime={createdAt}>
           {new Date(createdAt).toLocaleDateString("zh-CN", {
             month: "2-digit",
             day: "2-digit",
@@ -160,7 +154,7 @@ function TimelineNode({
               <summary className="cursor-pointer text-xs text-foreground-muted hover:text-foreground-emphasis select-none">
                 详情 <span className="text-foreground-soft">({Object.keys(detail).length} 字段)</span>
               </summary>
-              <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[11px] text-foreground-emphasis">
+              <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[0.6875rem] text-foreground-emphasis">
                 {JSON.stringify(detail, null, 2)}
               </pre>
             </details>
@@ -180,7 +174,8 @@ export function AuditPage() {
     limit,
   });
   const isFull = (data?.length ?? 0) >= limit;
-  const { selectedIndex } = useListKeyboardNavigation(data?.length ?? 0);
+  // 旧实现在此调 useListKeyboardNavigation 拿 selectedIndex（用于节点高亮），但审计
+  // 节点没有任何键盘行为 —— hook 只是无条件吞掉 j/k/方向键/空格。已移除。
 
   return (
     <div className="space-y-6">
@@ -248,7 +243,6 @@ export function AuditPage() {
                 detail={item.detail}
                 isLast={i === data.length - 1}
                 index={i}
-                isFocused={selectedIndex === i}
               />
             ))}
           </ol>

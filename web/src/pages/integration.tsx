@@ -43,6 +43,7 @@ const BUSINESS_ENDPOINTS: EndpointRow[] = [
   { method: "POST", path: "/v2/memory/delete", desc: "按单条 / 会话 / 用户全局范围删除记忆" },
   { method: "POST", path: "/v2/memory/suppress", desc: "逻辑下架：不再进入召回，原文与墓碑保留以供审计" },
   { method: "POST", path: "/v2/memory/erase", desc: "物理擦除 L1 轮次原文、L2 摘要正文、L3 索引与后端向量" },
+  { method: "GET", path: "/v2/memory/types", desc: "列出该 namespace 下已注册的记忆类型与策略（TTL / 分类 / 冲突 / 召回预算）；接入方靠它在运行时知道能写哪些类型" },
   { method: "GET", path: "/v2/memory/items", desc: "列出可编辑 / 可删除的长期记忆（query: user_id 必填）" },
   { method: "GET", path: "/v2/memory/items/{memory_id}", desc: "查询单条长期记忆详情（query: user_id 必填）" },
   { method: "GET", path: "/v2/memory/tasks/{task_id}", desc: "查询后台任务终态（异步写入的轮询入口）" },
@@ -62,6 +63,7 @@ const ADMIN_ENDPOINTS: EndpointRow[] = [
   { method: "POST", path: "/admin/api/maintenance/reclaim-orphan-tasks", desc: "维护：回收僵死的 running 任务为 failed" },
   { method: "GET", path: "/admin/api/health/detail", desc: "运行时身份：uptime、alembic head、连接池、关键开关" },
   { method: "GET", path: "/admin/api/config", desc: "运行配置只读视图（敏感值脱敏，不回明文）" },
+  { method: "GET", path: "/admin/api/memory-types/validate", desc: "逐份试载 memory type profile 目录下的全部配置文件，返回每份的 ok / error（遮蔽关系不继承）" },
 ];
 
 /** 错误码：src/thinkback/api/errors_standard.py 的 code_map + COMMON_ERROR_RESPONSES。 */
@@ -89,8 +91,8 @@ const FACTS = [
   { icon: AlertTriangle, title: "错误码 TB-1xxx", desc: "标准化错误响应" },
 ];
 
-const APPEND_CURL = `# 写入一轮对话（写操作，带幂等键）
-curl -X POST https://thinkback.internal/v2/memory/append \\
+const APPEND_CURL = `# 写入一条事件（写操作，带幂等键）
+curl -X POST https://thinkback.internal/v2/memory/events \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: idem_001" \\
   -d '{
@@ -136,7 +138,7 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
           setTimeout(() => setCopied(false), 1500);
         });
       }}
-      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 font-mono text-[10px] text-foreground-emphasis hover:bg-background-muted transition-colors"
+      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 font-mono text-[0.625rem] text-foreground-emphasis hover:bg-background-muted transition-colors"
     >
       {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3 text-foreground-soft" />}
       copy
@@ -166,7 +168,7 @@ function EndpointTable({
             {rows.map((ep) => (
               <tr key={ep.method + ep.path} className="border-b border-border-muted last:border-0">
                 <td className="px-4 py-2.5">
-                  <span className={cn("rounded-md px-2 py-0.5 font-mono text-[10px] font-medium", METHOD_TONE[ep.method])}>
+                  <span className={cn("rounded-md px-2 py-0.5 font-mono text-[0.625rem] font-medium", METHOD_TONE[ep.method])}>
                     {ep.method}
                   </span>
                 </td>
@@ -258,7 +260,7 @@ export function IntegrationPage() {
               <item.icon className="size-3.5 shrink-0 text-foreground-emphasis" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="truncate text-xs font-medium text-foreground-intense">{item.title}</p>
-                <p className="truncate text-[10px] text-foreground-muted">{item.desc}</p>
+                <p className="truncate text-[0.625rem] text-foreground-muted">{item.desc}</p>
               </div>
             </div>
           ))}

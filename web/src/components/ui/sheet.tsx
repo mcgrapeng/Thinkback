@@ -47,7 +47,8 @@ const SheetContent = React.forwardRef<
       {...props}
     >
       {children}
-      <SheetPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:pointer-events-none">
+      {/* 关闭按钮：图标只有 16×16px，用 p-3 -m-2 扩出 44px 热区而不撑开布局 */}
+      <SheetPrimitive.Close className="absolute right-4 top-4 -m-4 flex min-h-11 min-w-11 items-center justify-center rounded-sm p-4 opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:pointer-events-none">
         <X aria-hidden="true" className="size-4" />
         <span className="sr-only">关闭</span>
       </SheetPrimitive.Close>

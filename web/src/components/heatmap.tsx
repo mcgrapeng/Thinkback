@@ -24,7 +24,9 @@ export function Heatmap({
   showLegend?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const flat = data.slice(0, rows * cols);
+  // 后端可能不返回 timeline（真实 metrics.snapshot() 只有 count / per_minute）。
+  // 缺字段必须降级到 emptyHint，不能抛错 —— 抛错会被路由级 CatchBoundary 吃掉整个外壳。
+  const flat = (data ?? []).slice(0, rows * cols);
   const max = Math.max(1, ...flat);
   if (flat.length === 0) {
     return (
@@ -51,10 +53,10 @@ export function Heatmap({
               onMouseEnter={() => setHover(i)}
               className={cn(
                 "aspect-square rounded transition-colors",
-                v === 0
-                  ? "bg-background-muted"
-                  : "bg-info",
-                cellClassName,
+                // 零值格固定灰底；非零格才吃 cellClassName（回落 bg-info）。
+                // 旧实现把 cellClassName 无条件拼在后面，twMerge 判定它胜出，
+                // 零值格的灰底被删掉 → 「0 次」与「1 次」同色，数据可视化失效。
+                v === 0 ? "bg-background-muted" : (cellClassName ?? "bg-info"),
               )}
               style={
                 v > 0
@@ -67,7 +69,7 @@ export function Heatmap({
       </div>
       {/* 图例:色带 + 少→多 + 时间轴 */}
       {showLegend ? (
-        <div className="flex items-center gap-2 text-[10px] text-foreground-soft">
+        <div className="flex items-center gap-2 text-[0.625rem] text-foreground-soft">
           <span>少</span>
           <div className="flex h-2 flex-1 gap-px overflow-hidden rounded-full">
             {[0.15, 0.35, 0.55, 0.75, 1].map((o) => (

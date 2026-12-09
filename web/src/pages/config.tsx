@@ -65,21 +65,26 @@ const GROUP_ALIASES: Record<string, string> = {
   api: "接口 api",
 };
 
-/** 敏感字段关键词(大写不敏感) */
-const SECRET_PATTERNS = [
-  /password/i,
-  /secret/i,
-  /token/i,
-  /key/i,
-  /credential/i,
-];
+/**
+ * 敏感字段关键词（大写不敏感）。
+ *
+ * 必须与后端 `admin.py` 的 `_SENSITIVE_MARKERS` 对齐：
+ * `("password", "token", "secret", "key", "url")`。
+ *
+ * 旧实现漏了 `url`：后端已把 `raw_database_url`（内含密码）、`milvus_url`、
+ * `memory_llm_base_url` 等掩成 `***`，但前端不给它们 SECRET 徽章 —— 运维看到
+ * 一个没有标记的 `***` 值，无法判断它是被掩蔽了还是配置里真的就是三个星号。
+ * `credential` 保留：后端没有但多一个只影响徽章显示，不会泄密（值已被掩）。
+ */
+const SECRET_PATTERNS = [/password/i, /secret/i, /token/i, /key/i, /credential/i, /url/i];
+
+/** 后端掩码占位符：值为它时一律视为敏感（不依赖名字推断）。 */
+const MASKED_VALUE = "***";
 
 function isSecret(name: string, value: unknown): boolean {
   if (SECRET_PATTERNS.some((re) => re.test(name))) return true;
-  if (typeof value === "string") {
-    if (value.includes("***") || value.includes("://") && /:\*\*\*@/.test(value)) return true;
-  }
-  return false;
+  // 名字不在白名单但值已被后端掩码：仍标为敏感，避免「*** 无徽章」的不一致。
+  return value === MASKED_VALUE;
 }
 
 function groupOf(name: string): string {
@@ -100,6 +105,8 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       type="button"
       className="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-xs text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
       title={`${text}（点击复制）`}
+      // title 不能当唯一可访问名称（axe: label-title-only）。给读屏一个真名字。
+      aria-label={`复制${label ? ` ${label}` : ""}的值 ${text}`}
       onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true);
@@ -112,7 +119,7 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       {copied ? (
         <Check aria-hidden="true" className="size-3 shrink-0 text-success" />
       ) : (
-        <span aria-hidden="true" className="shrink-0 text-foreground-soft text-[10px]">copy</span>
+        <span aria-hidden="true" className="shrink-0 text-foreground-soft text-[0.625rem]">copy</span>
       )}
     </button>
   );
@@ -171,6 +178,9 @@ export function ConfigPage() {
             aria-hidden="true"
             className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-foreground-muted"
           />
+          <label className="sr-only" htmlFor="config-search">
+            搜索配置项
+          </label>
           <Input
             id="config-search"
             className="pl-11 h-11 rounded-xl"
@@ -237,7 +247,7 @@ export function ConfigPage() {
                             <TooltipTrigger asChild>
                               <span
                                 aria-label="敏感字段"
-                                className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-[10px] font-medium text-warning"
+                                className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-[0.625rem] font-medium text-warning"
                               >
                                 <Lock aria-hidden="true" className="size-2.5" />
                                 SECRET

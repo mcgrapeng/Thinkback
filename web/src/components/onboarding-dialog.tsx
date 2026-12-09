@@ -3,7 +3,7 @@
  * 首次访问(localStorage 无标记)自动弹出;点击任意按钮后关闭并记住。
  * 也可通过 sidebar 的 ? 按钮重新打开。 */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Brain,
@@ -79,6 +79,8 @@ const KNOWLEDGE = [
 export function OnboardingDialog() {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!localStorage.getItem(STORAGE_KEY)) {
@@ -86,10 +88,63 @@ export function OnboardingDialog() {
     }
   }, []);
 
+  // openOnboarding() 导出了很久但**没有任何监听者**（死代码）：侧栏也没有「?」按钮。
+  // 现在接上：dispatch `open-onboarding` 就重新打开引导（并回到第 1 步）。
+  useEffect(() => {
+    const reopen = () => {
+      setStep(0);
+      setOpen(true);
+    };
+    window.addEventListener("open-onboarding", reopen);
+    return () => window.removeEventListener("open-onboarding", reopen);
+  }, []);
+
   const close = () => {
     setOpen(false);
     localStorage.setItem(STORAGE_KEY, "1");
+    // 焦点回到打开前的位置（若是首次访问自动弹出，则回到 body）
+    previouslyFocused.current?.focus?.();
   };
+
+  // 打开时把焦点移进对话框；关闭时移除监听。
+  // 旧实现是纯 div + onClick：无 role / aria-modal / Escape / 焦点管理，
+  // 键盘用户 Tab 会走到背景里，Esc 也关不掉。
+  useEffect(() => {
+    if (!open) return;
+    previouslyFocused.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+        return;
+      }
+      // 焦点陷阱：Tab / Shift+Tab 在对话框内循环
+      if (event.key !== "Tab") return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = [
+        ...root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (event.shiftKey && (active === first || !root.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!open) return null;
 
@@ -99,7 +154,13 @@ export function OnboardingDialog() {
       onClick={close}
     >
       <div
-        className="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-border bg-background shadow-2xl"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-title"
+        aria-describedby="onboarding-desc"
+        tabIndex={-1}
+        className="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-border bg-background shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -113,10 +174,10 @@ export function OnboardingDialog() {
 
         <div className="p-8 pb-4">
           <p className="section-label">WELCOME TO THINKBACK</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-tight">
+          <h2 id="onboarding-title" className="mt-2 text-3xl font-semibold tracking-tight">
             记忆治理台 · 快速上手
           </h2>
-          <p className="mt-2 text-sm text-foreground-muted leading-relaxed">
+          <p id="onboarding-desc" className="mt-2 text-sm text-foreground-muted leading-relaxed">
             Thinkback 帮你管理 AI 从对话中自动抽取的「记忆」。以下是 6 个核心页面和你需要知道的概念。
           </p>
         </div>
@@ -135,7 +196,7 @@ export function OnboardingDialog() {
                     <p className="text-sm font-semibold text-foreground-intense">{page.title}</p>
                   </div>
                   <p className="text-xs text-foreground-muted leading-relaxed">{page.desc}</p>
-                  <p className="text-[11px] text-foreground-soft leading-relaxed border-l-2 border-border-warm pl-2">
+                  <p className="text-[0.6875rem] text-foreground-soft leading-relaxed border-l-2 border-border-warm pl-2">
                     {page.tip}
                   </p>
                 </div>
@@ -172,7 +233,7 @@ export function OnboardingDialog() {
                   ["Esc", "关闭弹窗/清除选中"],
                 ].map(([key, desc]) => (
                   <div key={key} className="flex items-center gap-3">
-                    <kbd className="inline-flex min-w-[80px] justify-center rounded-md border border-border bg-background-muted px-2 py-0.5 font-mono text-[10px]">
+                    <kbd className="inline-flex min-w-[80px] justify-center rounded-md border border-border bg-background-muted px-2 py-0.5 font-mono text-[0.625rem]">
                       {key}
                     </kbd>
                     <span>{desc}</span>
