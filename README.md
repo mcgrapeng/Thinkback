@@ -4,7 +4,7 @@
 
 <br>
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-1f2937.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-1f2937.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-1f2937.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688.svg)](https://fastapi.tiangolo.com)
 [![mypy strict](https://img.shields.io/badge/types-mypy%20strict-009688.svg)](https://mypy.readthedocs.io)
@@ -39,7 +39,7 @@ API on `:7002`, admin console on `:7001`. Ports shift automatically when taken.
 | **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall |
 | **04** | [Admin console](#04--admin-console) | Seven pages |
 | **05** | [Operating it](#05--operating-it) | Performance, config, layout |
-| **06** | [License](#06--license) | Free for individuals, paid for companies |
+| **06** | [License](#06--license) | Apache 2.0, commercial use permitted |
 | **07** | [Reference](#07--reference) | API surface, FAQ, doc index |
 
 <img src="assets/rule.svg" alt="" width="100%">
@@ -338,22 +338,11 @@ Operations in [docs/RUNBOOK.md](docs/RUNBOOK.md), architecture in [docs/ARCHITEC
 
 ## 06 · License
 
-Thinkback is **dual-licensed**.
+[Apache License 2.0](LICENSE).
 
-| Use | License | Cost |
-| --- | --- | --- |
-| Personal use, research, teaching, hobby projects | AGPL-3.0 | Free |
-| Open source projects | AGPL-3.0 | Free |
-| Internal company use, without distributing and without offering it as a network service | AGPL-3.0 | Free |
-| Shipped inside a proprietary product, or offered as a hosted service | Commercial | Paid |
+Use it, modify it, distribute it, including commercially. The only requirement is that you keep the copyright notice and the disclaimer.
 
-**Why AGPL-3.0**: if you modify Thinkback and offer it as a network service, AGPL requires you to make the complete corresponding source of your modified version available to that service's users. That closes the "run it as a SaaS and keep the changes" path without affecting individual or open source use.
-
-**The commercial license** grants: the right to use, modify and distribute without AGPL's copyleft obligations; the right to keep your modifications and integrations proprietary; and a warranty and indemnity the open source license does not provide.
-
-To request a commercial license, start a [discussion](https://github.com/mcgrapeng/Thinkback/discussions) titled `Commercial license` and describe your intended use. We move the conversation to a private channel once the scope is clear.
-
-Full terms in [LICENSE](LICENSE). The previous Apache 2.0 version is kept at [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0).
+Apache 2.0 also carries an explicit patent grant: contributors license their patents to users of their contributions, and that grant terminates if a user sues the project over patents. That clause protects both adopters and contributors.
 
 <img src="assets/rule.svg" alt="" width="100%">
 
