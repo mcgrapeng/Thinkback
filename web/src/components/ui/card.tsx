@@ -6,7 +6,10 @@ const cardVariants = cva("rounded-2xl border bg-card text-card-foreground", {
   variants: {
     variant: {
       default: "border-border shadow-xs",
-      elevated: "rounded-3xl border-border shadow-md transition-shadow hover:shadow-lg",
+      // 旧实现的 elevated 带 `transition-shadow hover:shadow-lg`，但卡片本身不可点 ——
+      // 悬停暗示「可点」却没有任何动作（8 处在用）。静态卡片不该对指针有反应，
+      // 阴影层级已经承担了「浮起」的表达。
+      elevated: "rounded-3xl border-border shadow-md",
     },
   },
   defaultVariants: {
@@ -39,11 +42,14 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+function CardTitle({ className, ...props }: React.ComponentProps<"h2">) {
+  // 旧实现是 <div>：卡片标题在读屏的标题列表里根本不存在（实测全部 DIV）。
+  // 用 h2：卡片标题都直接跟在页面 h1 之后（govern / overview 里没有中间层 h2），
+  // 用 h3 会被 axe 判 heading-order 跳级。
   return (
-    <div
+    <h2
       data-slot="card-title"
-      className={cn("text-lg font-semibold leading-snug tracking-tight", className)}
+      className={cn("text-lg font-semibold leading-snug", className)}
       {...props}
     />
   );

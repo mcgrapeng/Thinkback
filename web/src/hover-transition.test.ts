@@ -1,0 +1,107 @@
+/** 悬停与过渡（C1 / C2）回归。
+ *
+ * C1：触屏上不应用悬停样式。
+ *   旧实现只有 `.row-hover-warm` / `.kpi-tile-hover` 两条自写规则包在 (hover: hover)
+ *   里，其余 48 处 `hover:` 工具类全裸（构建产物 17 条 :hover，只有 2 组在 media
+ *   内）—— 触屏点完按钮「粘住」上浮 / 底色，直到点别处。
+ *
+ *   踩过的坑：想用 `@custom-variant hover (@media (hover: hover) { &:hover })`
+ *   一次性覆盖，但 Tailwind v4.3.3 不支持在 custom-variant 选择器里嵌 @media ——
+ *   实测四种写法生成的 `hover:` 规则数都是 **0**，等于把悬停整体删掉（比原问题更糟）。
+ *   现在的做法是文件末尾的 `@media (hover: none)` 复位位移 / 阴影。
+ *
+ * C2：`transition-[transform,colors,box-shadow]` 里的 `colors` 不是合法
+ *   transition-property 值（getComputedStyle 原样返回、浏览器忽略），而 v4 的上浮
+ *   走 `translate`、按压走 `scale` —— 实测悬停上浮与按压反馈都是瞬切。
+ */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+const CSS = readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+const BUTTON = readFileSync(path.resolve(process.cwd(), "src/components/ui/button.tsx"), "utf8");
+
+/** 去掉注释：注释里会提到旧类名（那不是代码里还有）。 */
+function code(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+describe("C1 触屏不应用悬停样式", () => {
+  it("有 @media (hover: none) 复位规则", () => {
+    expect(CSS).toMatch(/@media\s*\(hover:\s*none\)/);
+  });
+
+  it("复位规则盖住位移与阴影（hover 工具类会设的属性）", () => {
+    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(block, "找不到 (hover: none) 块").not.toBe("");
+    expect(block).toMatch(/translate:\s*none/);
+    expect(block).toMatch(/box-shadow:\s*none/);
+  });
+
+  it("复位规则不用 !important（否则会盖掉元素自身的类，按钮底色消失）", () => {
+    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(block).not.toContain("!important");
+  });
+
+  it("复位规则不用 revert / inherit / revert-layer（实测分别回落成透明 / 白底黑字 / UA 按钮色）", () => {
+    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    for (const bad of ["revert", "inherit"]) {
+      expect(block, `不应使用 ${bad}`).not.toMatch(new RegExp(`:\\s*${bad}`));
+    }
+  });
+
+  it("没有把 hover 变体改坏（@custom-variant hover 会让悬停整体消失）", () => {
+    // 这条是护栏：一旦有人再写 custom-variant 形式的 hover，hover: 工具类会全部不生成。
+    // 注释里会提到那个写法（解释为什么不这么写），所以先剥注释。
+    expect(code(CSS)).not.toMatch(/@custom-variant\s+hover\b/);
+  });
+
+  it("自写的 row-hover-warm 仍包在 (hover: hover) 里", () => {
+    const rule = CSS.match(/\.row-hover-warm:hover\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).not.toBe("");
+    const ruleIndex = CSS.indexOf(rule);
+    const mediaIndex = CSS.lastIndexOf("@media (hover: hover)", ruleIndex);
+    expect(mediaIndex, "row-hover-warm:hover 必须在 @media (hover: hover) 之内").toBeGreaterThan(-1);
+  });
+
+  it("row-hover-warm 悬停不再改左边框（与选中态的 info 蓝撞色）", () => {
+    const rule = CSS.match(/\.row-hover-warm:hover\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rule).not.toContain("border-left-color");
+  });
+});
+
+describe("C2 按钮过渡属性合法", () => {
+  const variants = code(BUTTON);
+
+  it("不再用 colors（不是合法 transition-property 值）", () => {
+    expect(variants).not.toMatch(/transition-\[[^\]]*\bcolors\b[^\]]*\]/);
+  });
+
+  it("覆盖 v4 实际做动画的属性（translate / scale）", () => {
+    const decl = variants.match(/transition-\[([^\]]+)\]/)?.[1] ?? "";
+    expect(decl, "找不到 transition-[...] 声明").not.toBe("");
+    for (const prop of ["translate", "scale", "box-shadow", "color", "background-color"]) {
+      expect(decl, `缺 ${prop}`).toContain(prop);
+    }
+  });
+
+  it("按压反馈仍在（active:scale）", () => {
+    expect(variants).toContain("active:scale-[0.98]");
+  });
+
+  it("过渡有显式时长与缓动（不靠 Tailwind 默认值）", () => {
+    expect(variants).toMatch(/duration-150/);
+    expect(variants).toMatch(/ease-out/);
+  });
+});
+
+describe("C2 注释里不写类名字面量（Tailwind 会扫源码文本生成无用规则）", () => {
+  it("button.tsx 的注释不含 transition-[...] 字面量", () => {
+    const comments = [...BUTTON.matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g)].map((m) => m[0]);
+    for (const comment of comments) {
+      expect(comment, `注释里出现了类名字面量：${comment.slice(0, 60)}`).not.toMatch(
+        /transition-\[[^\]]+\]/,
+      );
+    }
+  });
+});

@@ -1,5 +1,24 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+/**
+ * 告诉 twMerge：`text-display-*` 是**字号**工具类，不是颜色。
+ *
+ * 根因：twMerge 按 `text-` 前缀把 `text-display-md` 归到「文字颜色」组，于是同一
+ * 元素上只要有 `text-foreground-intense` / `text-error` 这类颜色类，字号类就被
+ * 当成冲突项**删掉**。实测 4 处展示数字全部受害：
+ *   - 总览 4 张 pulse KPI：class 只剩 `tabular-nums leading-none text-foreground-intense`，
+ *     实际渲染 15px 而不是 48px —— 「48px 副 KPI」的设计静默失效；
+ *   - 任务监控 4 张 KPI、同理。
+ * （hero 的 text-display-xl 没受害，只因为它用裸 className 而不是 cn()。）
+ */
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      "font-size": [{ text: ["display-xl", "display-lg", "display-md"] }],
+    },
+  },
+});
 
 /** shadcn 标准 cn：类合并 + tailwind 冲突消解。 */
 export function cn(...inputs: ClassValue[]) {
