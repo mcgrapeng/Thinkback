@@ -59,7 +59,9 @@ export function EmptyState({
       >
         <Icon aria-hidden="true" className={cn("size-7", config.iconClass)} />
       </div>
-      <h3 className="text-base font-semibold text-foreground-intense">{title}</h3>
+      {/* h2 而不是 h3：页面 h1 之后直接出现 h3 会让 axe 报 heading-order
+          （实测 4 处空 / 错状态全部命中）。 */}
+      <h2 className="text-base font-semibold text-foreground-intense">{title}</h2>
       {description ? (
         <p className="max-w-md text-sm text-foreground-muted leading-relaxed">{description}</p>
       ) : null}

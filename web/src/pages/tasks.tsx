@@ -1,7 +1,7 @@
 /** P3 任务监控:Editorial Premium 重做。
  *
  * 布局:Hero KPI 4 卡(运行中/失败/死信/pending,带 sparkline) → Tab 长条(全部/运行中/失败/死信) → 任务卡片列表(每行可展开) */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ChevronDown,
@@ -23,6 +23,8 @@ import { Skeleton, SkeletonLines } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/status-badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { copyText, copyFailureMessage } from "@/lib/clipboard";
+import { useDocumentTitle } from "@/lib/document-title";
 
 const TABS = [
   { value: "all", label: "全部", statuses: undefined },
@@ -48,26 +50,26 @@ function TaskDetail({ task }: { task: TaskItem }) {
   return (
     <div className="grid grid-cols-1 gap-4 px-5 pb-5 pt-1 sm:grid-cols-2">
       <div className="space-y-1">
-        <p className="section-label text-[0.625rem]">REQUEST ID</p>
+        <p className="section-label label-latin text-[0.625rem]">REQUEST ID</p>
         <p className="break-all font-mono text-xs text-foreground-emphasis">
           {task.request_id}
         </p>
       </div>
       <div className="space-y-1">
-        <p className="section-label text-[0.625rem]">SCOPE</p>
+        <p className="section-label label-latin text-[0.625rem]">SCOPE</p>
         <pre className="overflow-auto rounded-lg bg-background-muted p-2 font-mono text-[0.6875rem] text-foreground-emphasis">
           {JSON.stringify(task.scope, null, 2)}
         </pre>
       </div>
       <div className="sm:col-span-2 space-y-1">
-        <p className="section-label text-[0.625rem]">RESULT · JSON</p>
+        <p className="section-label label-latin text-[0.625rem]">RESULT · JSON</p>
         <pre className="max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[0.6875rem] text-foreground-emphasis">
           {JSON.stringify(task.result ?? {}, null, 2)}
         </pre>
       </div>
       {task.last_error ? (
         <div className="sm:col-span-2 space-y-1">
-          <p className="section-label text-[0.625rem] text-error">LAST ERROR</p>
+          <p className="section-label label-latin text-[0.625rem] text-error">LAST ERROR</p>
           <p className="break-all rounded-lg bg-error-soft/40 p-3 font-mono text-xs text-error">
             {task.last_error}
           </p>
@@ -86,25 +88,26 @@ function TaskCard({
   task,
   expanded,
   onToggle,
-  index,
 }: {
   task: TaskItem;
   expanded: boolean;
   onToggle: () => void;
-  index: number;
 }) {
   const retry = task.retry_count ?? 0;
   const tone = retryTone(retry);
   return (
     <li
-      className="group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 animate-editorial-fade-up transition-colors border-transparent"
-      style={{ animationDelay: `${Math.min(index * 30, 400)}ms` }}
+      // 不逐条 stagger：实测翻页 / 切换筛选后每行重放入场动画（30ms 步进、640ms
+      // 时长），末行有近 0.8s 不可见。入场动画只留给路由切换。
+      className="group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 transition-colors border-transparent"
     >
       <div className="flex items-start gap-3">
         <Button
           variant="ghost"
           size="icon"
-          className="size-7 shrink-0"
+          // 旧实现是 `size-7`（28×28px，实测）覆盖了 icon 变体的 size-11 —— 展开任务
+          // 详情是这一行唯一的操作，28px 远低于 44px 触达指引。
+          className="min-h-11 min-w-11 shrink-0"
           aria-expanded={expanded}
           aria-label={expanded ? `收起 ${task.task_id} 详情` : `展开 ${task.task_id} 详情`}
           onClick={onToggle}
@@ -115,13 +118,17 @@ function TaskCard({
           <div className="flex flex-wrap items-baseline gap-3">
             <button
               type="button"
-              className="truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              // 旧实现只有 14×16px（纯文字按钮），远低于 44px 触达指引。
+              // min-w-11 也必要：短 ID（如 "t1"）只有 14px 宽，没有宽度下限手指点不中。
+              className="-my-2 inline-flex min-h-11 min-w-11 max-w-full items-center justify-center truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               title={`${task.task_id}（点击复制）`}
+              aria-label={`复制任务 ID ${task.task_id}`}
               onClick={(e) => {
                 e.stopPropagation();
-                void navigator.clipboard?.writeText(task.task_id).then(() =>
-                  toast.success("已复制任务 ID"),
-                );
+                void copyText(task.task_id).then((outcome) => {
+                  if (outcome === "copied") toast.success("已复制任务 ID");
+                  else toast.error(copyFailureMessage(outcome));
+                });
               }}
             >
               {task.task_id}
@@ -139,17 +146,25 @@ function TaskCard({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {retry > 0 ? (
               <Tooltip>
+                {/* 旧实现的 TooltipTrigger 包的是 <span>（实测 tabindex=null）：键盘与
+                    触屏拿不到「5 次后进入死信」这条关键信息。改成真 button。 */}
                 <TooltipTrigger asChild>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 cursor-help",
-                      tone === "warning" && "bg-warning-soft text-warning",
-                      tone === "violet" && "bg-violet-soft text-violet",
-                      tone === "neutral" && "bg-background-muted text-foreground-muted",
-                    )}
+                  <button
+                    type="button"
+                    aria-label={`已重试 ${retry} 次，5 次后进入死信`}
+                    className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center p-4"
                   >
-                    重试 <span className="font-mono tabular-nums">{retry}</span>
-                  </span>
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5",
+                        tone === "warning" && "bg-warning-soft text-warning",
+                        tone === "violet" && "bg-violet-soft text-violet",
+                        tone === "neutral" && "bg-background-muted text-foreground-muted",
+                      )}
+                    >
+                      重试 <span className="font-mono tabular-nums">{retry}</span>
+                    </span>
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent>已重试 {retry} 次 · 5 次后进入死信</TooltipContent>
               </Tooltip>
@@ -177,24 +192,32 @@ function TaskCard({
 }
 
 export function TasksPage() {
+  useDocumentTitle("任务监控");
   const navigate = useNavigate({ from: "/tasks" });
   // 类型由路由的 validateSearch 保证（见 main.tsx）。
   const search = useSearch({ from: "/tasks" });
   const [tab, setTab] = useState<TabValue>(search.tab);
-  const [page, setPage] = useState(1);
+  // 页码初值来自 URL（可深链 / 刷新保持）。旧实现恒为 1。
+  const [page, setPage] = useState(search.page ?? 1);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const activeTab = TABS.find((t) => t.value === tab) ?? TABS[0];
-  const { data, isPending, isError, refetch, dataUpdatedAt, isPlaceholderData } =
+  const { data, isPending, isError, error, refetch, dataUpdatedAt, isPlaceholderData } =
     useTasks(activeTab.statuses, page);
   // 旧实现在此调 useListKeyboardNavigation 拿 selectedIndex（用于行高亮），但任务行
   // 没有绑定任何选中/展开键盘行为 —— hook 只是无条件吞掉 j/k/方向键/空格。
   // 已移除：键盘滚动与按钮空格激活恢复原生行为。
 
-  // tab 同步 URL(可深链)；切 tab 必须回到第 1 页。
-  // resetScroll: false：同页 search 变化不该让 router 滚到顶。
+  // tab + page 同步 URL（可深链）；resetScroll: false：同页 search 变化不该让
+  // router 滚到顶。只在值真变了才发，避免深链被无意义地改写。page=1 时不写进
+  // URL（与 scrollKeyFor 的口径一致：?page=1 与无 page 是同一页内容）。
+  const urlSearch = page === 1 ? { tab } : { tab, page };
+  const lastUrlRef = useRef<{ tab: string; page?: number } | null>(null);
   useEffect(() => {
-    navigate({ search: { tab }, replace: true, resetScroll: false });
-  }, [tab, navigate]);
+    const last = lastUrlRef.current;
+    if (last && last.tab === urlSearch.tab && last.page === urlSearch.page) return;
+    lastUrlRef.current = urlSearch;
+    void navigate({ search: urlSearch, replace: true, resetScroll: false });
+  }, [tab, page, navigate]);
 
   const switchTab = (next: TabValue) => {
     setTab(next);
@@ -220,7 +243,14 @@ export function TasksPage() {
     dead_letter: overview.data?.tasks.dead_letter ?? 0,
   };
   const pageRows = data?.length ?? 0;
-  const hasMore = pageRows === TASKS_PAGE_SIZE;
+  // hasMore 判定：`/admin/api/tasks` 只回裸数组（没有 total），所以后端无法直接告诉
+  // 我们「还有没有」。旧实现用 `pageRows === TASKS_PAGE_SIZE` 猜：总数恰为 50 的倍数
+  // 时「下一页」仍可点，翻过去拿到空列表 + 空状态（实测）。
+  //
+  // 做法：每页多要 1 行（limit+1），用「多出来那行在不在」判定 hasMore，然后把多
+  // 出来的行裁掉不渲染。代价是每页多传 1 行，换来的是不再出现假页。
+  const hasMore = pageRows > TASKS_PAGE_SIZE;
+  const rows = useMemo(() => (data ?? []).slice(0, TASKS_PAGE_SIZE), [data]);
 
   return (
     <div className="space-y-6">
@@ -258,7 +288,7 @@ export function TasksPage() {
                   : "text-foreground-intense";
           return (
             <div key={kpi.key} className="space-y-2">
-              <p className="section-label">{kpi.label}</p>
+              <p className="section-label label-latin">{kpi.label}</p>
               <p
                 className={cn(
                   "text-display-md tabular-nums leading-none",
@@ -281,14 +311,14 @@ export function TasksPage() {
 
       <div className="editorial-rule" />
 
-      {/* Tab 长条 */}
+      {/* 状态筛选：role="group" + aria-pressed（不是 tablist —— 无 aria-controls /
+          无 tabpanel / 方向键不动，实测）。 */}
       <div
-        className="flex flex-wrap items-center gap-2 animate-editorial-fade-up"
-        style={{ animationDelay: "60ms" }}
-        role="tablist"
+        className="flex flex-wrap items-center gap-2 sm:gap-3"
+        role="group"
         aria-label="任务状态筛选"
       >
-        <p className="section-label mr-2" aria-hidden="true">
+        <p className="section-label label-latin mr-2" aria-hidden="true">
           STATUS
         </p>
         {TABS.map((t) => {
@@ -296,11 +326,11 @@ export function TasksPage() {
           return (
             <button
               key={t.value}
-              role="tab"
-              aria-selected={active}
+              type="button"
+              aria-pressed={active}
               onClick={() => switchTab(t.value)}
               className={cn(
-                "relative rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
+                "relative min-h-11 rounded-xl border px-4 text-sm font-medium transition-colors",
                 active
                   ? "border-foreground-intense text-foreground-intense bg-background"
                   : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
@@ -332,9 +362,10 @@ export function TasksPage() {
           icon={AlertTriangle}
           title="无法加载任务列表"
           description="请确认后端服务可达、且在内网可访问。"
-          action={{ label: "重试", onClick: () => refetch() }}
+          detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
+          action={{ label: "重试", onClick: () => void refetch() }}
         />
-      ) : data.length === 0 ? (
+      ) : rows.length === 0 ? (
         <EmptyState
           icon={Inbox}
           title="当前筛选下没有任务"
@@ -343,7 +374,7 @@ export function TasksPage() {
       ) : (
         <>
           <p className="text-sm text-foreground-muted tabular-nums">
-            第 {page} 页 · 本页 {pageRows} 个任务
+            第 {page} 页 · 本页 {rows.length} 个任务
             {hasMore ? " · 还有更多" : " · 已到底"}
           </p>
           <ul
@@ -352,14 +383,14 @@ export function TasksPage() {
               // placeholderData 期间保留上一页内容并变淡，替代「列表消失 → 骨架」
               isPlaceholderData && "opacity-50",
             )}
+            aria-busy={isPlaceholderData}
           >
-            {data.map((task, i) => (
+            {rows.map((task) => (
               <TaskCard
                 key={task.task_id}
                 task={task}
                 expanded={expanded.has(task.task_id)}
                 onToggle={() => toggle(task.task_id)}
-                index={i}
               />
             ))}
           </ul>

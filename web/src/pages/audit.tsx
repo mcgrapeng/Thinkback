@@ -2,8 +2,8 @@
  *
  * 每条记录是一条时间轴节点:左侧时间(竖向刻度) + 右侧操作内容(操作者/动作/目标/详情)。 */
 
-import { useState } from "react";
-import { useSearch } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { useAudit } from "@/api/queries";
@@ -23,6 +23,8 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { copyText, copyFailureMessage } from "@/lib/clipboard";
+import { useDocumentTitle } from "@/lib/document-title";
 
 const ACTION_OPTIONS = [
   { value: "all", label: "全部动作" },
@@ -41,10 +43,10 @@ const ACTION_LABELS: Record<string, string> = {
   source: "读原文",
 };
 
-const ACTION_TONE: Record<string, "error" | "info" | "violet" | "neutral"> = {
+const ACTION_TONE: Record<string, "error" | "info" | "neutral"> = {
   delete: "error",
   update: "info",
-  rebuild: "violet",
+  rebuild: "neutral",
   list: "neutral",
   source: "neutral",
 };
@@ -75,7 +77,6 @@ function TimelineNode({
   operator,
   detail,
   isLast,
-  index,
 }: {
   createdAt: string;
   action: string;
@@ -83,14 +84,14 @@ function TimelineNode({
   operator: string;
   detail: Record<string, unknown>;
   isLast: boolean;
-  index: number;
 }) {
   const tone = ACTION_TONE[action] ?? "neutral";
   const label = ACTION_LABELS[action] ?? action;
   return (
     <li
-      className="relative flex gap-4 pb-6 animate-editorial-fade-up"
-      style={{ animationDelay: `${Math.min(index * 30, 400)}ms` }}
+      // 不逐条 stagger：实测「加载更多」后每条节点重放入场动画（30ms 步进、
+      // 640ms 时长），新出现的行有近 0.6s 不可见。入场动画只留给路由切换。
+      className="relative flex gap-4 pb-6"
     >
       {/* 左侧:时间 + 时间轴竖线 */}
       <div className="flex w-20 shrink-0 flex-col items-end pt-0.5">
@@ -116,7 +117,7 @@ function TimelineNode({
             "z-10 mt-1.5 size-3 rounded-full ring-4 ring-background",
             tone === "error" && "bg-error",
             tone === "info" && "bg-info",
-            tone === "violet" && "bg-violet",
+            tone === "neutral" && "bg-neutral-strong",
           )}
         />
         {isLast ? null : (
@@ -127,7 +128,7 @@ function TimelineNode({
       <div className="flex-1 min-w-0">
         <div className="rounded-2xl border border-border bg-card p-4 hover:shadow-md transition-shadow">
           <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Badge variant={tone as "error" | "info" | "violet"}>
+          <Badge variant={tone as "error" | "info" | "neutral"}>
               {label}
             </Badge>
             <span className="text-xs text-foreground-muted">
@@ -141,10 +142,12 @@ function TimelineNode({
             type="button"
             className="block w-full truncate text-left font-mono text-sm text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             title={`${target}（点击复制）`}
+            aria-label={`复制目标 ID ${target}`}
             onClick={() => {
-              void navigator.clipboard?.writeText(target).then(() =>
-                toast.success("已复制目标 ID"),
-              );
+              void copyText(target).then((outcome) => {
+                if (outcome === "copied") toast.success("已复制目标 ID");
+                else toast.error(copyFailureMessage(outcome));
+              });
             }}
           >
             {target}
@@ -166,16 +169,29 @@ function TimelineNode({
 }
 
 export function AuditPage() {
-  const search = useSearch({ from: "/audit" }) as { action?: string };
-  const [action, setAction] = useState<string>(search.action ?? "all");
+  useDocumentTitle("审计日志");
+  const navigate = useNavigate({ from: "/audit" });
+  const search = useSearch({ from: "/audit" });
+  // 类型由路由的 validateSearch 保证（见 main.tsx）：action 在白名单内。
+  const [action, setAction] = useState(search.action);
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const { data, isPending, isError, isFetching, dataUpdatedAt, refetch } = useAudit({
+  const { data, isPending, isError, error, isFetching, dataUpdatedAt, refetch } = useAudit({
     action: action === "all" ? undefined : action,
     limit,
   });
-  const isFull = (data?.length ?? 0) >= limit;
   // 旧实现在此调 useListKeyboardNavigation 拿 selectedIndex（用于节点高亮），但审计
   // 节点没有任何键盘行为 —— hook 只是无条件吞掉 j/k/方向键/空格。已移除。
+
+  const isFull = (data?.length ?? 0) >= limit;
+
+  // action 同步 URL（可深链 / 刷新保持）。旧实现不写 URL：切到「删除」后 URL
+  // 仍是 ?action=all（实测），刷新即丢筛选。
+  const lastUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastUrlRef.current === action) return;
+    lastUrlRef.current = action;
+    void navigate({ search: { action }, replace: true, resetScroll: false });
+  }, [action, navigate]);
 
   return (
     <div className="space-y-6">
@@ -185,7 +201,12 @@ export function AuditPage() {
         actions={
           <div className="flex items-center gap-3">
             <StaleIndicator updatedAt={dataUpdatedAt} prefix="last sync" />
-            <Select value={action} onValueChange={setAction}>
+            {/* Select 回传 string；选项集合与路由白名单同源（ACTION_OPTIONS），且 URL
+                侧 validateSearch 会再夹一次。 */}
+            <Select
+              value={action}
+              onValueChange={(value) => setAction(value as (typeof ACTION_OPTIONS)[number]["value"])}
+            >
               <SelectTrigger className="w-40" aria-label="动作筛选">
                 <SelectValue />
               </SelectTrigger>
@@ -205,7 +226,7 @@ export function AuditPage() {
       />
 
       <section className="animate-editorial-fade-up flex flex-wrap items-baseline gap-3">
-        <p className="section-label">FILTERED BY</p>
+        <p className="section-label label-latin">FILTERED BY</p>
         <p className="text-sm text-foreground-emphasis">
           {action === "all" ? "全部动作" : ACTION_LABELS[action] ?? action}
         </p>
@@ -219,7 +240,8 @@ export function AuditPage() {
           icon={AlertTriangle}
           title="无法加载审计日志"
           description="请确认后端服务可达。"
-          action={{ label: "重试", onClick: () => window.location.reload() }}
+          detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
+          action={{ label: "重试", onClick: () => void refetch() }}
         />
       ) : isPending ? (
         <div aria-busy="true" className="space-y-4 pl-24">
@@ -242,7 +264,6 @@ export function AuditPage() {
                 operator={item.operator}
                 detail={item.detail}
                 isLast={i === data.length - 1}
-                index={i}
               />
             ))}
           </ol>

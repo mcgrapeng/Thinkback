@@ -75,20 +75,29 @@ describe("选择框是真 checkbox（D4）", () => {
   });
 });
 
-describe("筛选 chip 有 tab 语义（D5）", () => {
+describe("筛选 chip 是 group + pressed 语义（D5）", () => {
+  // 语义在审计后被有意修正：旧实现挂 role="tab" + aria-selected，但没有
+  // aria-controls、没有 roving tabindex、没有 tabpanel（实测 tabindex 全 null、
+  // 方向键不动）—— 读屏把它当标签页，键盘要 Tab 5 次才能过一遍。
+  // 筛选是「一组互斥开关」，group + pressed 才对，且不需要 tabpanel。
   for (const [name, source] of [
     ["memories", MEMORIES],
     ["tasks", TASKS],
     ["govern", GOVERN],
   ] as const) {
-    it(`${name} 的 chip 有 role=tab + aria-selected`, () => {
-      expect(source, name).toContain('role="tab"');
-      expect(source, name).toContain("aria-selected={active}");
+    it(`${name} 的 chip 用 role=group + aria-pressed`, () => {
+      expect(source, name).toContain('role="group"');
+      expect(source, name).toContain("aria-pressed={active}");
     });
 
-    it(`${name} 的 chip 组有 role=tablist + aria-label`, () => {
-      expect(source, name).toContain('role="tablist"');
-      expect(source, name).toMatch(/role="tablist"[\s\S]{0,120}aria-label=/);
+    it(`${name} 的 chip 组有 aria-label`, () => {
+      expect(source, name).toMatch(/role="group"[\s\S]{0,160}aria-label=/);
+    });
+
+    it(`${name} 不再挂假的 tablist（无 aria-controls / roving tabindex / tabpanel）`, () => {
+      expect(source, name).not.toContain('role="tablist"');
+      expect(source, name).not.toContain('role="tab"');
+      expect(source, name).not.toContain("aria-selected=");
     });
   }
 });

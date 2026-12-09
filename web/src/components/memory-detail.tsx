@@ -8,7 +8,6 @@
  */
 
 import { useMemo } from "react";
-import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Info } from "lucide-react";
 import { toast } from "sonner";
 import { useMemorySource } from "@/api/queries";
@@ -27,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { findHighlightSegments } from "@/lib/highlight";
 import { formatTime } from "@/lib/utils";
+import { AppLink } from "@/components/app-link";
 
 function HighlightedText({
   content,
@@ -45,7 +45,9 @@ function HighlightedText({
         segment.kind === "match" ? (
           <mark
             key={index}
-            className="rounded-sm bg-warning-soft px-0.5 font-medium text-foreground-emphasis"
+            // 旧实现用 bg-warning-soft（橙）：「被引用的原文」与「警告」撞色 ——
+            // 来源反链里的高亮不是告警。这里改用中性底 + 下划线，不占用任何状态色。
+            className="rounded-sm bg-background-strong px-0.5 font-medium text-foreground-intense underline decoration-border-emphasis decoration-1 underline-offset-2"
           >
             {segment.value}
           </mark>
@@ -95,8 +97,8 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <SheetHeader className="space-y-3 border-b border-border-muted p-8 pb-6">
-        <p className="section-label">MEMORY · {memory.memory_id.slice(-3)}</p>
-        <SheetTitle className="text-3xl font-semibold tracking-tight leading-tight">
+        <p className="section-label label-latin">MEMORY · {memory.memory_id.slice(-3)}</p>
+        <SheetTitle className="text-3xl font-semibold leading-tight">
           {memory.memory_text}
         </SheetTitle>
         <SheetDescription className="font-mono text-sm">
@@ -242,7 +244,7 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
               治理操作(删除 / 更新)在治理操作台执行,操作将记录审计。
             </p>
             <Button asChild variant="outline" size="sm">
-              <Link
+              <AppLink
                 to="/govern"
                 search={{
                   memory_id: memory.memory_id,
@@ -251,7 +253,7 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
                 }}
               >
                 前往治理操作台处理此记忆
-              </Link>
+              </AppLink>
             </Button>
             <Button
               variant="ghost"
