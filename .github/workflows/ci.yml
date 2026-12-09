@@ -3,12 +3,14 @@ name: Quality Gates
 on:
   push:
     branches:
-      - "main"
+      # 默认分支是 master（origin/HEAD -> origin/master）。此前写的是 "main"，
+      # 而仓库里没有 main 分支 —— 默认分支从未被 CI 覆盖过。
+      - "master"
       - "dev"
       - "tests"
   pull_request:
     branches:
-      - "main"
+      - "master"
       - "dev"
   workflow_dispatch:
   schedule:
