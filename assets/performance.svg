@@ -1,49 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="100%" height="320">
-  <rect width="1200" height="320" fill="#FDFCF8"/>
-  <text x="60" y="35" font-family="system-ui,sans-serif" font-size="16" font-weight="700" fill="#0F172A">Latency (ms) — p50 vs p95</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="100%" height="260"
+     role="img" aria-label="p95 latency against gate thresholds: events 178 ms of 1000 ms, recall 198 ms of 500 ms">
+  <title>p95 latency against gate thresholds</title>
+  <desc>Two bars measured by k6 on the real stack at 4 concurrency: POST /v2/memory/events at 178 ms against a 1000 ms gate, POST /v2/memory/recall at 198 ms against a 500 ms gate. Source: docs/report/2026-10-28-thinkback-production-readiness.md</desc>
 
-  <!-- Grid -->
-  <line x1="200" y1="60" x2="200" y2="280" stroke="#E8E2D4" stroke-width="1"/>
-  <line x1="400" y1="60" x2="400" y2="280" stroke="#E8E2D4" stroke-width="1"/>
-  <line x1="600" y1="60" x2="600" y2="280" stroke="#E8E2D4" stroke-width="1"/>
-  <line x1="800" y1="60" x2="800" y2="280" stroke="#E8E2D4" stroke-width="1"/>
-  <text x="200" y="295" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" fill="#64748B">20ms</text>
-  <text x="400" y="295" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" fill="#64748B">40ms</text>
-  <text x="600" y="295" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" fill="#64748B">60ms</text>
-  <text x="800" y="295" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" fill="#64748B">80ms</text>
+  <rect width="1200" height="260" fill="#fdfcf8"/>
 
-  <!-- Bars: workload / p50 / p95 -->
-  <!-- POST append (8ms / 22ms) -->
-  <text x="60" y="80" font-family="system-ui,sans-serif" font-size="11" fill="#475569">POST /memory/append</text>
-  <rect x="200" y="68" width="80" height="14" rx="3" fill="#7C3AED"/>
-  <text x="290" y="78" font-family="system-ui,sans-serif" font-size="10" fill="#7C3AED">p50 8ms</text>
-  <rect x="200" y="84" width="220" height="14" rx="3" fill="#A78BFA" opacity="0.5"/>
-  <text x="430" y="94" font-family="system-ui,sans-serif" font-size="10" fill="#A78BFA">p95 22ms</text>
+  <text x="60" y="38" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="16" font-weight="700" fill="#101828">p95 latency vs gate threshold</text>
+  <text x="60" y="58" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="11.5" font-weight="400" fill="#5f6775">k6 on the real stack, 4 concurrent · 168/168 checks passed · 0% failed</text>
 
-  <!-- POST recall (24ms / 68ms) -->
-  <text x="60" y="125" font-family="system-ui,sans-serif" font-size="11" fill="#475569">POST /memory/recall</text>
-  <rect x="200" y="113" width="240" height="14" rx="3" fill="#7C3AED"/>
-  <text x="450" y="123" font-family="system-ui,sans-serif" font-size="10" fill="#7C3AED">p50 24ms</text>
-  <rect x="200" y="129" width="680" height="14" rx="3" fill="#A78BFA" opacity="0.5"/>
-  <text x="890" y="139" font-family="system-ui,sans-serif" font-size="10" fill="#A78BFA">p95 68ms</text>
+  <!-- 刻度：满宽 = 1000ms（events 的门禁阈值） -->
+  <g stroke="#ebe7df" stroke-width="1">
+    <line x1="260" y1="80" x2="260" y2="210"/>
+    <line x1="498" y1="80" x2="498" y2="210"/>
+    <line x1="736" y1="80" x2="736" y2="210"/>
+    <line x1="974" y1="80" x2="974" y2="210"/>
+  </g>
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+     font-size="10" fill="#656c7b" text-anchor="middle">
+    <text x="260" y="226">0</text>
+    <text x="498" y="226">250 ms</text>
+    <text x="736" y="226">500 ms</text>
+    <text x="974" y="226">750 ms</text>
+  </g>
 
-  <!-- GET memory (4ms / 9ms) -->
-  <text x="60" y="170" font-family="system-ui,sans-serif" font-size="11" fill="#475569">GET /memory</text>
-  <rect x="200" y="158" width="40" height="14" rx="3" fill="#7C3AED"/>
-  <text x="250" y="168" font-family="system-ui,sans-serif" font-size="10" fill="#7C3AED">p50 4ms</text>
-  <rect x="200" y="174" width="90" height="14" rx="3" fill="#A78BFA" opacity="0.5"/>
-  <text x="300" y="184" font-family="system-ui,sans-serif" font-size="10" fill="#A78BFA">p95 9ms</text>
+  <!-- POST /v2/memory/events：178ms / 门禁 1000ms -->
+  <text x="60" y="110" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="11.5" font-weight="500" fill="#1e2939">POST /v2/memory/events</text>
+  <!-- 实测条：178/1000 * 714px = 127px -->
+  <rect x="260" y="118" width="127" height="16" rx="3" fill="#101828"/>
+  <text x="399" y="130" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="11" font-weight="600" fill="#101828">178 ms</text>
+  <!-- 门禁线：1000ms = 260 + 714 -->
+  <line x1="974" y1="112" x2="974" y2="140" stroke="#b83c0a" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <text x="966" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="10" font-weight="500" fill="#b83c0a" text-anchor="end">gate 1000 ms</text>
 
-  <!-- DELETE memory (6ms / 14ms) -->
-  <text x="60" y="215" font-family="system-ui,sans-serif" font-size="11" fill="#475569">DELETE /memory</text>
-  <rect x="200" y="203" width="60" height="14" rx="3" fill="#7C3AED"/>
-  <text x="270" y="213" font-family="system-ui,sans-serif" font-size="10" fill="#7C3AED">p50 6ms</text>
-  <rect x="200" y="219" width="140" height="14" rx="3" fill="#A78BFA" opacity="0.5"/>
-  <text x="350" y="229" font-family="system-ui,sans-serif" font-size="10" fill="#A78BFA">p95 14ms</text>
+  <!-- POST /v2/memory/recall：198ms / 门禁 500ms -->
+  <text x="60" y="176" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="11.5" font-weight="500" fill="#1e2939">POST /v2/memory/recall</text>
+  <!-- 实测条：198/1000 * 714px = 141px -->
+  <rect x="260" y="184" width="141" height="16" rx="3" fill="#101828"/>
+  <text x="413" y="196" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="11" font-weight="600" fill="#101828">198 ms</text>
+  <!-- 门禁线：500ms = 260 + 357 -->
+  <line x1="617" y1="178" x2="617" y2="206" stroke="#b83c0a" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <text x="625" y="196" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="10" font-weight="500" fill="#b83c0a">gate 500 ms</text>
 
-  <!-- Legend -->
-  <rect x="200" y="265" width="12" height="12" fill="#7C3AED" rx="2"/>
-  <text x="220" y="275" font-family="system-ui,sans-serif" font-size="10" fill="#475569">p50</text>
-  <rect x="270" y="265" width="12" height="12" fill="#A78BFA" opacity="0.5" rx="2"/>
-  <text x="290" y="275" font-family="system-ui,sans-serif" font-size="10" fill="#475569">p95</text>
+  <!-- 图例 -->
+  <rect x="60" y="240" width="11" height="11" rx="2" fill="#101828"/>
+  <text x="78" y="250" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="10.5" fill="#5f6775">measured p95</text>
+  <line x1="196" y1="240" x2="196" y2="251" stroke="#b83c0a" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <text x="206" y="250" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+        font-size="10.5" fill="#5f6775">gate threshold</text>
 </svg>
