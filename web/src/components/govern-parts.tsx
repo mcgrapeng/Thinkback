@@ -1,0 +1,80 @@
+/** 治理操作台的类型、错误规整与表单字段。
+ *
+ * 从 pages/govern.tsx 抽出（原文件 649 行，超出项目 500 行约定）。
+ * 行为零改变。
+ */
+
+import type * as React from "react";
+import { Info, RefreshCw, Trash2, Wrench } from "lucide-react";
+import { ApiError } from "@/api/client";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+export type PendingOp =
+  | { kind: "delete"; title: string; description: string; run: () => Promise<unknown> }
+  | { kind: "update"; title: string; description: string; run: () => Promise<unknown> }
+  | { kind: "rebuild"; title: string; description: string; run: () => Promise<unknown> };
+
+export function errorDetail(error: unknown): string {
+  if (error instanceof ApiError) {
+    try {
+      const parsed = JSON.parse(error.message) as { detail?: unknown };
+      if (typeof parsed.detail === "string") return parsed.detail;
+      if (Array.isArray(parsed.detail)) {
+        const first = parsed.detail[0] as { loc?: unknown[]; msg?: string } | undefined;
+        if (first?.msg) return `${(first.loc ?? []).join(".")}: ${first.msg}`;
+      }
+    } catch {
+      return error.message;
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 字段:label 在上、ⓘ hint 浮窗、控件在下、底注灰字。 */
+export function FormField({
+  label,
+  htmlFor,
+  hint,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label
+        htmlFor={htmlFor}
+        className="flex items-center gap-1.5 text-sm font-medium text-foreground-emphasis"
+      >
+        <span>{label}</span>
+        {hint ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={`${label} 字段说明`}
+                className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+              >
+                <Info aria-hidden="true" className="size-3" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{hint}</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+export const OPERATION_KIND_META: Record<
+  "delete" | "update" | "rebuild",
+  { icon: typeof Trash2; label: string; tone: "error" | "info" | "violet" }
+> = {
+  delete: { icon: Trash2, label: "DELETE", tone: "error" },
+  update: { icon: Wrench, label: "UPDATE", tone: "info" },
+  rebuild: { icon: RefreshCw, label: "REBUILD", tone: "violet" },
+};
+
