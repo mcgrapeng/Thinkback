@@ -4,7 +4,7 @@
 
 <br>
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-1f2937.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-1f2937.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-1f2937.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688.svg)](https://fastapi.tiangolo.com)
 [![mypy strict](https://img.shields.io/badge/types-mypy%20strict-009688.svg)](https://mypy.readthedocs.io)
@@ -39,7 +39,7 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 | **03** | [快速开始](#03--快速开始) | 跑起来、写入一轮、召回 |
 | **04** | [治理台](#04--治理台) | 7 个页面导览 |
 | **05** | [生产运维](#05--生产运维) | 性能、配置、目录结构 |
-| **06** | [许可证](#06--许可证) | 个人免费，企业需授权 |
+| **06** | [许可证](#06--许可证) | Apache 2.0，可自由商用 |
 | **07** | [参考手册](#07--参考手册) | 接口清单、FAQ、文档索引 |
 
 <img src="assets/rule.svg" alt="" width="100%">
@@ -338,22 +338,11 @@ make check         # 完成定义：format + lint + typecheck + test + mutation 
 
 ## 06 · 许可证
 
-Thinkback 采用**双轨许可**。
+[Apache License 2.0](LICENSE)。
 
-| 使用场景 | 许可 | 费用 |
-| --- | --- | --- |
-| 个人使用、研究、教学、 hobby 项目 | AGPL-3.0 | 免费 |
-| 开源项目 | AGPL-3.0 | 免费 |
-| 公司内部使用，不分发、不作为网络服务提供 | AGPL-3.0 | 免费 |
-| 集成进闭源产品，或作为托管服务对外提供 | 商业许可 | 付费 |
+可自由使用、修改、分发，包括商业用途。唯一要求是保留版权声明与免责声明。
 
-**为什么是 AGPL-3.0**：如果你修改了 Thinkback 并作为网络服务对外提供，AGPL 要求你把修改后的完整源码提供给该服务的用户。这一条让「拿去做 SaaS 卖」无法绕过授权，同时不影响个人与开源使用。
-
-**商业许可**授予：不受 AGPL 传染性约束地使用、修改与分发；保持你的修改与集成为闭源；以及开源许可不提供的质保与免责。
-
-需要商业许可，请在 [Discussions](https://github.com/mcgrapeng/Thinkback/discussions) 发起标题为 `Commercial license` 的讨论，说明预期用途。范围确认后我们会转到私下渠道。
-
-完整条款见 [LICENSE](LICENSE)。此前的 Apache 2.0 版本保留在 [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)。
+Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使用者专利许可，使用者若对项目发起专利诉讼则该授权终止。这条对采用方和贡献方都是保护。
 
 <img src="assets/rule.svg" alt="" width="100%">
 
