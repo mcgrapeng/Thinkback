@@ -2,7 +2,7 @@
  * 暗色切换、跳过链接、顶部 fetch 进度条。 */
 
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "@tanstack/react-router";
+import { useLocation } from "@tanstack/react-router";
 import { useIsFetching } from "@tanstack/react-query";
 import {
   Activity,
@@ -18,6 +18,7 @@ import {
   Sun,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { AppLink } from "@/components/app-link";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -28,6 +29,7 @@ import {
 } from "@/components/ui/sheet";
 import { CommandPalette } from "@/components/command-palette";
 import { OnboardingDialog, openOnboarding } from "@/components/onboarding-dialog";
+import { OfflineBanner } from "@/components/offline-banner";
 
 const NAV_GROUPS = [
   {
@@ -90,7 +92,7 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
       </svg>
       <p
         className={cn(
-          "text-sm font-semibold tracking-tight text-foreground-intense",
+          "text-sm font-semibold text-foreground-intense",
           compact && "text-[0.8125rem]",
         )}
       >
@@ -108,19 +110,21 @@ function NavLink({
   active,
   onNavigate,
 }: {
-  to: string;
+  // 路由白名单而不是 string：<Link to> 的类型是字面量联合，宽化成 string 会报错。
+  // 好处是侧栏里写错路径在编译期就红。
+  to: (typeof NAV_GROUPS)[number]["items"][number]["to"];
   label: string;
   icon: typeof Activity;
   active: boolean;
   onNavigate?: () => void;
 }) {
   return (
-    <Link
+    <AppLink
       to={to}
       aria-current={active ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
-        "relative flex h-10 items-center gap-2.5 rounded-lg pl-4 pr-3 text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
+        "relative flex h-10 min-h-11 pointer-coarse:min-h-11 items-center gap-2.5 rounded-lg pl-4 pr-3 text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
         active && "bg-background-muted pl-3 text-foreground-intense font-semibold",
       )}
     >
@@ -132,7 +136,7 @@ function NavLink({
       ) : null}
       <Icon aria-hidden="true" className="size-4" />
       {label}
-    </Link>
+    </AppLink>
   );
 }
 
@@ -184,6 +188,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background">
+      {/* 网络状态：离线时明确告知「数据是旧的」（旧实现完全无感知）。 */}
+      <OfflineBanner />
+      {/* 应用外壳：onboarding 模态打开时会被打上 aria-hidden（背景不可被读屏读穿）。 */}
+      <div id="app-shell">
       {/* 全局 fetch 进度条：任何 query 正在 refetch 时顶部出现 */}
       <div
         aria-hidden="true"
@@ -265,6 +273,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 mx-auto w-full max-w-[1400px] p-4 md:p-6 lg:p-8">
           {children}
         </main>
+      </div>
       </div>
       <CommandPalette />
       <OnboardingDialog />
