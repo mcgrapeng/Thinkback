@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div className="w-full overflow-x-auto rounded-2xl border border-border bg-card shadow-xs">
-      <table className={cn("w-full caption-bottom text-[15px]", className)} {...props} />
+      <table className={cn("w-full caption-bottom text-[0.9375rem]", className)} {...props} />
     </div>
   );
 }

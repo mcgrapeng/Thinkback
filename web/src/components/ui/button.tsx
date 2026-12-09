@@ -20,7 +20,9 @@ const buttonVariants = cva(
       },
       size: {
         default: "h-10 px-5",
-        sm: "h-8 px-3 text-xs",
+        // 鼠标设备保持 h-8 的紧凑视觉；触屏用 min-h-11 提到 44px 触达尺寸。
+        // 旧实现只有 h-8（32px），远低于 44px 指引。
+        sm: "h-8 min-h-11 px-3 text-xs sm:min-h-8",
         lg: "h-12 px-7 text-base",
         icon: "size-11",
       },
