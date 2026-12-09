@@ -7,6 +7,7 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  useRouterState,
 } from "@tanstack/react-router";
 import { Toaster } from "sonner";
 import { Layout } from "@/components/layout";
@@ -14,6 +15,15 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverviewPage } from "@/pages/overview";
 import { SkeletonLines } from "@/components/ui/skeleton";
+import { parsePage, parseStatus, parseString, parseTab } from "@/lib/search-params";
+import { scrollKeyFor } from "@/lib/scroll-key";
+import {
+  MAX_RESTORE_ATTEMPTS,
+  readScrollCache,
+  targetScrollFor,
+  tryRestore,
+  writeScrollCache,
+} from "@/lib/pop-scroll-restore";
 import "@/index.css";
 
 const TasksPage = lazy(() => import("@/pages/tasks").then((m) => ({ default: m.TasksPage })));
@@ -34,10 +44,17 @@ function PageFallback() {
 
 const rootRoute = createRootRoute({
   component: () => {
-    // 路由切换后焦点移入主区（WCAG 2.4.3），页面 h1 自身承担标题朗读
+    // 路由切换后焦点移入主区（WCAG 2.4.3），页面 h1 自身承担标题朗读。
+    //
+    // 旧实现的 deps 是 []，只在 rootRoute 首次挂载跑一次 —— 客户端导航（点 Link）
+    // 不会重新挂载 rootRoute，所以焦点从不移动，实测导航后 activeElement 停在
+    // 刚点的 <a> 上（is main focused: False）。改为以 pathname 为 dep。
+    //
+    // 只看 pathname：search 变化（筛选 / 分页）是同页操作，不该抢焦点。
+    const pathname = useRouterState({ select: (s) => s.location.pathname });
     useEffect(() => {
       document.getElementById("main")?.focus();
-    }, []);
+    }, [pathname]);
     return (
       <Layout>
         <Suspense fallback={<PageFallback />}>
@@ -48,6 +65,16 @@ const rootRoute = createRootRoute({
   },
 });
 
+// ── search 参数契约 ────────────────────────────────────────────────
+// 深链是外部输入。旧实现全无 validateSearch，useSearch 的结果被 `as { ... }`
+// 硬断言：?page=0 会算出 offset=-50（后端 422），?status=BOGUS 会把 BOGUS 发给后端。
+// 现在在路由层把不可信值收敛成合法值，越界/非法一律回落默认，不抛错。
+
+const MEMORY_STATUSES = ["ALL", "ACTIVE", "SUPERSEDED", "DELETED", "SUPPRESSED"] as const;
+const TASK_TABS = ["all", "running", "failed", "dead_letter"] as const;
+const GOVERN_TABS = ["delete", "update", "rebuild"] as const;
+const AUDIT_ACTIONS = ["all", "delete", "update", "rebuild", "list", "source"] as const;
+
 const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
@@ -57,30 +84,59 @@ const overviewRoute = createRoute({
 const tasksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/tasks",
+  validateSearch: (raw: Record<string, unknown>): { tab: (typeof TASK_TABS)[number] } => ({
+    tab: parseTab(raw.tab, TASK_TABS, "all"),
+  }),
   component: TasksPage,
 });
 
 const memoriesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/memories",
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): {
+    user_id: string;
+    memory_scope_id: string;
+    status: (typeof MEMORY_STATUSES)[number];
+    page: number;
+  } => ({
+    user_id: parseString(raw.user_id),
+    memory_scope_id: parseString(raw.memory_scope_id),
+    status: parseStatus(raw.status, MEMORY_STATUSES, "ALL"),
+    page: parsePage(raw.page),
+  }),
   component: MemoriesPage,
 });
 
 const governRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/govern",
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): { memory_id: string; user_id: string; tab: (typeof GOVERN_TABS)[number] } => ({
+    memory_id: parseString(raw.memory_id),
+    user_id: parseString(raw.user_id),
+    tab: parseTab(raw.tab, GOVERN_TABS, "delete"),
+  }),
   component: GovernPage,
 });
 
 const auditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/audit",
+  validateSearch: (raw: Record<string, unknown>): { action: (typeof AUDIT_ACTIONS)[number] } => ({
+    action: parseStatus(raw.action, AUDIT_ACTIONS, "all"),
+  }),
   component: AuditPage,
 });
 
 const configRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/config",
+  validateSearch: (raw: Record<string, unknown>): { q: string } => ({
+    q: parseString(raw.q),
+  }),
   component: ConfigPage,
 });
 
@@ -102,12 +158,77 @@ const routeTree = rootRoute.addChildren([
 const router = createRouter({
   routeTree,
   defaultViewTransition: true,
+  // 滚动位置恢复：默认是 false（router.d.ts:315）。
+  //
+  // 实测结论（Playwright，@tanstack/react-router 1.170.39）：
+  //   ✅ 快照写入正确 —— pagehide 后 sessionStorage 有 {"/memories":{scrollY:1200}}
+  //   ❌ 后退（POP）恢复未生效 —— go_back() 时 window.scrollTo 零调用，
+  //      onRendered 的恢复分支在 POP 路径下不执行（_scroll.hash 被置 false）。
+  //
+  // 开启它仍然有价值：缓存正确写入，且 PUSH/REPLACE 路径的恢复可用。
+  // POP 路径由下面的 popstate 监听补上（读同一份缓存）。
+  scrollRestoration: true,
+  // 滚动 key 的粒度：pathname + page（纯函数见 lib/scroll-key.ts，附单测）。
+  getScrollRestorationKey: (location) => scrollKeyFor(location.pathname, location.search),
 });
 
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
   }
+}
+
+// ── POP（后退 / 前进）滚动位置恢复 ────────────────────────────────
+// router 的 scrollRestoration 不覆盖 POP（见上方注释），且它自己的快照也不可靠：
+// `trackedScrollTargets` 只在真实 scroll 事件时填充（scroll-restoration.js:99），
+// 而程序化滚动（scrollTo / scrollIntoView / 恢复本身）都不派发事件 —— 实测
+// popstate 时缓存是 `{"\/memories":{}}`，空的。
+//
+// 所以自己维护一份：滚动时防抖写快照，popstate 时读回来恢复。
+// 纯函数与判定在 lib/pop-scroll-restore.ts（有单测）。
+if (typeof window !== "undefined") {
+  const currentKey = () => {
+    const location = router.latestLocation;
+    return scrollKeyFor(location.pathname, location.search);
+  };
+
+  // 滚动时防抖写快照：150ms 内不再滚才写，避免每帧写 sessionStorage
+  let saveTimer: number | undefined;
+  window.addEventListener(
+    "scroll",
+    () => {
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        writeScrollCache(sessionStorage, currentKey(), {
+          scrollX: window.scrollX,
+          scrollY: window.scrollY,
+        });
+      }, 150);
+    },
+    { passive: true },
+  );
+
+  // popstate 之前的位置已经由上面的 scroll 监听写好了（用户是滚过去的）。
+  // 只监听 popstate：PUSH / REPLACE 是主动导航，新页面应该从顶部开始。
+  window.addEventListener("popstate", () => {
+    // router 还没提交新 location，等它算完
+    void router.load().then(() => {
+      const target = targetScrollFor(readScrollCache(sessionStorage), currentKey());
+      if (target === null) return;
+
+      let attempt = 0;
+      const run = () => {
+        const maxScrollY = document.documentElement.scrollHeight - window.innerHeight;
+        if (tryRestore(target, window.scrollTo.bind(window), Math.max(0, maxScrollY))) return;
+        attempt += 1;
+        if (attempt >= MAX_RESTORE_ATTEMPTS) return;
+        // 递增退避：50 / 150 / 450ms
+        window.setTimeout(run, 50 * 3 ** (attempt - 1));
+      };
+      // 等 React 提交完再滚，否则内容高度还是上一页的
+      window.requestAnimationFrame(run);
+    });
+  });
 }
 
 const queryClient = new QueryClient({

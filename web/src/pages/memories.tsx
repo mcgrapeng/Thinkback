@@ -5,43 +5,41 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import type * as React from "react";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Info,
   Loader2,
   Search,
 } from "lucide-react";
-import { toast } from "sonner";
-import { useMemories, useMemorySource, type MemoryFilters } from "@/api/queries";
+import { useMemories, type MemoryFilters } from "@/api/queries";
 import type { AdminMemoryItem } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
-import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/empty-state";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/status-badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useListKeyboardNavigation } from "@/lib/use-list-keyboard-nav";
-import { findHighlightSegments } from "@/lib/highlight";
+import { useListKeyboardNavigation, LIST_ITEM_ATTR } from "@/lib/use-list-keyboard-nav";
+import { pruneSelection, selectionCount } from "@/lib/selection";
+import {
+  prefersReducedMotion,
+  scrollBehaviorFor,
+  scrollTriggerFor,
+  type ListState,
+} from "@/lib/scroll-anchor";
+import { MemoryDetail } from "@/components/memory-detail";
 import { cn, formatTime } from "@/lib/utils";
 
-const STATUS_CHIPS: Array<{ value: string; label: string; dot: string }> = [
+type StatusValue = "ALL" | "ACTIVE" | "SUPERSEDED" | "DELETED" | "SUPPRESSED";
+
+const STATUS_CHIPS: Array<{ value: StatusValue; label: string; dot: string }> = [
   { value: "ALL", label: "全部", dot: "bg-foreground-soft" },
   { value: "ACTIVE", label: "有效", dot: "bg-success" },
   { value: "SUPERSEDED", label: "已取代", dot: "bg-neutral" },
@@ -51,304 +49,68 @@ const STATUS_CHIPS: Array<{ value: string; label: string; dot: string }> = [
 
 const PAGE_SIZE = 50;
 
-function HighlightedText({
-  content,
-  memoryText,
-}: {
-  content: string;
-  memoryText: string;
-}) {
-  const segments = useMemo(
-    () => findHighlightSegments(content, memoryText),
-    [content, memoryText],
-  );
-  return (
-    <>
-      {segments.map((segment, index) =>
-        segment.kind === "match" ? (
-          <mark
-            key={index}
-            className="rounded-sm bg-warning-soft px-0.5 font-medium text-foreground-emphasis"
-          >
-            {segment.value}
-          </mark>
-        ) : (
-          <span key={index}>{segment.value}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="flex items-center gap-1 text-xs text-foreground-muted">
-        <span>{label}</span>
-        {hint ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label={`${label} 字段说明`}
-                className="inline-flex size-3.5 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
-              >
-                <Info aria-hidden="true" className="size-3" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{hint}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </dt>
-      <dd className="min-w-0 overflow-hidden text-sm text-foreground-emphasis">{children}</dd>
-    </div>
-  );
-}
-
-function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
-  const source = useMemorySource(memory.memory_id);
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <SheetHeader className="space-y-3 border-b border-border-muted p-8 pb-6">
-        <p className="section-label">MEMORY · {memory.memory_id.slice(-3)}</p>
-        <SheetTitle className="text-3xl font-semibold tracking-tight leading-tight">
-          {memory.memory_text}
-        </SheetTitle>
-        <SheetDescription className="font-mono text-sm">
-          {memory.user_id} · {memory.memory_scope_id}
-        </SheetDescription>
-      </SheetHeader>
-      <Tabs defaultValue="summary" className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-8 mt-4 w-fit">
-          <TabsTrigger value="summary">概要</TabsTrigger>
-          <TabsTrigger value="source">来源反链</TabsTrigger>
-          <TabsTrigger value="ops">操作</TabsTrigger>
-        </TabsList>
-        <div className="min-h-0 flex-1 overflow-y-auto p-8">
-          <TabsContent value="summary" className="mt-0 space-y-4">
-            <dl className="grid grid-cols-2 gap-3">
-              <Field
-                label="状态"
-                hint="记忆当前是否在用。有效=正常使用;已取代=被新版本替换但仍可查;已删除=软删除(可恢复);已抑制=被人工标记不可检索。"
-              >
-                <StatusBadge status={memory.memory_status} />
-              </Field>
-              <Field
-                label="冲突槽位"
-                hint="同一类偏好在系统里的归类位置(如 dietary=饮食偏好)。冲突时新记忆会替换槽位里的旧记忆,旧记忆自动标为已取代。"
-              >
-                {memory.conflict_slot ?? "—"}
-              </Field>
-              <Field
-                label="记忆分类"
-                hint="记忆的类型标签,如 preference=偏好、fact=事实、person=人物、event=事件。"
-              >
-                {memory.memory_type ?? "—"}
-              </Field>
-              <Field
-                label="敏感等级"
-                hint="数据合规等级:普通=一般信息;个人=可识别到个人;敏感=健康/财务等;受限=最高保护,默认不可召回。"
-              >
-                {memory.data_classification}
-              </Field>
-              <Field
-                label="生效时刻"
-                hint="从这一刻起这条记忆被系统视为有效;在此之前的相关事实以新记忆为准。"
-              >
-                {formatTime(memory.valid_at)}
-              </Field>
-              <Field
-                label="失效时刻"
-                hint="从这一刻起这条记忆不再被召回(但仍可查);为空表示永久有效。"
-              >
-                {formatTime(memory.invalid_at)}
-              </Field>
-              <Field
-                label="最近召回"
-                hint="最近一次被模型在生成回复时引用到此记忆的本地时间。"
-              >
-                {formatTime(memory.last_recalled_at)}
-              </Field>
-              <Field
-                label="召回次数"
-                hint="累计被模型在生成回复时引用的次数;数字越大说明这条记忆越关键。"
-              >
-                {memory.recall_count}
-              </Field>
-              <Field
-                label="后端记忆 ID"
-                hint="存储层(Milvus / Postgres)里的真实 ID;治理台 ID 仅是前端展示用,后端 ID 才是持久化键。"
-              >
-                <span className="font-mono text-xs break-all">{memory.backend_memory_id}</span>
-              </Field>
-              <Field
-                label="来源回合数"
-                hint="生成这条记忆时引用的对话轮数;≥1 表明有 journal 原文可追溯(来源反链 tab 可看)。"
-              >
-                {memory.source_refs.length}
-              </Field>
-            </dl>
-            <div>
-              <h3 className="mb-1 text-xs text-foreground-muted">记忆文本</h3>
-              <p className="rounded-lg bg-background-muted p-3 text-sm text-foreground-emphasis">
-                {memory.memory_text}
-              </p>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="source" className="mt-0 space-y-4">
-            {source.isPending ? (
-              <div aria-busy="true" className="space-y-2">
-                <Skeleton className="h-16" />
-                <Skeleton className="h-16" />
-              </div>
-            ) : source.isError ? (
-              <Alert variant="destructive">
-                <AlertTriangle aria-hidden="true" />
-                <AlertTitle>无法加载来源回合</AlertTitle>
-              </Alert>
-            ) : !source.data || source.data.rounds.length === 0 ? (
-              <p className="py-6 text-center text-sm text-foreground-muted">
-                无 journal 原文反链(可能来自本地槽位回填或历史数据)
-              </p>
-            ) : (
-              source.data.rounds.map((round) => (
-                <Card key={round.round_id} className="border-border-muted">
-                  <CardContent className="space-y-2 p-3">
-                    <p className="flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
-                      <span className="font-mono">{round.round_id}</span>
-                      {round.session_id ? <span>会话 {round.session_id}</span> : null}
-                      <span>{formatTime(round.source_timestamp)}</span>
-                    </p>
-                    {round.messages.map((message, index) => (
-                      <div
-                        key={message.message_id ?? index}
-                        className={
-                          message.role === "assistant"
-                            ? "ml-6 rounded-lg bg-background-muted p-2 text-sm"
-                            : "mr-6 rounded-lg border border-border-muted p-2 text-sm"
-                        }
-                      >
-                        <p
-                          className={
-                            message.role === "assistant"
-                              ? "mb-0.5 text-xs font-medium text-foreground-muted"
-                              : "mb-0.5 text-xs font-medium text-info"
-                          }
-                        >
-                          {message.role === "assistant" ? "助手" : "用户"}
-                        </p>
-                        <p>
-                          <HighlightedText
-                            content={message.content ?? ""}
-                            memoryText={memory.memory_text}
-                          />
-                        </p>
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
-              ))
-            )}
-          </TabsContent>
-
-          <TabsContent value="ops" className="mt-0 space-y-3">
-            <p className="text-sm text-foreground-muted">
-              治理操作(删除 / 更新)在治理操作台执行,操作将记录审计。
-            </p>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/govern" search={{ memory_id: memory.memory_id, user_id: memory.user_id }}>
-                前往治理操作台处理此记忆
-              </Link>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                void navigator.clipboard?.writeText(memory.memory_id).then(
-                  () => {
-                    toast.success("已复制记忆 ID");
-                  },
-                  () => {
-                    toast.error("复制失败:浏览器拒绝访问剪贴板");
-                  },
-                );
-              }}
-            >
-              复制记忆 ID
-            </Button>
-          </TabsContent>
-        </div>
-      </Tabs>
-    </div>
-  );
-}
-
 export function MemoriesPage() {
   const navigate = useNavigate({ from: "/memories" });
-  const search = useSearch({ from: "/memories" }) as {
-    user_id?: string;
-    memory_scope_id?: string;
-    status?: string;
-    page?: number;
-    selected?: string;
-  };
-  const [userIdInput, setUserIdInput] = useState(search.user_id ?? "");
-  const [scopeInput, setScopeInput] = useState(search.memory_scope_id ?? "");
-  const [statusInput, setStatusInput] = useState<string>(search.status ?? "ALL");
-  const [applied, setApplied] = useState<MemoryFilters>({ page: search.page ?? 1 });
+  // 类型由路由的 validateSearch 保证（见 main.tsx）：page ≥ 1，status 在白名单内。
+  const search = useSearch({ from: "/memories" });
+  const [userIdInput, setUserIdInput] = useState(search.user_id);
+  const [scopeInput, setScopeInput] = useState(search.memory_scope_id);
+  const [statusInput, setStatusInput] = useState<StatusValue>(search.status);
+  const [applied, setApplied] = useState<MemoryFilters>({ page: search.page });
   const [selected, setSelected] = useState<AdminMemoryItem | null>(null);
   const [compareItems, setCompareItems] = useState<[AdminMemoryItem, AdminMemoryItem] | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const lastFilterKeyRef = useRef<string>("");
+  const lastListStateRef = useRef<ListState | null>(null);
 
-  const totalItems = 50; // PAGE_SIZE,用于键盘导航范围
-  const {
-    selectedIndex,
-    selectedIds,
-    setSelectedIds,
-    selectAll,
-    clearSelection,
-  } = useListKeyboardNavigation(totalItems);
+  // 键盘 Enter 在 selectedIndex 打开详情。
+  // 旧实现的 deps 只有 [selectedIndex]，却读 data —— 翻页后 data 换了但闭包没换，
+  // Enter 打开的是上一页的那一行（实测：page2 按 Enter 打开 PAGE1-ROW1）。
+  // 用 ref 镜像 data.items，handler 不再依赖 data / selectedIndex。
+  const itemsRef = useRef<AdminMemoryItem[]>([]);
+  const selectedIndexRef = useRef(0);
+  const setSelectedRef = useRef(setSelected);
+  setSelectedRef.current = setSelected;
 
-  // 键盘 Enter/Space 在 selectedIndex 打开详情
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
+      const target = e.target as HTMLElement | null;
       if (
+        !target ||
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
         target.isContentEditable
       )
         return;
-      if (e.key === "Enter" && data?.items?.[selectedIndex]) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // 只在焦点位于列表项上时接管 Enter（行自身 onKeyDown 已处理，
+      // 这里覆盖的是「焦点在行外但有高亮项」的场景）。
+      if (!target.closest?.(`[${LIST_ITEM_ATTR}]`)) return;
+      const item = itemsRef.current[selectedIndexRef.current];
+      if (e.key === "Enter" && item) {
         e.preventDefault();
-        setSelected(data.items[selectedIndex]);
+        setSelectedRef.current(item);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIndex]);
+  }, []);
 
   // 同步筛选 → URL(可分享、可深链)
+  //
+  // resetScroll: false 是必须的：开了 scrollRestoration 之后，router 的 onRendered
+  // 钩子默认 scrollTo({top:0})。同页 search 变化不是用户主动导航 —— 打字时页面
+  // 自己滚到顶（实测：scrollY 900 → 0，且没有任何 scrollIntoView 调用，是 router 干的）。
   useEffect(() => {
     navigate({
       search: {
-        ...(applied.user_id ? { user_id: applied.user_id } : {}),
-        ...(applied.memory_scope_id ? { memory_scope_id: applied.memory_scope_id } : {}),
-        ...(statusInput !== "ALL" ? { status: statusInput } : {}),
-        ...(applied.page && applied.page > 1 ? { page: applied.page } : {}),
-      } as never,
+        user_id: applied.user_id ?? "",
+        memory_scope_id: applied.memory_scope_id ?? "",
+        status: statusInput,
+        page: applied.page,
+      },
       replace: true,
+      resetScroll: false,
     });
   }, [applied.user_id, applied.memory_scope_id, statusInput, applied.page, navigate]);
 
@@ -378,14 +140,56 @@ export function MemoriesPage() {
     statuses: statusInput === "ALL" ? undefined : statusInput,
   });
 
-  // 筛选 / 分页 / 状态变化 → 滚到结果顶部
+  // 选择集存的是稳定 memory_id（不是行下标）。旧实现用 String(i) 当 key：
+  // 选中第 1 页 row0/row1 → 翻页 → 「对比」实际比对第 2 页的 row0/row1，无任何警告。
+  // 这里在数据变更后剔除已不存在的 ID，跨页选择不可能残留。
+  const itemIds = useMemo(() => (data?.items ?? []).map((m) => m.memory_id), [data]);
+
+  // 键盘导航只在「焦点确实位于列表项上」时接管（opt-in）。
+  // 旧实现无条件监听 window keydown：焦点在「下一页」按钮上按 Space 不激活，
+  // 按 ArrowUp/ArrowDown 页面不滚动（WCAG 2.1.1）。
+  const {
+    selectedIndex,
+    selectedIds,
+    setSelectedIds,
+    clearSelection,
+  } = useListKeyboardNavigation(itemIds.length, { enabled: true });
+
+  // Enter handler 与 hook 读的是最新值（见上方 itemsRef / selectedIndexRef 声明）
+  itemsRef.current = data?.items ?? [];
+  selectedIndexRef.current = selectedIndex;
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const next = pruneSelection(prev, itemIds);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [itemIds, setSelectedIds]);
+
+  const selectableCount = selectionCount(itemIds.length);
+  const selectAll = () => setSelectedIds(new Set(itemIds));
+
+  // 筛选 / 分页 / 状态变化 → 滚到结果顶部。
+  //
+  // 三个旧缺陷（判定逻辑抽到 lib/scroll-anchor.ts 便于单测）：
+  //   1. 落点贴着视口最上沿，筛选区被推出视口 → 容器加 scroll-mt-6
+  //   2. behavior:"smooth" 不受 CSS 的 prefers-reduced-motion 约束 → 按 matchMedia 决定
+  //   3. 筛选框打字也触发滚动（打字时页面自己跑掉）→ 只在分页/状态变化时滚
   useEffect(() => {
     if (!data) return;
-    const filterKey = `${applied.user_id ?? ""}|${applied.memory_scope_id ?? ""}|${statusInput}|${applied.page}`;
-    if (lastFilterKeyRef.current && lastFilterKeyRef.current !== filterKey) {
-      resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-    lastFilterKeyRef.current = filterKey;
+    const next: ListState = {
+      userId: applied.user_id ?? "",
+      scope: applied.memory_scope_id ?? "",
+      status: statusInput,
+      page: applied.page,
+    };
+    const trigger = scrollTriggerFor(lastListStateRef.current, next);
+    lastListStateRef.current = next;
+    if (trigger === null) return;
+    resultsRef.current?.scrollIntoView({
+      behavior: scrollBehaviorFor(prefersReducedMotion()),
+      block: "start",
+    });
   }, [data, applied.user_id, applied.memory_scope_id, applied.page, statusInput]);
 
   const applyFilters = () => {
@@ -486,17 +290,25 @@ export function MemoriesPage() {
             className="hidden md:flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 h-11 text-xs text-foreground-muted hover:bg-background-muted transition-colors"
           >
             <span>Quick switch</span>
-            <kbd className="rounded-md bg-background-muted px-1.5 py-0.5 font-mono text-[10px]">⌘K</kbd>
+            <kbd className="rounded-md bg-background-muted px-1.5 py-0.5 font-mono text-[0.625rem]">⌘K</kbd>
           </button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="section-label mr-2">STATUS</p>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="tablist"
+          aria-label="记忆状态筛选"
+        >
+          <p className="section-label mr-2" aria-hidden="true">
+            STATUS
+          </p>
           {STATUS_CHIPS.map((chip) => {
             const active = statusInput === chip.value;
             return (
               <button
                 key={chip.value}
+                role="tab"
+                aria-selected={active}
                 onClick={() => setStatusInput(chip.value)}
                 className={cn(
                   "relative flex items-center gap-1.5 rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
@@ -543,17 +355,25 @@ export function MemoriesPage() {
         </div>
       ) : null}
 
-      <div ref={resultsRef} aria-busy={isFetching} aria-live="polite">
+      {/* 读屏播报区：只播报计数，不把整份列表塞进 aria-live。
+          旧实现把 aria-live="polite" 放在列表容器上，50 行记忆正文全在播报区里，
+          每次数据变化读屏会朗读整份列表。 */}
+      <p className="sr-only" aria-live="polite">
+        {data ? `已加载 ${data.items.length} 条记忆，共 ${data.total} 条` : ""}
+      </p>
+
+      <div ref={resultsRef} aria-busy={isFetching} className="scroll-mt-6">
         {data ? (
           <>
             {/* 桌面:editorial card 列表 */}
             <ul className="hidden md:block divide-y divide-border-muted border-t border-b border-border-muted">
               {data.items.map((memory, i) => {
-                const isSelected = selectedIds.has(String(i));
+                const isSelected = selectedIds.has(memory.memory_id);
                 const isFocused = selectedIndex === i;
                 return (
                   <li
                     key={memory.memory_id}
+                    {...{ [LIST_ITEM_ATTR]: "true" }}
                     className={cn(
                       "group cursor-pointer row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-5 animate-editorial-fade-up transition-colors",
                       isSelected
@@ -562,30 +382,33 @@ export function MemoriesPage() {
                           ? "border-foreground-intense"
                           : "border-transparent",
                     )}
-                    style={{ animationDelay: `${i * 40}ms` }}
+                    style={{ animationDelay: `${Math.min(i * 40, 400)}ms` }}
                     onClick={() => openDetail(memory)}
                     onKeyDown={(e) => onRowKeyDown(e, memory)}
                     tabIndex={0}
                     aria-label={`打开记忆 ${memory.memory_id}`}
                   >
                     <div className="flex items-baseline gap-3 mb-2">
-                      <span
-                        className="cursor-pointer select-none text-xs text-foreground-soft hover:text-info"
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`选择记忆 ${memory.memory_id} 以便对比`}
+                        className="cursor-pointer select-none text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedIds((prev) => {
                             const next = new Set(prev);
-                            const key = String(i);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
+                            if (next.has(memory.memory_id)) next.delete(memory.memory_id);
+                            else next.add(memory.memory_id);
                             return next;
                           });
                         }}
-                        title="选中后可对比（Shift+Click 多选）"
+                        title="选中后可对比"
                       >
                         {isSelected ? "☑" : "☐"}
-                      </span>
-                      <span className="section-label text-[10px]">
+                      </button>
+                      <span className="section-label text-[0.625rem]">
                         MEMORY · {memory.memory_id.slice(-3)}
                       </span>
                       <span className="font-mono text-xs text-foreground-soft">
@@ -704,9 +527,10 @@ export function MemoriesPage() {
                 variant="default"
                 size="sm"
                 onClick={() => {
-                  const items = Array.from(selectedIds)
-                    .map((k) => data?.items[Number(k)])
-                    .filter(Boolean) as AdminMemoryItem[];
+                  // 按当前页顺序解析，保留用户的选择次序而不是 Set 的插入次序
+                  const items = (data?.items ?? []).filter((m) =>
+                    selectedIds.has(m.memory_id),
+                  );
                   if (items.length === 2) setCompareItems([items[0]!, items[1]!]);
                 }}
               >
@@ -716,7 +540,12 @@ export function MemoriesPage() {
             {selectedIds.size > 2 ? (
               <span className="text-xs text-foreground-muted">请选择恰好 2 条以对比</span>
             ) : null}
-            <Button variant="outline" size="sm" onClick={selectAll}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={selectAll}
+              disabled={selectableCount === 0 || selectedIds.size === selectableCount}
+            >
               全选
             </Button>
           </div>
@@ -737,7 +566,7 @@ export function MemoriesPage() {
                   const other = idx === 0 ? compareItems[1] : compareItems[0];
                   return (
                     <div key={idx} className="rounded-2xl border border-border p-4 space-y-3">
-                      <p className="section-label text-[10px]">
+                      <p className="section-label text-[0.625rem]">
                         {idx === 0 ? "LEFT" : "RIGHT"} · {item.memory_id.slice(-6)}
                       </p>
                       <p className="text-sm leading-relaxed text-foreground-intense">

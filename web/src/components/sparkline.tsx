@@ -55,8 +55,12 @@ export function Sparkline({
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      width={width}
-      height={height}
+      // 宽度不能是硬属性：375px 视口下 width=260 会撑到 right=434，横向溢出。
+      // 改成 100% + max-width 上限 —— 桌面不超原值（视觉不回归），窄屏跟容器收缩。
+      //
+      // 不设 preserveAspectRatio="none"：那会把末端圆点压成椭圆（用缺陷换缺陷）。
+      // 默认的等比缩放在窄容器下高度跟着降（容器 180px -> 33px），圆点保持正圆。
+      style={{ width: "100%", maxWidth: `${width}px`, height: "auto" }}
       className={cn("block", className)}
       role="img"
       aria-label={ariaLabel}
