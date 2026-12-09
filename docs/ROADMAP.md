@@ -1,13 +1,13 @@
 # Roadmap
 
-Thinkback v1.0 is the first public release. The roadmap is a living document — vote on issues and we'll prioritize accordingly.
+Thinkback v0.1.0 is the first public release. The roadmap is a living document — vote on issues and we'll prioritize accordingly.
 
-## v1.0 (Shipped)
+## v0.1.0 (Shipped)
 
 - Three-layer memory model (L1 Round Journal / L2 Session Summary / L3 Long-term Memory)
 - Bitemporal validity (`valid_at` / `invalid_at`)
 - Business index state machine (`ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`)
-- HTTP + gRPC with shared Pydantic schema (26 endpoints)
+- HTTP + gRPC with shared Pydantic schema (23 endpoints: 11 on the business plane, 12 on the admin plane)
 - Idempotent writes via `request_id` / `round_id` fingerprints
 - Explicit `degraded=True` signal with `degradation_reasons`
 - Scoped deletes (`MEMORY` / `SESSION` / `ALL`) with tombstones
@@ -15,7 +15,7 @@ Thinkback v1.0 is the first public release. The roadmap is a living document —
 - Internal-network deployment: no API key on the business surface, per-client-IP rate limit, `Idempotency-Key` replay safety
 - Namespace-scoped memory with per-type profiles (admission, retention, TTL) in `profiles/`
 - K8s-native liveness/readiness probes, Prometheus metrics, Alembic migrations
-- 870+ tests
+- 473 tests (172 backend, 301 frontend)
 
 ## v1.1 (In Progress)
 
