@@ -285,7 +285,47 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 接入页列出当前 API 契约与错误码，作为对接参考。
 
+### 总览
+
+有效记忆数一屏可见，带 24 小时趋势；下方是系统脉搏、需关注项与服务身份。
+
 <img src="assets/screenshots/01-overview.png" alt="治理台总览页" width="100%">
+
+### 记忆浏览器与来源反链
+
+列表按用户与状态检索。点开任意一条，看它是从哪几轮对话抽出来的，原文高亮对照。
+
+<img src="assets/screenshots/02-memories-list.png" alt="记忆浏览器列表" width="100%">
+
+<img src="assets/screenshots/02-memories-detail.png" alt="记忆详情与来源反链" width="100%">
+
+### 任务监控
+
+展开任意任务，看请求 ID、作用域与结果 JSON。失败任务显示重试次数。
+
+<img src="assets/screenshots/03-tasks-expanded.png" alt="任务监控与展开详情" width="100%">
+
+### 治理操作
+
+删除要求复述 `user_id` 确认（全局删除不可逆），更新与重建各有独立表单。
+
+<img src="assets/screenshots/04-govern-delete.png" alt="治理操作：删除" width="100%">
+
+<img src="assets/screenshots/04-govern-update.png" alt="治理操作：更新" width="100%">
+
+### 审计与配置
+
+审计是只读时间轴，按动作筛选。配置页对敏感值脱敏。
+
+<img src="assets/screenshots/05-audit.png" alt="审计时间轴" width="100%">
+
+<img src="assets/screenshots/06-config.png" alt="系统配置" width="100%">
+
+### 移动端
+
+导航收进抽屉，列表换成卡片。治理操作在移动端禁用，只允许查看。
+
+<img src="assets/screenshots/08-mobile.png" alt="移动端总览" width="50%">
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -401,7 +441,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |
-| [docs/adr/](docs/adr/) | 15 条架构决策记录 |
+| [docs/adr/](docs/adr/) | 15 条架构决策记录，每条写清决定、理由与代价 |
 
 ### 社区
 

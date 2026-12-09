@@ -285,7 +285,47 @@ A read-only view of runtime configuration with sensitive values masked. Searchab
 
 The integration page lists the current API contract and error codes as a reference.
 
+### Overview
+
+The active memory count on one screen with a 24-hour trend, followed by system pulse, items needing attention and service identity.
+
 <img src="assets/screenshots/01-overview.png" alt="Admin console overview" width="100%">
+
+### Memory browser and source back-link
+
+Search by user and status. Open any memory to see which conversation rounds it was extracted from, highlighted against the original text.
+
+<img src="assets/screenshots/02-memories-list.png" alt="Memory browser list" width="100%">
+
+<img src="assets/screenshots/02-memories-detail.png" alt="Memory detail with source back-link" width="100%">
+
+### Tasks
+
+Expand any task for its request ID, scope and result JSON. Failed tasks show their retry count.
+
+<img src="assets/screenshots/03-tasks-expanded.png" alt="Task monitor with expanded detail" width="100%">
+
+### Governance
+
+Delete requires retyping the `user_id` to confirm (a global delete is irreversible). Update and rebuild have their own forms.
+
+<img src="assets/screenshots/04-govern-delete.png" alt="Governance: delete" width="100%">
+
+<img src="assets/screenshots/04-govern-update.png" alt="Governance: update" width="100%">
+
+### Audit and config
+
+Audit is a read-only timeline, filterable by action. Config masks sensitive values.
+
+<img src="assets/screenshots/05-audit.png" alt="Audit timeline" width="100%">
+
+<img src="assets/screenshots/06-config.png" alt="System config" width="100%">
+
+### Mobile
+
+Navigation collapses into a drawer and the list becomes cards. Governance is disabled on mobile, view only.
+
+<img src="assets/screenshots/08-mobile.png" alt="Mobile overview" width="50%">
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -401,7 +441,7 @@ The business plane buckets by client IP: 600 requests/minute, burst 50. Over the
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
-| [docs/adr/](docs/adr/) | 15 architecture decision records |
+| [docs/adr/](docs/adr/) | 15 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 
