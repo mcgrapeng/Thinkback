@@ -7,9 +7,9 @@
 
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { AlertTriangle, Info, Loader2, ShieldAlert, Trash2, Wrench, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, ShieldAlert, Trash2, Wrench, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError } from "@/api/client";
+import { api } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,102 +32,33 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/lib/use-is-mobile";
+import {
+  errorDetail,
+  FormField,
+  OPERATION_KIND_META,
+  type PendingOp,
+} from "@/components/govern-parts";
 import { cn } from "@/lib/utils";
-
-type PendingOp =
-  | { kind: "delete"; title: string; description: string; run: () => Promise<unknown> }
-  | { kind: "update"; title: string; description: string; run: () => Promise<unknown> }
-  | { kind: "rebuild"; title: string; description: string; run: () => Promise<unknown> };
-
-function errorDetail(error: unknown): string {
-  if (error instanceof ApiError) {
-    try {
-      const parsed = JSON.parse(error.message) as { detail?: unknown };
-      if (typeof parsed.detail === "string") return parsed.detail;
-      if (Array.isArray(parsed.detail)) {
-        const first = parsed.detail[0] as { loc?: unknown[]; msg?: string } | undefined;
-        if (first?.msg) return `${(first.loc ?? []).join(".")}: ${first.msg}`;
-      }
-    } catch {
-      return error.message;
-    }
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** 字段:label 在上、ⓘ hint 浮窗、控件在下、底注灰字。 */
-function FormField({
-  label,
-  htmlFor,
-  hint,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label
-        htmlFor={htmlFor}
-        className="flex items-center gap-1.5 text-sm font-medium text-foreground-emphasis"
-      >
-        <span>{label}</span>
-        {hint ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label={`${label} 字段说明`}
-                className="inline-flex size-3.5 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
-              >
-                <Info aria-hidden="true" className="size-3" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-xs">{hint}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </label>
-      {children}
-    </div>
-  );
-}
-
-const OPERATION_KIND_META: Record<
-  "delete" | "update" | "rebuild",
-  { icon: typeof Trash2; label: string; tone: "error" | "info" | "violet" }
-> = {
-  delete: { icon: Trash2, label: "DELETE", tone: "error" },
-  update: { icon: Wrench, label: "UPDATE", tone: "info" },
-  rebuild: { icon: RefreshCw, label: "REBUILD", tone: "violet" },
-};
 
 export function GovernPage() {
   const navigate = useNavigate({ from: "/govern" });
-  const search = useSearch({ from: "/govern" }) as {
-    memory_id?: string;
-    user_id?: string;
-    tab?: string;
-  };
+  // 类型由路由的 validateSearch 保证（见 main.tsx）。
+  const search = useSearch({ from: "/govern" });
   const isMobile = useIsMobile();
 
-  const initialTab: "delete" | "update" | "rebuild" =
-    search.tab === "update" || search.tab === "rebuild" ? search.tab : "delete";
-  const [activeTab, setActiveTab] = useState<"delete" | "update" | "rebuild">(initialTab);
+  const [activeTab, setActiveTab] = useState<"delete" | "update" | "rebuild">(search.tab);
 
   const [deleteForm, setDeleteForm] = useState({
-    user_id: search.user_id ?? "",
+    user_id: search.user_id,
     scope: "memory",
-    memory_id: search.memory_id ?? "",
+    memory_id: search.memory_id,
     session_id: "",
     operation_id: "",
   });
   const [updateForm, setUpdateForm] = useState({
-    user_id: search.user_id ?? "",
-    memory_id: search.memory_id ?? "",
+    user_id: search.user_id,
+    memory_id: search.memory_id,
     content: "",
     operation_id: "",
   });
@@ -142,15 +73,16 @@ export function GovernPage() {
   const [pending, setPending] = useState<PendingOp | null>(null);
   const [running, setRunning] = useState(false);
 
-  // tab 同步 URL
+  // tab 同步 URL。resetScroll: false：同页 search 变化不该让 router 滚到顶。
   useEffect(() => {
     navigate({
       search: {
-        ...(search.memory_id ? { memory_id: search.memory_id } : {}),
-        ...(search.user_id ? { user_id: search.user_id } : {}),
-        ...(activeTab !== "delete" ? { tab: activeTab } : {}),
+        memory_id: search.memory_id,
+        user_id: search.user_id,
+        tab: activeTab,
       },
       replace: true,
+      resetScroll: false,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
@@ -216,14 +148,23 @@ export function GovernPage() {
       ) : null}
 
       {/* Tab 长条 */}
-      <div className="flex flex-wrap items-center gap-2 animate-editorial-fade-up" style={{ animationDelay: "60ms" }}>
-        <p className="section-label mr-2">OPERATION</p>
+      <div
+        className="flex flex-wrap items-center gap-2 animate-editorial-fade-up"
+        style={{ animationDelay: "60ms" }}
+        role="tablist"
+        aria-label="治理操作类型"
+      >
+        <p className="section-label mr-2" aria-hidden="true">
+          OPERATION
+        </p>
         {(["delete", "update", "rebuild"] as const).map((kind) => {
           const meta = OPERATION_KIND_META[kind];
           const active = activeTab === kind;
           return (
             <button
               key={kind}
+              role="tab"
+              aria-selected={active}
               onClick={() => setActiveTab(kind)}
               className={cn(
                 "flex items-center gap-2 rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
@@ -632,6 +573,7 @@ export function GovernPage() {
         提交后可在{" "}
         <Link
           to="/tasks"
+          search={{ tab: "all" }}
           className="font-medium text-foreground-intense underline underline-offset-4"
         >
           任务监控

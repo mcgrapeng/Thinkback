@@ -5,13 +5,14 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Inbox,
   RefreshCw,
 } from "lucide-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { useTasks } from "@/api/queries";
+import { useTasks, useOverview, TASKS_PAGE_SIZE } from "@/api/queries";
 import type { TaskItem } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
 import { StaleIndicator } from "@/components/stale-indicator";
@@ -21,7 +22,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton, SkeletonLines } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/status-badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useListKeyboardNavigation } from "@/lib/use-list-keyboard-nav";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -48,26 +48,26 @@ function TaskDetail({ task }: { task: TaskItem }) {
   return (
     <div className="grid grid-cols-1 gap-4 px-5 pb-5 pt-1 sm:grid-cols-2">
       <div className="space-y-1">
-        <p className="section-label text-[10px]">REQUEST ID</p>
+        <p className="section-label text-[0.625rem]">REQUEST ID</p>
         <p className="break-all font-mono text-xs text-foreground-emphasis">
           {task.request_id}
         </p>
       </div>
       <div className="space-y-1">
-        <p className="section-label text-[10px]">SCOPE</p>
-        <pre className="overflow-auto rounded-lg bg-background-muted p-2 font-mono text-[11px] text-foreground-emphasis">
+        <p className="section-label text-[0.625rem]">SCOPE</p>
+        <pre className="overflow-auto rounded-lg bg-background-muted p-2 font-mono text-[0.6875rem] text-foreground-emphasis">
           {JSON.stringify(task.scope, null, 2)}
         </pre>
       </div>
       <div className="sm:col-span-2 space-y-1">
-        <p className="section-label text-[10px]">RESULT · JSON</p>
-        <pre className="max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[11px] text-foreground-emphasis">
+        <p className="section-label text-[0.625rem]">RESULT · JSON</p>
+        <pre className="max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[0.6875rem] text-foreground-emphasis">
           {JSON.stringify(task.result ?? {}, null, 2)}
         </pre>
       </div>
       {task.last_error ? (
         <div className="sm:col-span-2 space-y-1">
-          <p className="section-label text-[10px] text-error">LAST ERROR</p>
+          <p className="section-label text-[0.625rem] text-error">LAST ERROR</p>
           <p className="break-all rounded-lg bg-error-soft/40 p-3 font-mono text-xs text-error">
             {task.last_error}
           </p>
@@ -87,22 +87,17 @@ function TaskCard({
   expanded,
   onToggle,
   index,
-  isFocused,
 }: {
   task: TaskItem;
   expanded: boolean;
   onToggle: () => void;
   index: number;
-  isFocused: boolean;
 }) {
   const retry = task.retry_count ?? 0;
   const tone = retryTone(retry);
   return (
     <li
-      className={cn(
-        "group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 animate-editorial-fade-up transition-colors",
-        isFocused ? "border-foreground-intense" : "border-transparent",
-      )}
+      className="group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 animate-editorial-fade-up transition-colors border-transparent"
       style={{ animationDelay: `${Math.min(index * 30, 400)}ms` }}
     >
       <div className="flex items-start gap-3">
@@ -183,24 +178,28 @@ function TaskCard({
 
 export function TasksPage() {
   const navigate = useNavigate({ from: "/tasks" });
-  const search = useSearch({ from: "/tasks" }) as { tab?: string };
-  const initialTab: TabValue = TABS.some((t) => t.value === search.tab)
-    ? (search.tab as TabValue)
-    : "all";
-  const [tab, setTab] = useState<TabValue>(initialTab);
+  // 类型由路由的 validateSearch 保证（见 main.tsx）。
+  const search = useSearch({ from: "/tasks" });
+  const [tab, setTab] = useState<TabValue>(search.tab);
+  const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const activeTab = TABS.find((t) => t.value === tab) ?? TABS[0];
-  const { data, isPending, isError, refetch, dataUpdatedAt } =
-    useTasks(activeTab.statuses);
-  const { selectedIndex } = useListKeyboardNavigation(data?.length ?? 0);
+  const { data, isPending, isError, refetch, dataUpdatedAt, isPlaceholderData } =
+    useTasks(activeTab.statuses, page);
+  // 旧实现在此调 useListKeyboardNavigation 拿 selectedIndex（用于行高亮），但任务行
+  // 没有绑定任何选中/展开键盘行为 —— hook 只是无条件吞掉 j/k/方向键/空格。
+  // 已移除：键盘滚动与按钮空格激活恢复原生行为。
 
-  // tab 同步 URL(可深链)
+  // tab 同步 URL(可深链)；切 tab 必须回到第 1 页。
+  // resetScroll: false：同页 search 变化不该让 router 滚到顶。
   useEffect(() => {
-    navigate({
-      search: tab === "all" ? {} : { tab },
-      replace: true,
-    });
+    navigate({ search: { tab }, replace: true, resetScroll: false });
   }, [tab, navigate]);
+
+  const switchTab = (next: TabValue) => {
+    setTab(next);
+    setPage(1);
+  };
 
   const toggle = (taskId: string) =>
     setExpanded((current) => {
@@ -210,17 +209,18 @@ export function TasksPage() {
       return next;
     });
 
-  // 4 个 KPI count(从 data 聚合)
-  const counts = (data ?? []).reduce(
-    (acc, t) => {
-      if (t.status === "running") acc.running += 1;
-      else if (t.status === "pending") acc.pending += 1;
-      else if (t.status === "failed") acc.failed += 1;
-      else if (t.status === "dead_letter") acc.dead_letter += 1;
-      return acc;
-    },
-    { running: 0, pending: 0, failed: 0, dead_letter: 0 },
-  );
+  // 4 个 KPI 取后端真实计数（overview.tasks），不是当前页的聚合。
+  // 旧实现在此 reduce `data`（最多 50 条）：300 个任务时页面显示 FAILED 30，
+  // 而真相远不止 —— KPI 撒谎比 KPI 缺失更危险（运维会据此判断故障已收敛）。
+  const overview = useOverview();
+  const counts = {
+    running: overview.data?.tasks.running ?? 0,
+    pending: overview.data?.tasks.pending ?? 0,
+    failed: overview.data?.tasks.failed ?? 0,
+    dead_letter: overview.data?.tasks.dead_letter ?? 0,
+  };
+  const pageRows = data?.length ?? 0;
+  const hasMore = pageRows === TASKS_PAGE_SIZE;
 
   return (
     <div className="space-y-6">
@@ -282,14 +282,23 @@ export function TasksPage() {
       <div className="editorial-rule" />
 
       {/* Tab 长条 */}
-      <div className="flex flex-wrap items-center gap-2 animate-editorial-fade-up" style={{ animationDelay: "60ms" }}>
-        <p className="section-label mr-2">STATUS</p>
+      <div
+        className="flex flex-wrap items-center gap-2 animate-editorial-fade-up"
+        style={{ animationDelay: "60ms" }}
+        role="tablist"
+        aria-label="任务状态筛选"
+      >
+        <p className="section-label mr-2" aria-hidden="true">
+          STATUS
+        </p>
         {TABS.map((t) => {
           const active = tab === t.value;
           return (
             <button
               key={t.value}
-              onClick={() => setTab(t.value)}
+              role="tab"
+              aria-selected={active}
+              onClick={() => switchTab(t.value)}
               className={cn(
                 "relative rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
                 active
@@ -334,9 +343,16 @@ export function TasksPage() {
       ) : (
         <>
           <p className="text-sm text-foreground-muted tabular-nums">
-            共 {data.length} 个任务
+            第 {page} 页 · 本页 {pageRows} 个任务
+            {hasMore ? " · 还有更多" : " · 已到底"}
           </p>
-          <ul className="divide-y divide-border-muted border-t border-b border-border-muted">
+          <ul
+            className={cn(
+              "divide-y divide-border-muted border-t border-b border-border-muted transition-opacity",
+              // placeholderData 期间保留上一页内容并变淡，替代「列表消失 → 骨架」
+              isPlaceholderData && "opacity-50",
+            )}
+          >
             {data.map((task, i) => (
               <TaskCard
                 key={task.task_id}
@@ -344,10 +360,27 @@ export function TasksPage() {
                 expanded={expanded.has(task.task_id)}
                 onToggle={() => toggle(task.task_id)}
                 index={i}
-                isFocused={selectedIndex === i}
               />
             ))}
           </ul>
+          <nav className="flex items-center justify-end gap-2 pt-4" aria-label="分页">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft aria-hidden="true" /> 上一页
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!hasMore}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              下一页 <ChevronRight aria-hidden="true" />
+            </Button>
+          </nav>
         </>
       )}
     </div>

@@ -8,6 +8,7 @@ import {
   Activity,
   Cable,
   Database,
+  HelpCircle,
   ListTodo,
   Menu,
   Moon,
@@ -26,7 +27,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { CommandPalette } from "@/components/command-palette";
-import { OnboardingDialog } from "@/components/onboarding-dialog";
+import { OnboardingDialog, openOnboarding } from "@/components/onboarding-dialog";
 
 const NAV_GROUPS = [
   {
@@ -221,13 +222,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* 桌面侧边栏 */}
         <nav
           aria-label="主导航"
-          className="hidden shrink-0 flex-col gap-6 border-r border-border bg-background-subtle p-5 md:flex md:w-64"
+          // 旧实现是 position: static：滚到 scrollY=588 后整个侧栏滚出视口
+          // （nav.top = -588），主题切换按钮靠 flex 勉强留在 top:736，视口再矮就掉出去。
+          // sticky + h-screen + 自滚动：导航始终可见，mt-auto 的主题按钮留在底部。
+          className="hidden shrink-0 flex-col gap-6 border-r border-border bg-background-subtle p-5 md:flex md:sticky md:top-0 md:h-screen md:w-64 md:overflow-y-auto"
         >
           <div className="px-1 pb-1 pt-1">
             <BrandMark />
           </div>
           {navList()}
-          <div className="mt-auto px-1">
+          <div className="mt-auto flex items-center justify-between px-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 text-foreground-muted"
+              onClick={openOnboarding}
+              aria-label="重新打开产品引导"
+            >
+              <HelpCircle aria-hidden="true" />
+            </Button>
             <ThemeButton dark={dark} toggle={toggle} />
           </div>
         </nav>

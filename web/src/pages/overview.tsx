@@ -28,128 +28,21 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import {
+  CLASSIFICATION_ORDER,
+  DistributionBars,
+  MEMORY_STATUS_ORDER,
+  SOURCE_TYPE_ORDER,
+  TASK_STATUS_ORDER,
+} from "@/components/distribution-bars";
+import { formatUptime, Mini, Row, truncateMiddle } from "@/components/overview-parts";
 import { useCountUp } from "@/lib/use-count-up";
+import { deltaTone, deltaToneClass, type DeltaPolarity } from "@/lib/delta-tone";
 
 type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
 
-const TASK_STATUS_ORDER = [
-  { key: "running", label: "运行中", bar: "bg-info" },
-  { key: "pending", label: "等待中", bar: "bg-neutral-strong" },
-  { key: "completed", label: "已完成", bar: "bg-success" },
-  { key: "failed", label: "失败", bar: "bg-error" },
-  { key: "dead_letter", label: "死信", bar: "bg-violet" },
-] as const;
 
-const MEMORY_STATUS_ORDER = [
-  { key: "ACTIVE", label: "有效", bar: "bg-success" },
-  { key: "SUPERSEDED", label: "已取代", bar: "bg-neutral-strong" },
-  { key: "DELETED", label: "已删除", bar: "bg-neutral-strong" },
-  { key: "SUPPRESSED", label: "已抑制", bar: "bg-neutral-strong" },
-] as const;
 
-const CLASSIFICATION_ORDER = [
-  { key: "normal", label: "普通", bar: "bg-success" },
-  { key: "personal", label: "个人", bar: "bg-info" },
-  { key: "sensitive", label: "敏感", bar: "bg-warning" },
-  { key: "restricted", label: "受限", bar: "bg-error" },
-] as const;
-
-const SOURCE_TYPE_ORDER = [
-  { key: "chat_round", label: "对话抽取", bar: "bg-info" },
-  { key: "manual_fix", label: "人工修正", bar: "bg-warning" },
-  { key: "session_rebuild", label: "会话重建", bar: "bg-success" },
-  { key: "import", label: "导入", bar: "bg-neutral-strong" },
-  { key: "system_migration", label: "系统迁移", bar: "bg-violet" },
-] as const;
-
-function DistributionBars({
-  title,
-  description,
-  rows,
-  counts,
-  className,
-}: {
-  title: string;
-  description: string;
-  rows: readonly { key: string; label: string; bar: string }[];
-  counts: Record<string, number>;
-  className?: string;
-}) {
-  const known = rows.reduce((sum, row) => sum + (counts[row.key] ?? 0), 0);
-  const unknown = Object.entries(counts).reduce(
-    (sum, [k, v]) => (rows.some((r) => r.key === k) ? sum : sum + v),
-    0,
-  );
-  const total = known + unknown;
-  const max = Math.max(1, ...rows.map((row) => counts[row.key] ?? 0), unknown);
-  return (
-    <Card className={className}>
-      <CardHeader className="pb-2">
-        <div className="flex items-baseline justify-between gap-3">
-          <CardTitle className="text-sm">{title}</CardTitle>
-          <p className="text-2xl font-semibold tabular-nums text-foreground-intense">
-            {total.toLocaleString()}
-          </p>
-        </div>
-        <CardDescription className="text-xs">{description}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ul className="space-y-2.5">
-          {rows.map((row) => {
-            const value = counts[row.key] ?? 0;
-            const pct = total > 0 ? Math.round((value / total) * 100) : 0;
-            return (
-              <li key={row.key} className="flex items-center gap-3">
-                <span className="w-24 shrink-0 text-xs text-foreground-muted">{row.label}</span>
-                <span
-                  aria-hidden="true"
-                  className="h-1 flex-1 overflow-hidden rounded-full bg-background-strong"
-                >
-                  <span
-                    className={cn("block h-full rounded-full", row.bar)}
-                    style={{ width: `${(value / max) * 100}%` }}
-                  />
-                </span>
-                <span className="w-20 text-right font-mono text-xs tabular-nums text-foreground-emphasis">
-                  {value} <span className="text-foreground-muted">({pct}%)</span>
-                </span>
-              </li>
-            );
-          })}
-          {unknown > 0 ? (
-            <li className="flex items-center gap-3">
-              <span className="w-24 shrink-0 text-xs text-foreground-muted">其他</span>
-              <span
-                aria-hidden="true"
-                className="h-1 flex-1 overflow-hidden rounded-full bg-background-strong"
-              >
-                <span
-                  className="block h-full rounded-full bg-neutral-strong"
-                  style={{ width: `${(unknown / max) * 100}%` }}
-                />
-              </span>
-              <span className="w-20 text-right font-mono text-xs tabular-nums text-foreground-emphasis">
-                {unknown}
-              </span>
-            </li>
-          ) : null}
-        </ul>
-      </CardContent>
-    </Card>
-  );
-}
-
-function formatUptime(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
-  return `${(seconds / 86400).toFixed(1)}d`;
-}
-
-function truncateMiddle(value: string, head: number, tail: number): string {
-  if (value.length <= head + tail + 3) return value;
-  return `${value.slice(0, head)}…${value.slice(-tail)}`;
-}
 
 const REFETCH_SECONDS = 30;
 
@@ -234,6 +127,9 @@ export function OverviewPage() {
 
   const activeDelta = prevValues?.ACTIVE !== undefined ? activeMemories - prevValues.ACTIVE : 0;
 
+  // 每个指标的极性显式声明：数值变大是好事还是坏事。
+  // 旧实现每处各写一遍 `delta > 0 ? "text-error" : "text-success"`，
+  // 把「有效记忆增加」染成红色 —— 语义色与业务含义相反。
   const pulses = [
     {
       label: "RUNNING",
@@ -241,6 +137,7 @@ export function OverviewPage() {
       suffix: "tasks",
       tone: "neutral" as const,
       delta: prevValues?.running !== undefined ? (data.tasks.running ?? 0) - prevValues.running : undefined,
+      polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.running_tasks_24h ?? [],
     },
     {
@@ -249,6 +146,7 @@ export function OverviewPage() {
       tone: failed > 0 ? ("warning" as const) : ("neutral" as const),
       suffix: failed > 0 ? "needs attention" : "all clear",
       delta: prevValues ? failed - prevValues.failed : undefined,
+      polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.failed_24h ?? [],
     },
     {
@@ -257,6 +155,7 @@ export function OverviewPage() {
       suffix: `${queuePct}% used`,
       tone: "neutral" as const,
       delta: undefined,
+      polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.l3_queue_24h ?? [],
     },
     {
@@ -265,6 +164,7 @@ export function OverviewPage() {
       suffix: health.data ? "stable" : "—",
       tone: "neutral" as const,
       delta: undefined,
+      polarity: "higher-better" as DeltaPolarity,
       trend: data.trends?.recall_24h ?? [],
     },
   ];
@@ -356,7 +256,8 @@ export function OverviewPage() {
               <span
                 className={cn(
                   "flex items-center gap-1 text-base font-medium tabular-nums",
-                  activeDelta > 0 ? "text-error" : "text-success",
+                  // 有效记忆变多是好事 → higher-better（旧实现这里染成红色）
+                  deltaToneClass(deltaTone(activeDelta, "higher-better")),
                 )}
                 aria-label={activeDelta > 0 ? `增加 ${activeDelta}` : `减少 ${-activeDelta}`}
               >
@@ -422,9 +323,11 @@ export function OverviewPage() {
                   <span
                     className={cn(
                       "flex items-center text-xs tabular-nums",
-                      pulse.delta > 0 ? "text-error" : "text-success",
+                      deltaToneClass(deltaTone(pulse.delta, pulse.polarity)),
                     )}
-                    aria-label={pulse.delta > 0 ? `增加 ${pulse.delta}` : `减少 ${-pulse.delta}`}
+                    aria-label={
+                      pulse.delta > 0 ? `增加 ${pulse.delta}` : `减少 ${-pulse.delta}`
+                    }
                   >
                     {pulse.delta > 0 ? (
                       <ArrowUp aria-hidden="true" className="size-3" />
@@ -628,25 +531,25 @@ export function OverviewPage() {
               </div>
               <dl className="hidden sm:grid grid-cols-4 gap-3 text-right">
                 <div>
-                  <dt className="text-[10px] text-foreground-muted">append ok</dt>
+                  <dt className="text-[0.625rem] text-foreground-muted">append ok</dt>
                   <dd className="font-mono text-sm tabular-nums text-success">
                     {throughput.append_ok.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] text-foreground-muted">append fail</dt>
+                  <dt className="text-[0.625rem] text-foreground-muted">append fail</dt>
                   <dd className={cn("font-mono text-sm tabular-nums", throughput.append_fail.count > 0 ? "text-error" : "text-foreground-emphasis")}>
                     {throughput.append_fail.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] text-foreground-muted">recall ok</dt>
+                  <dt className="text-[0.625rem] text-foreground-muted">recall ok</dt>
                   <dd className="font-mono text-sm tabular-nums text-foreground-emphasis">
                     {throughput.recall_ok.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] text-foreground-muted">recall fail</dt>
+                  <dt className="text-[0.625rem] text-foreground-muted">recall fail</dt>
                   <dd className={cn("font-mono text-sm tabular-nums", throughput.recall_fail.count > 0 ? "text-error" : "text-foreground-emphasis")}>
                     {throughput.recall_fail.count}
                   </dd>
@@ -664,7 +567,7 @@ export function OverviewPage() {
                 <div>
                   <p className="section-label mb-2">append 写入</p>
                   <Heatmap
-                    data={throughput.append_ok.timeline}
+                    data={throughput.append_ok.timeline ?? []}
                     rows={5}
                     cols={12}
                     ariaLabel="过去 5 分钟 append 写入分布"
@@ -674,7 +577,7 @@ export function OverviewPage() {
                 <div>
                   <p className="section-label mb-2">recall 检索</p>
                   <Heatmap
-                    data={throughput.recall_ok.timeline}
+                    data={throughput.recall_ok.timeline ?? []}
                     rows={5}
                     cols={12}
                     ariaLabel="过去 5 分钟 recall 检索分布"
@@ -692,7 +595,7 @@ export function OverviewPage() {
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">最近治理动作</CardTitle>
-              <Link to="/audit" className="text-xs text-foreground-intense hover:underline">
+              <Link to="/audit" search={{ action: "all" }} className="text-xs text-foreground-intense hover:underline">
                 查看全部 →
               </Link>
             </div>
@@ -723,6 +626,7 @@ export function OverviewPage() {
                     </Badge>
                     <Link
                       to="/audit"
+                      search={{ action: "all" }}
                       className="flex-1 truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline"
                       title={action.target}
                     >
@@ -746,50 +650,6 @@ export function OverviewPage() {
           </CardContent>
         </Card>
       ) : null}
-    </div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 overflow-hidden">
-      <dt className="w-24 shrink-0 text-xs text-foreground-muted">{label}</dt>
-      <dd className="min-w-0 flex-1 overflow-hidden text-foreground-emphasis">{children}</dd>
-    </div>
-  );
-}
-
-function Mini({
-  label,
-  value,
-  suffix,
-  mono = false,
-  warn = false,
-  error = false,
-}: {
-  label: string;
-  value: string;
-  suffix?: string;
-  mono?: boolean;
-  warn?: boolean;
-  error?: boolean;
-}) {
-  return (
-    <div>
-      <dt className="text-xs text-foreground-muted">{label}</dt>
-      <dd
-        className={cn(
-          "mt-0.5 text-base font-medium tabular-nums",
-          mono && "font-mono",
-          warn && "text-warning",
-          error && "text-error",
-        )}
-      >
-        {value}
-        {suffix ? (
-          <span className="ml-1.5 text-xs font-normal text-foreground-muted">{suffix}</span>
-        ) : null}
-      </dd>
     </div>
   );
 }

@@ -24,6 +24,7 @@
   --foreground-emphasis: #1e2939;
   --foreground: #364153;
   --foreground-muted: #5f6775;
+  /* D10：旧值 #6a7282 在暗底 4.16:1 / 卡面 4.01:1，低于 AA 4.5:1。 */
   --foreground-soft: #656c7b;
   /* 边框（muted → intense 五档） */
   --border-muted: #f5f2ec;
@@ -33,6 +34,8 @@
   --border-intense: #6a7282;
   --border-warm: #e8e2d4;
   --hover-warm: #fdf8ed;
+  --scrollbar-thumb: #d6cfbe;
+  --scrollbar-thumb-hover: #99a1af;
   /* 主色（黑白）与控件 */
   --primary: #101828;
   --primary-foreground: #ffffff;
@@ -43,7 +46,8 @@
   --destructive: #d92d20;
   --destructive-foreground: #ffffff;
   --ring: #101828;
-  --input: #d1d5dc;
+  /* D9：旧值 #d1d5dc 对白卡 1.47:1，远低于 WCAG 1.4.11 的 3:1 —— 表单边界几乎不可见。 */
+  --input: #7b8494;
   --card: #ffffff;
   --card-foreground: #101828;
   --popover: #ffffff;
@@ -67,7 +71,9 @@
   --foreground-emphasis: #f3f4f6;
   --foreground: #d0d5dd;
   --foreground-muted: #99a1af;
-  --foreground-soft: #6a7282;
+  /* D10：旧值 #6a7282 在暗底 4.16:1 / 卡面 4.01:1 / 副底 3.67:1，均不达 AA。
+     #7a8394 → 5.27 / 5.08 / 4.65，三处全过。 */
+  --foreground-soft: #7a8394;
   --border-muted: #101828;
   --border: #1e2939;
   --border-strong: #364153;
@@ -75,6 +81,8 @@
   --border-intense: #6a7282;
   --border-warm: #1e2939;
   --hover-warm: #1a2232;
+  --scrollbar-thumb: #364153;
+  --scrollbar-thumb-hover: #4a5565;
   --primary: #f3f4f6;
   --primary-foreground: #101828;
   --secondary: #1e2939;
@@ -84,7 +92,8 @@
   --destructive: #ff8a80;
   --destructive-foreground: #030712;
   --ring: #99a1af;
-  --input: #364153;
+  /* D9：旧值 #364153 对暗卡 1.88:1，不达 3:1。#6a7282 → 4.01:1。 */
+  --input: #6a7282;
   --card: #0a0d18;
   --card-foreground: #f3f4f6;
   --popover: #0a0d18;
@@ -170,6 +179,9 @@
   }
   html {
     scroll-behavior: smooth;
+    /* 原生控件（滚动条 / 表单 / 日期选择器）跟随主题。旧实现未声明，
+       暗色下原生部件仍是浅色。 */
+    color-scheme: light dark;
   }
   body {
     background-color: var(--background);
@@ -186,10 +198,11 @@
     outline-offset: 2px;
     transition: outline-offset 120ms ease-out, box-shadow 200ms ease-out;
   }
-  /* 自定义滚动条:暖色 + 圆角 + hover 增亮 */
+  /* 自定义滚动条:暖色 + 圆角 + hover 增亮。颜色走 token —— 旧实现硬编码
+     #d6cfbe / #99a1af，暗色下是两条亮杠。 */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #d6cfbe transparent;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
   *::-webkit-scrollbar {
     width: 8px;
@@ -199,27 +212,33 @@
     background: transparent;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: #d6cfbe;
+    background-color: var(--scrollbar-thumb);
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #99a1af;
+    background-color: var(--scrollbar-thumb-hover);
     background-clip: content-box;
   }
   *::-webkit-scrollbar-corner {
     background: transparent;
   }
 
-  /* WCAG 2.3.3：尊重 reduced-motion */
+  /* WCAG 2.3.3：尊重 reduced-motion。
+     旧实现只压 animation-duration，没管 animation-delay —— 入场动画用
+     animation-fill-mode: both，延迟期间套 0% 关键帧（opacity: 0），于是
+     reduced-motion 用户拿到了与正常模式一样长的空白（实测 1.87s vs 1.88s）。
+     delay 归零后动画直接落到终态。 */
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      animation-delay: 0s !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      transition-delay: 0s !important;
       scroll-behavior: auto !important;
     }
   }
@@ -249,10 +268,13 @@
       transform: translateY(0);
     }
   }
-  /* Editorial Display: 96px / 72px / 48px 数字锚点(Geist Mono,tabular-nums) */
+  /* Editorial Display: 96px / 72px / 48px 数字锚点(Geist Mono,tabular-nums)
+     字号用 clamp(下限, 12vw, 上限) —— 旧实现固定 rem，375px 视口下 hero 数字
+     横向溢出（实测 docScrollW 384 > clientW 375；9 字符数字要 518px，可用只有 343px）。
+     上限保持原值：1440px 下 12vw=172.8px 夹回 96px，桌面视觉锚点不回归。 */
   .text-display-xl {
     font-family: var(--font-mono);
-    font-size: 6rem;
+    font-size: clamp(3rem, 12vw, 6rem);
     line-height: 1;
     letter-spacing: -0.04em;
     font-weight: 500;
@@ -260,7 +282,7 @@
   }
   .text-display-lg {
     font-family: var(--font-mono);
-    font-size: 4.5rem;
+    font-size: clamp(2.25rem, 12vw, 4.5rem);
     line-height: 1;
     letter-spacing: -0.03em;
     font-weight: 500;
@@ -268,7 +290,7 @@
   }
   .text-display-md {
     font-family: var(--font-mono);
-    font-size: 3rem;
+    font-size: clamp(1.5rem, 12vw, 3rem);
     line-height: 1;
     letter-spacing: -0.02em;
     font-weight: 500;
@@ -276,7 +298,7 @@
   }
   /* Editorial 装饰 */
   .editorial-rule {
-    border-top: 1px solid #e8e2d4;
+    border-top: 1px solid var(--border-warm);
   }
   .section-label {
     font-size: 0.75rem;
@@ -285,17 +307,22 @@
     text-transform: uppercase;
     color: var(--foreground-muted);
   }
+  /* 悬停上浮：transition 无条件声明（不悬停时无害），:hover 规则只在真悬停设备生效 */
   .kpi-tile-hover {
     transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
                 box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .kpi-tile-hover:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-  }
-  .row-hover-warm:hover {
-    background-color: #fdf8ed;
-    border-left-color: var(--warning-strong);
+  /* 触屏上 :hover 会「粘住」：点过的行一直留着悬停底色，直到点别处。
+     触屏设备不应用悬停样式 —— 粘住的悬停态会误导「哪一行被选中」。 */
+  @media (hover: hover) {
+    .row-hover-warm:hover {
+      background-color: var(--hover-warm);
+      border-left-color: var(--warning-strong);
+    }
+    .kpi-tile-hover:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+    }
   }
   /* 入场动画（页面加载/路由切换） */
   @keyframes fade-up {
