@@ -351,7 +351,7 @@ Thinkback 采用**双轨许可**。
 
 **商业许可**授予：不受 AGPL 传染性约束地使用、修改与分发；保持你的修改与集成为闭源；以及开源许可不提供的质保与免责。
 
-需要商业许可，请在 [Issues](https://github.com/mcgrapeng/Thinkback/issues) 开一个标题为 `Commercial license` 的 issue，说明预期用途。
+需要商业许可，请在 [Discussions](https://github.com/mcgrapeng/Thinkback/discussions) 发起标题为 `Commercial license` 的讨论，说明预期用途。范围确认后我们会转到私下渠道。
 
 完整条款见 [LICENSE](LICENSE)。此前的 Apache 2.0 版本保留在 [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)。
 

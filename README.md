@@ -351,7 +351,7 @@ Thinkback is **dual-licensed**.
 
 **The commercial license** grants: the right to use, modify and distribute without AGPL's copyleft obligations; the right to keep your modifications and integrations proprietary; and a warranty and indemnity the open source license does not provide.
 
-To request a commercial license, open an issue at [Issues](https://github.com/mcgrapeng/Thinkback/issues) with the subject `Commercial license` and describe your intended use.
+To request a commercial license, start a [discussion](https://github.com/mcgrapeng/Thinkback/discussions) titled `Commercial license` and describe your intended use. We move the conversation to a private channel once the scope is clear.
 
 Full terms in [LICENSE](LICENSE). The previous Apache 2.0 version is kept at [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0).
 
