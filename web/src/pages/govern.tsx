@@ -5,8 +5,9 @@
  * 操作中按钮 disabled + Loader2 spinner,toast 含\"查看任务\"跳转。
  */
 
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, ShieldAlert, Trash2, Wrench, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
@@ -34,14 +35,22 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import {
+  nextOperationKey,
+  operationFingerprint,
+  type OperationKeyState,
+} from "@/lib/operation-key";
+import {
   errorDetail,
   FormField,
   OPERATION_KIND_META,
   type PendingOp,
 } from "@/components/govern-parts";
 import { cn } from "@/lib/utils";
+import { AppLink } from "@/components/app-link";
+import { useDocumentTitle } from "@/lib/document-title";
 
 export function GovernPage() {
+  useDocumentTitle("治理操作台");
   const navigate = useNavigate({ from: "/govern" });
   // 类型由路由的 validateSearch 保证（见 main.tsx）。
   const search = useSearch({ from: "/govern" });
@@ -73,23 +82,73 @@ export function GovernPage() {
   const [pending, setPending] = useState<PendingOp | null>(null);
   const [running, setRunning] = useState(false);
 
-  // tab 同步 URL。resetScroll: false：同页 search 变化不该让 router 滚到顶。
+  // 幂等键状态（每个操作一份）：同一份表单内容重复提交拿到同一个键，
+  // 内容变了才换新键。见 lib/operation-key.ts 的说明。
+  const [opKeys, setOpKeys] = useState<{
+    delete: OperationKeyState | null;
+    update: OperationKeyState | null;
+    rebuild: OperationKeyState | null;
+  }>({ delete: null, update: null, rebuild: null });
+
+  const queryClient = useQueryClient();
+  const lastUrlRef = useRef<{ memory_id: string; user_id: string; tab: string } | null>(null);
+
+  // tab + 表单字段同步 URL（可分享、可深链）。resetScroll: false：同页 search
+  // 变化不该让 router 滚到顶。
+  //
+  // 旧实现只同步 tab，且用 `search.memory_id / search.user_id`（从 URL 读）——
+  // 编辑表单后 URL 不变，复制 URL 新开得到的是旧值（实测：改完 u_new/m_new，
+  // 复制 URL 新开仍是 u_old/m_old），而 memory-detail 的「前往治理台处理此记忆」
+  // 正是靠 URL 传值，契约直接失效。
   useEffect(() => {
-    navigate({
-      search: {
-        memory_id: search.memory_id,
-        user_id: search.user_id,
-        tab: activeTab,
-      },
-      replace: true,
-      resetScroll: false,
-    });
+    const next = {
+      memory_id:
+        activeTab === "delete"
+          ? deleteForm.memory_id
+          : activeTab === "update"
+            ? updateForm.memory_id
+            : search.memory_id,
+      user_id:
+        activeTab === "delete"
+          ? deleteForm.user_id
+          : activeTab === "update"
+            ? updateForm.user_id
+            : rebuildForm.user_id,
+      tab: activeTab,
+    };
+    const last = lastUrlRef.current;
+    if (
+      last &&
+      last.memory_id === next.memory_id &&
+      last.user_id === next.user_id &&
+      last.tab === next.tab
+    ) {
+      return;
+    }
+    lastUrlRef.current = next;
+    void navigate({ search: next, replace: true, resetScroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [
+    activeTab,
+    deleteForm.memory_id,
+    deleteForm.user_id,
+    updateForm.memory_id,
+    updateForm.user_id,
+    rebuildForm.user_id,
+  ]);
 
   const request_id = () => `admin-${Date.now()}`;
-  const operationId = (form: { operation_id: string }, prefix: string) =>
-    form.operation_id.trim() || `${prefix}-${Date.now()}`;
+
+  /** 取（或生成）某个操作的幂等键，并把新状态写回 state。 */
+  const takeOperationKey = (
+    kind: "delete" | "update" | "rebuild",
+    explicit: string,
+    fingerprint: string,
+  ): string => {
+    const { key, state } = nextOperationKey(explicit, `admin-${kind.slice(0, 3)}`, fingerprint, opKeys[kind]);
+    setOpKeys((prev) => ({ ...prev, [kind]: state }));
+    return key;
+  };
 
   const deleteIsAll = deleteForm.scope === "all";
   const deleteReady =
@@ -111,6 +170,11 @@ export function GovernPage() {
     try {
       const result = (await op.run()) as { task_id?: string };
       const taskId = result?.task_id;
+      // 提交成功后让任务 / 总览缓存失效：旧实现不 invalidate，toast 的「查看任务」
+      // 跳过去看不到刚提交的任务（实测：提交后 refetch 0 次，列表里没有新 task）。
+      void queryClient.invalidateQueries({ queryKey: ["admin", "tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
       toast.success(`${op.title} 已提交`, {
         description: taskId ? `任务 ${taskId} · 后台执行中` : "已进入后台任务队列",
         action: taskId
@@ -147,14 +211,15 @@ export function GovernPage() {
         </div>
       ) : null}
 
-      {/* Tab 长条 */}
+      {/* 操作选择：role="group" + aria-pressed，不是 tablist。
+          三个表单是并列的危险操作，不是「同一内容的不同视图」；tab 语义会暗示
+          tabpanel（实测无 aria-controls / 无 tabpanel / 方向键不动）。 */}
       <div
-        className="flex flex-wrap items-center gap-2 animate-editorial-fade-up"
-        style={{ animationDelay: "60ms" }}
-        role="tablist"
+        className="flex flex-wrap items-center gap-2 sm:gap-3"
+        role="group"
         aria-label="治理操作类型"
       >
-        <p className="section-label mr-2" aria-hidden="true">
+        <p className="section-label label-latin mr-2" aria-hidden="true">
           OPERATION
         </p>
         {(["delete", "update", "rebuild"] as const).map((kind) => {
@@ -163,11 +228,11 @@ export function GovernPage() {
           return (
             <button
               key={kind}
-              role="tab"
-              aria-selected={active}
+              type="button"
+              aria-pressed={active}
               onClick={() => setActiveTab(kind)}
               className={cn(
-                "flex items-center gap-2 rounded-xl border px-4 py-1.5 text-sm font-medium transition-colors",
+                "flex min-h-11 items-center gap-2 rounded-xl border px-4 text-sm font-medium transition-colors",
                 active
                   ? "border-foreground-intense text-foreground-intense bg-background"
                   : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
@@ -283,7 +348,7 @@ export function GovernPage() {
             <FormField
               label="操作 ID"
               htmlFor="del-op"
-              hint="幂等键。相同 ID 重提会复用任务不会重复执行;留空自动生成。"
+              hint="幂等键。同一份表单内容重复提交会复用同一个任务不会重复执行;改内容才换新键。留空自动生成。"
             >
               <Input
                 id="del-op"
@@ -313,7 +378,19 @@ export function GovernPage() {
                       request_id: request_id(),
                       user_id: deleteForm.user_id.trim(),
                       scope: deleteForm.scope,
-                      operation_id: operationId(deleteForm, "admin-del"),
+                      // 同一份表单内容重复提交 → 同一个幂等键（真正的幂等）。
+                      // 旧实现是 `${prefix}-${Date.now()}`：连点两次发两个不同的键，
+                      // 后端按 operation_id 合并任务，于是两次都真执行。
+                      operation_id: takeOperationKey(
+                        "delete",
+                        deleteForm.operation_id,
+                        operationFingerprint([
+                          deleteForm.user_id.trim(),
+                          deleteForm.scope,
+                          deleteForm.scope === "memory" ? deleteForm.memory_id.trim() : undefined,
+                          deleteForm.scope === "session" ? deleteForm.session_id.trim() : undefined,
+                        ]),
+                      ),
                       memory_id:
                         deleteForm.scope === "memory" ? deleteForm.memory_id.trim() : undefined,
                       session_id:
@@ -385,7 +462,7 @@ export function GovernPage() {
             <FormField
               label="操作 ID"
               htmlFor="upd-op"
-              hint="幂等键,可留空自动生成。"
+              hint="幂等键。同一份表单内容重复提交会复用同一个任务;留空自动生成。"
             >
               <Input
                 id="upd-op"
@@ -413,7 +490,15 @@ export function GovernPage() {
                       user_id: updateForm.user_id.trim(),
                       memory_id: updateForm.memory_id.trim(),
                       content: updateForm.content.trim(),
-                      operation_id: operationId(updateForm, "admin-upd"),
+                      operation_id: takeOperationKey(
+                        "update",
+                        updateForm.operation_id,
+                        operationFingerprint([
+                          updateForm.user_id.trim(),
+                          updateForm.memory_id.trim(),
+                          updateForm.content.trim(),
+                        ]),
+                      ),
                     }),
                 })
               }
@@ -429,10 +514,10 @@ export function GovernPage() {
 
       {/* ── 重建 ─────────────────────────────────────────── */}
       {activeTab === "rebuild" ? (
-        <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-violet">
+        <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-neutral-strong">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <RefreshCw aria-hidden="true" className="size-4 text-violet" />
+              <RefreshCw aria-hidden="true" className="size-4 text-neutral" />
               重建记忆索引
             </CardTitle>
             <CardDescription>从 journal 原文重放,重建 L2 摘要与 L3 长期索引。</CardDescription>
@@ -502,7 +587,7 @@ export function GovernPage() {
                 </Select>
               </FormField>
             </div>
-            <FormField label="操作 ID" htmlFor="rb-op" hint="幂等键,可留空自动生成。">
+            <FormField label="操作 ID" htmlFor="rb-op" hint="幂等键。同一份表单内容重复提交会复用同一个任务;留空自动生成。">
               <Input
                 id="rb-op"
                 value={rebuildForm.operation_id}
@@ -534,7 +619,16 @@ export function GovernPage() {
                       session_id: rebuildForm.session_id.trim() || undefined,
                       rebuild_l2: rebuildForm.rebuild_l2,
                       rebuild_l3: rebuildForm.rebuild_l3,
-                      operation_id: operationId(rebuildForm, "admin-rb"),
+                      operation_id: takeOperationKey(
+                        "rebuild",
+                        rebuildForm.operation_id,
+                        operationFingerprint([
+                          rebuildForm.user_id.trim(),
+                          rebuildForm.session_id.trim(),
+                          rebuildForm.rebuild_l2,
+                          rebuildForm.rebuild_l3,
+                        ]),
+                      ),
                     }),
                 })
               }
@@ -550,7 +644,14 @@ export function GovernPage() {
 
       <AlertDialog
         open={pending !== null}
-        onOpenChange={(open) => (open ? null : (setPending(null), setConfirmText("")))}
+        onOpenChange={(open) => {
+          // running 时不允许 Esc / 点背景关掉对话框：请求还在飞，关掉后用户看不到
+          // 结果，也找不到「取消」以外的任何反馈。
+          if (open) return;
+          if (running) return;
+          setPending(null);
+          setConfirmText("");
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -571,13 +672,13 @@ export function GovernPage() {
 
       <p className="text-sm text-foreground-muted">
         提交后可在{" "}
-        <Link
+        <AppLink
           to="/tasks"
           search={{ tab: "all" }}
           className="font-medium text-foreground-intense underline underline-offset-4"
         >
           任务监控
-        </Link>{" "}
+        </AppLink>{" "}
         跟踪执行状态。
       </p>
     </div>
