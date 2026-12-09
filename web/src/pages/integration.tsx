@@ -28,6 +28,8 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { copyText, copyFailureMessage } from "@/lib/clipboard";
+import { useDocumentTitle } from "@/lib/document-title";
 
 type EndpointRow = {
   method: "GET" | "POST";
@@ -132,15 +134,21 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard?.writeText(text)?.then(() => {
+        void copyText(text).then((outcome) => {
+          if (outcome !== "copied") {
+            toast.error(copyFailureMessage(outcome));
+            return;
+          }
           setCopied(true);
           toast.success(label);
           setTimeout(() => setCopied(false), 1500);
         });
       }}
-      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 font-mono text-[0.625rem] text-foreground-emphasis hover:bg-background-muted transition-colors"
+      // 旧实现只有 26px 高（px-2 py-1 + 10px 字号），远低于 44px 触达指引。
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 font-mono text-[0.625rem] text-foreground-emphasis hover:bg-background-muted transition-colors"
+      aria-label="复制代码"
     >
-      {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3 text-foreground-soft" />}
+      {copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3 text-foreground-soft" />}
       copy
     </button>
   );
@@ -149,19 +157,25 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
 function EndpointTable({
   rows,
   authNote,
+  caption,
 }: {
   rows: EndpointRow[];
   authNote: string;
+  /** 表格的可访问名称（旧实现没有 <caption>，读屏只报「表格」）。 */
+  caption: string;
 }) {
   return (
     <Card className="border-border-muted overflow-hidden p-0">
-      <div className="overflow-x-auto">
+      {/* 横向滚动容器必须可聚焦：旧实现 tabindex=null，窄屏下键盘滚不动表格（实测）。
+          role=region + aria-label 让读屏知道这是一个可滚区域。 */}
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={caption}>
         <table className="w-full text-sm">
+          <caption className="sr-only">{caption}</caption>
           <thead className="bg-background-subtle">
             <tr className="border-b border-border-muted">
-              <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">方法</th>
-              <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">路径</th>
-              <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">说明</th>
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">方法</th>
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">路径</th>
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">说明</th>
             </tr>
           </thead>
           <tbody>
@@ -198,7 +212,12 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
           </p>
           <CopyButton text={code} />
         </div>
-        <div className="overflow-x-auto rounded-xl bg-foreground-intense p-4 font-mono text-xs text-background">
+        <div
+          className="overflow-x-auto rounded-xl bg-foreground-intense p-4 font-mono text-xs text-background"
+          tabIndex={0}
+          role="region"
+          aria-label={`${title} 代码示例`}
+        >
           <pre className="whitespace-pre">{code}</pre>
         </div>
       </CardContent>
@@ -207,6 +226,7 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
 }
 
 export function IntegrationPage() {
+  useDocumentTitle("接入协议");
   return (
     <div className="space-y-6">
       <PageHeader
@@ -222,7 +242,7 @@ export function IntegrationPage() {
 
       {/* 信任边界 —— 先说清楚「谁能调」 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <ShieldCheck className="size-4" /> 信任边界
         </h2>
         <Card className="border-border-muted">
@@ -271,7 +291,7 @@ export function IntegrationPage() {
 
       {/* 业务端点 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <BookOpen className="size-4" /> 业务端点
           <span className="text-sm font-normal text-foreground-muted">
             ({BUSINESS_ENDPOINTS.length})
@@ -279,6 +299,7 @@ export function IntegrationPage() {
         </h2>
         <EndpointTable
           rows={BUSINESS_ENDPOINTS}
+          caption={`业务端点清单（${BUSINESS_ENDPOINTS.length} 个）`}
           authNote="鉴权：无。业务面不做调用方鉴权，靠内网可达性约束调用方。"
         />
       </section>
@@ -287,7 +308,7 @@ export function IntegrationPage() {
 
       {/* 管理端点 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <ListChecks className="size-4" /> 管理端点
           <span className="text-sm font-normal text-foreground-muted">
             ({ADMIN_ENDPOINTS.length})
@@ -295,6 +316,7 @@ export function IntegrationPage() {
         </h2>
         <EndpointTable
           rows={ADMIN_ENDPOINTS}
+          caption={`管理端点清单（${ADMIN_ENDPOINTS.length} 个）`}
           authNote="鉴权：无。管理面同样只靠内网可达性约束调用方。"
         />
       </section>
@@ -303,7 +325,7 @@ export function IntegrationPage() {
 
       {/* 写入语义 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Zap className="size-4" /> 写入语义与幂等
         </h2>
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -380,7 +402,7 @@ export function IntegrationPage() {
 
       {/* Quick Start */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Code2 className="size-4" /> Quick Start
         </h2>
         <div className="space-y-3">
@@ -400,17 +422,18 @@ export function IntegrationPage() {
 
       {/* 错误码 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
           <AlertTriangle className="size-4" /> 错误码
         </h2>
         <Card className="border-border-muted overflow-hidden p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="标准化错误码">
             <table className="w-full text-sm">
+              <caption className="sr-only">标准化错误码：错误码 / HTTP 状态 / 语义</caption>
               <thead className="bg-background-subtle">
                 <tr className="border-b border-border-muted">
-                  <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">错误码</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">HTTP</th>
-                  <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">语义</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">错误码</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">HTTP</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">语义</th>
                 </tr>
               </thead>
               <tbody>

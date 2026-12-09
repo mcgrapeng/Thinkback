@@ -109,10 +109,20 @@ export function OnboardingDialog() {
   // 打开时把焦点移进对话框；关闭时移除监听。
   // 旧实现是纯 div + onClick：无 role / aria-modal / Escape / 焦点管理，
   // 键盘用户 Tab 会走到背景里，Esc 也关不掉。
+  //
+  // 这里还补上两件旧实现缺的事（实测）：
+  //   - 背景可滚动：滚轮 600 → scrollY 0→600，模态后面在动；
+  //   - 背景没有 aria-hidden：读屏会读穿到模态后面。
   useEffect(() => {
     if (!open) return;
     previouslyFocused.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
+
+    const { body } = document;
+    const previousOverflow = body.style.overflow;
+    body.style.overflow = "hidden";
+    const shell = document.getElementById("app-shell");
+    shell?.setAttribute("aria-hidden", "true");
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -142,7 +152,11 @@ export function OnboardingDialog() {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      body.style.overflow = previousOverflow;
+      shell?.removeAttribute("aria-hidden");
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -167,14 +181,15 @@ export function OnboardingDialog() {
           type="button"
           onClick={close}
           aria-label="关闭引导"
-          className="absolute right-4 top-4 rounded-full p-1.5 text-foreground-muted hover:bg-background-muted transition-colors"
+          // 旧实现只有 28×28px（p-1.5 + 16px 图标），远低于 44px 触达指引。
+          className="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-full text-foreground-muted hover:bg-background-muted transition-colors"
         >
           <X className="size-4" />
         </button>
 
         <div className="p-8 pb-4">
-          <p className="section-label">WELCOME TO THINKBACK</p>
-          <h2 id="onboarding-title" className="mt-2 text-3xl font-semibold tracking-tight">
+          <p className="section-label label-latin">WELCOME TO THINKBACK</p>
+          <h2 id="onboarding-title" className="mt-2 text-3xl font-semibold">
             记忆治理台 · 快速上手
           </h2>
           <p id="onboarding-desc" className="mt-2 text-sm text-foreground-muted leading-relaxed">
@@ -252,10 +267,16 @@ export function OnboardingDialog() {
                 key={i}
                 onClick={() => setStep(i)}
                 aria-label={`步骤 ${i + 1}`}
-                className={`h-1.5 rounded-full transition-colors ${
-                  i === step ? "w-6 bg-foreground-intense" : "w-1.5 bg-border"
-                }`}
-              />
+                // 旧实现是 24×6 / 6×6px 的小点：触屏根本点不中。
+                // 用 min-h-11 扩热区，视觉尺寸仍由内层 span 决定。
+                className="flex min-h-11 min-w-11 items-center justify-center"
+              >
+                <span
+                  className={`block h-1.5 rounded-full transition-colors ${
+                    i === step ? "w-6 bg-foreground-intense" : "w-1.5 bg-border"
+                  }`}
+                />
+              </button>
             ))}
           </div>
           <div className="flex items-center gap-2">

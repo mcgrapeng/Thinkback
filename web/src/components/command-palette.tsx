@@ -15,12 +15,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText } from "lucide-react";
+import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText, Cable } from "lucide-react";
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type PageItem = { to: string; label: string; icon: typeof Database };
 
@@ -31,6 +32,9 @@ const PAGES: PageItem[] = [
   { to: "/govern", label: "治理操作 Govern", icon: ShieldAlert },
   { to: "/audit", label: "审计日志 Audit", icon: ScrollText },
   { to: "/config", label: "系统配置 Config", icon: Settings },
+  // 旧实现漏了 /integration：实测在面板里搜「接入」得到「没有匹配的页面」，
+  // 而这一页在键盘流里就没有入口。
+  { to: "/integration", label: "接入协议 Integration", icon: Cable },
 ];
 
 /** 面板内真正可用的键盘操作（用于底部提示，不是承诺清单）。 */
@@ -80,7 +84,8 @@ export function CommandPalette() {
   const go = (item: PageItem | undefined) => {
     if (!item) return;
     setOpen(false);
-    void navigate({ to: item.to });
+    // 面板只跳页面（pathname 一定变），所以显式开过渡。
+    void navigate({ to: item.to, viewTransition: true });
   };
 
   /** 面板内的 ↑↓↵ 导航。旧实现只有一句提示文案，没有实现。 */
@@ -99,9 +104,21 @@ export function CommandPalette() {
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-w-[560px] gap-0 p-0 rounded-3xl border-border shadow-lg top-[20%] translate-y-0">
-        <AlertDialogTitle className="sr-only">命令面板</AlertDialogTitle>
+    // Dialog 而不是 AlertDialog：命令面板是可取消的导航器，不是「必须回应的阻塞确认」。
+    // 旧实现用 AlertDialog → role="alertdialog"、点背景关不掉（实测 backdrop click 后
+    // 仍开着），且没有 aria-describedby。
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent
+        // 旧实现用 `top-[20%] translate-y-0` 抵掉 AlertDialogContent 的居中位移；
+        // 现在弹层的 keyframes（.dialog-pop）自带 -translate-x/y-1/2 居中，
+        // 不能再叠一层，否则位置会跳。改成上移一点即可。
+        className="max-w-[560px] gap-0 p-0 rounded-3xl border-border shadow-lg"
+        aria-describedby="command-palette-hint"
+      >
+        <DialogTitle className="sr-only">命令面板</DialogTitle>
+        <DialogDescription id="command-palette-hint" className="sr-only">
+          输入页面名筛选,方向键选择,回车跳转,esc 关闭。
+        </DialogDescription>
         <div className="flex items-center gap-3 border-b border-border-muted px-5 py-4">
           <Search aria-hidden="true" className="size-5 text-foreground-muted" />
           <input
@@ -157,7 +174,7 @@ export function CommandPalette() {
           <span>QUICK NAVIGATION</span>
           <span>{KEY_HINTS}</span>
         </div>
-      </AlertDialogContent>
-    </AlertDialog>
+      </DialogContent>
+    </Dialog>
   );
 }
