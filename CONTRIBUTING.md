@@ -102,8 +102,17 @@ religion, or nationality.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the
-[Apache License 2.0](LICENSE), the same license that covers the project.
+Thinkback is dual-licensed (see [LICENSE](LICENSE)). By contributing, you agree that:
+
+1. Your contributions are licensed under the **GNU AGPL-3.0**, the project's open source license.
+2. You grant the copyright holders a perpetual, worldwide, non-exclusive, royalty-free,
+   irrevocable license to also distribute your contributions under the project's **commercial
+   license**. This is what makes dual licensing possible: without it, a single outside
+   contribution could block the commercial track.
+
+If you cannot agree to point 2 — for example because your employer holds the copyright to
+your work — say so in the pull request. We will review it, and may ask for a separate
+agreement or decline the contribution.
 
 ---
 
@@ -200,4 +209,12 @@ make fmt          # ruff 格式化
 
 ## 许可证
 
-提交贡献即表示同意你的贡献以 [Apache License 2.0](LICENSE) 授权，与本项目许可证一致。
+Thinkback 采用双轨许可（见 [LICENSE](LICENSE)）。提交贡献即表示你同意：
+
+1. 你的贡献以 **GNU AGPL-3.0**（本项目的开源许可）授权。
+2. 你授予版权持有者一份永久、全球、非独占、免版税、不可撤销的许可，允许同时在你的
+   贡献上适用本项目的**商业许可**。这是双轨许可得以成立的前提：没有它，一个外部
+   贡献就可能卡住商业授权这条线。
+
+如果你无法同意第 2 条（例如你的雇主持有你工作的版权），请在 Pull Request 里说明。
+我们会评审，可能要求单独签署协议，或谢绝该贡献。
