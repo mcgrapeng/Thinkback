@@ -1,5 +1,16 @@
 /** /admin/api 统一客户端：错误规整。内网直连，不带鉴权头。 */
 
+import {
+  ApiShapeError,
+  expectArray,
+  expectKeys,
+  expectNested,
+  expectNestedArray,
+  expectObject,
+} from "./guards";
+
+export { ApiShapeError };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -10,16 +21,64 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
-  // signal 只在调用方给了时才带上：省略键比传 undefined 更干净，
-  // 也避免某些环境对显式 undefined 的 init 字段报错。
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...init?.headers,
+/** 请求超时（毫秒）。旧实现没有任何超时：后端挂起 20s，页面骨架 + 进度条一直跑，
+ *  用户拿不到任何解释。加了上限后超时会抛 ApiError(408)，页面错误态可重试。 */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/** 超时错误：与 HTTP 错误同构，便于页面统一处理。 */
+export class ApiTimeoutError extends ApiError {
+  constructor(path: string) {
+    super(408, `请求超时（${REQUEST_TIMEOUT_MS / 1000}s）:${path}`);
+    this.name = "ApiTimeoutError";
+  }
+}
+
+/** 把调用方的 signal 与超时 signal 合成一个；超时优先报 ApiTimeoutError。 */
+function withTimeout(signal?: AbortSignal): { signal: AbortSignal; timedOut: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+  const forward = () => controller.abort();
+  // 已 abort 的 signal 不会再触发 abort 事件（addEventListener 对已触发的事件不补发），
+  // 必须手动把状态传下去，否则「queryKey 变化后 React Query 取消上一次请求」在
+  // 竞态下会失效。
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", forward);
+  const done = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", forward);
+  };
+  return {
+    signal: controller.signal,
+    timedOut: () => {
+      const hit = timedOut;
+      done();
+      return hit;
     },
-    ...(signal ? { signal } : {}),
-  });
+  };
+}
+
+async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+  const { signal: composed, timedOut } = withTimeout(signal);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: {
+        ...init?.headers,
+      },
+      signal: composed,
+    });
+  } catch (error) {
+    // 调用方主动 abort（queryKey 变化）不该被当成超时
+    if (signal?.aborted) throw error;
+    if (timedOut()) throw new ApiTimeoutError(path);
+    throw error;
+  }
+  timedOut();
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || response.statusText);
@@ -169,14 +228,23 @@ async function post<T>(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
-  });
+  const { signal: composed, timedOut } = withTimeout(signal);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: composed,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (timedOut()) throw new ApiTimeoutError(path);
+    throw error;
+  }
+  timedOut();
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || response.statusText);
@@ -193,14 +261,84 @@ function queryOf(params: Record<string, string | number | undefined>): string {
   return suffix ? `?${suffix}` : "";
 }
 
+// ── 响应形状守卫 ──────────────────────────────────────────────────
+// 实测：7 种缺字段响应全部在渲染期抛 TypeError 并吃掉整个外壳。守卫放在 queryFn
+// 这一层，形状不对就进 error 态，页面自己的 EmptyState（带重试）接住。
+// trends / timeline 是可选的（真实后端不返回），不算缺失。
+
+function guardOverview(raw: unknown): OverviewResponse {
+  const data = expectObject(raw, "overview");
+  for (const key of ["memories", "tasks", "by_classification", "by_source_type", "l3", "throughput_5min"]) {
+    expectNested(data, key, "overview");
+  }
+  const throughput = expectNested(data, "throughput_5min", "overview");
+  for (const key of ["append_ok", "append_fail", "recall_ok", "recall_fail"]) {
+    expectNested(throughput, key, "overview.throughput_5min");
+  }
+  expectNestedArray(data, "recent_failed_tasks", "overview");
+  expectNestedArray(data, "recent_audit_actions", "overview");
+  return data as unknown as OverviewResponse;
+}
+
+function guardHealthDetail(raw: unknown): HealthDetailResponse {
+  const data = expectObject(raw, "health/detail");
+  for (const key of ["app", "db_pool", "grpc", "flags"]) {
+    expectNested(data, key, "health/detail");
+  }
+  const flags = expectNested(data, "flags", "health/detail");
+  if (!Array.isArray(flags.memory_p0_slots)) {
+    throw new ApiShapeError("health/detail.flags.memory_p0_slots 应为数组");
+  }
+  return data as unknown as HealthDetailResponse;
+}
+
+function guardTasks(raw: unknown): TaskItem[] {
+  const rows = expectArray(raw, "tasks");
+  rows.forEach((row, index) => {
+    const item = expectObject(row, `tasks[${index}]`);
+    expectKeys(item, ["task_id", "request_id", "op_type", "status", "scope"], `tasks[${index}]`);
+  });
+  return rows as TaskItem[];
+}
+
+function guardMemories(raw: unknown): MemoryListResponse {
+  const data = expectObject(raw, "memories");
+  expectNestedArray(data, "items", "memories");
+  expectKeys(data, ["total", "limit", "offset"], "memories");
+  return data as unknown as MemoryListResponse;
+}
+
+function guardMemorySource(raw: unknown): MemorySourceResponse {
+  const data = expectObject(raw, "memories/{id}/source");
+  expectNested(data, "memory", "memories/{id}/source");
+  expectNestedArray(data, "rounds", "memories/{id}/source");
+  return data as unknown as MemorySourceResponse;
+}
+
+function guardAudit(raw: unknown): AuditItem[] {
+  const rows = expectArray(raw, "audit");
+  rows.forEach((row, index) => {
+    const item = expectObject(row, `audit[${index}]`);
+    expectKeys(item, ["audit_id", "created_at", "operator", "action", "target", "detail"], `audit[${index}]`);
+  });
+  return rows as AuditItem[];
+}
+
+function guardConfig(raw: unknown): ConfigResponse {
+  const data = expectObject(raw, "config");
+  expectNestedArray(data, "fields", "config");
+  expectKeys(data, ["environment"], "config");
+  return data as unknown as ConfigResponse;
+}
+
 export const api = {
-  overview: (signal?: AbortSignal) =>
-    request<OverviewResponse>("/admin/api/overview", undefined, signal),
-  healthDetail: (signal?: AbortSignal) =>
-    request<HealthDetailResponse>("/admin/api/health/detail", undefined, signal),
+  overview: async (signal?: AbortSignal) =>
+    guardOverview(await request<unknown>("/admin/api/overview", undefined, signal)),
+  healthDetail: async (signal?: AbortSignal) =>
+    guardHealthDetail(await request<unknown>("/admin/api/health/detail", undefined, signal)),
   reclaimOrphanTasks: () =>
     post<ReclaimResponse>("/admin/api/maintenance/reclaim-orphan-tasks", {}),
-  tasks: (
+  tasks: async (
     params: { statuses?: string; limit?: number; offset?: number },
     signal?: AbortSignal,
   ) => {
@@ -209,9 +347,11 @@ export const api = {
     if (params.limit) query.set("limit", String(params.limit));
     if (params.offset !== undefined) query.set("offset", String(params.offset));
     const suffix = query.toString();
-    return request<TaskItem[]>(`/admin/api/tasks${suffix ? `?${suffix}` : ""}`, undefined, signal);
+    return guardTasks(
+      await request<unknown>(`/admin/api/tasks${suffix ? `?${suffix}` : ""}`, undefined, signal),
+    );
   },
-  memories: (
+  memories: async (
     params: {
       user_id?: string;
       memory_scope_id?: string;
@@ -220,17 +360,19 @@ export const api = {
       offset?: number;
     },
     signal?: AbortSignal,
-  ) => request<MemoryListResponse>(`/admin/api/memories${queryOf(params)}`, undefined, signal),
-  memorySource: (memoryId: string, signal?: AbortSignal) =>
-    request<MemorySourceResponse>(
-      `/admin/api/memories/${encodeURIComponent(memoryId)}/source`,
-      undefined,
-      signal,
+  ) => guardMemories(await request<unknown>(`/admin/api/memories${queryOf(params)}`, undefined, signal)),
+  memorySource: async (memoryId: string, signal?: AbortSignal) =>
+    guardMemorySource(
+      await request<unknown>(
+        `/admin/api/memories/${encodeURIComponent(memoryId)}/source`,
+        undefined,
+        signal,
+      ),
     ),
-  audit: (params: { action?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
-    request<AuditItem[]>(`/admin/api/audit${queryOf(params)}`, undefined, signal),
-  config: (signal?: AbortSignal) =>
-    request<ConfigResponse>("/admin/api/config", undefined, signal),
+  audit: async (params: { action?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
+    guardAudit(await request<unknown>(`/admin/api/audit${queryOf(params)}`, undefined, signal)),
+  config: async (signal?: AbortSignal) =>
+    guardConfig(await request<unknown>("/admin/api/config", undefined, signal)),
   deleteMemory: (body: Record<string, unknown>, signal?: AbortSignal) =>
     post<Record<string, unknown>>("/admin/api/delete", body, signal),
   updateMemory: (body: Record<string, unknown>, signal?: AbortSignal) =>

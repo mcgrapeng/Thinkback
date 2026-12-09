@@ -1,4 +1,4 @@
-import { StrictMode, Suspense, lazy, useEffect } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -12,6 +12,7 @@ import {
 import { Toaster } from "sonner";
 import { Layout } from "@/components/layout";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { RouteError } from "@/lib/route-error";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverviewPage } from "@/pages/overview";
 import { SkeletonLines } from "@/components/ui/skeleton";
@@ -51,9 +52,18 @@ const rootRoute = createRootRoute({
     // 刚点的 <a> 上（is main focused: False）。改为以 pathname 为 dep。
     //
     // 只看 pathname：search 变化（筛选 / 分页）是同页操作，不该抢焦点。
+    //
+    // 首次挂载不动焦点：实测一进页面 <main> 就带上 2px 焦点环（programmatic focus
+    // 也命中 :focus-visible），且第一次 Tab 直接从第一个输入框开始 —— skip link
+    // 要 Shift+Tab 15 次才到。只有「客户端导航」才移焦点。
     const pathname = useRouterState({ select: (s) => s.location.pathname });
+    const isFirstRender = useRef(true);
     useEffect(() => {
-      document.getElementById("main")?.focus();
+      if (isFirstRender.current) {
+        isFirstRender.current = false;
+        return;
+      }
+      document.getElementById("main")?.focus({ preventScroll: true });
     }, [pathname]);
     return (
       <Layout>
@@ -84,8 +94,15 @@ const overviewRoute = createRoute({
 const tasksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/tasks",
-  validateSearch: (raw: Record<string, unknown>): { tab: (typeof TASK_TABS)[number] } => ({
+  // page 进 URL：旧实现页码只在 state 里，刷新 / 分享链接就回到第 1 页（实测
+  // 翻到第 2 页后 URL 仍是 ?tab=all）。
+  // 声明为可选 —— 否则全仓库每个 `<Link to="/tasks">` 都要多写一个 page（概览页的
+  // 「N items →」、治理台的 toast 跳转、侧栏导航），而它们本来就该是第 1 页。
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): { tab: (typeof TASK_TABS)[number]; page?: number } => ({
     tab: parseTab(raw.tab, TASK_TABS, "all"),
+    ...(raw.page === undefined ? {} : { page: parsePage(raw.page) }),
   }),
   component: TasksPage,
 });
@@ -157,7 +174,25 @@ const routeTree = rootRoute.addChildren([
 ]);
 const router = createRouter({
   routeTree,
-  defaultViewTransition: true,
+  // 页面组件抛错时路由级 CatchBoundary 先于全局 ErrorBoundary 接住。旧实现没指定
+  // errorComponent，于是走 TanStack 默认的英文 "Something went wrong!"，且整个外壳
+  // —— 侧栏 / 顶栏 / skip link —— 随错误一起消失、无重试按钮、root 只剩 2 个节点
+  // （实测 7 种缺字段响应全部如此）。
+  //
+  // defaultErrorComponent 在 Match 里渲染（Match.js:39 / :113），所以它落在 Layout
+  // 内部：导航仍可用，带重试与「回到总览」。
+  defaultErrorComponent: ({ error, reset }) => (
+    <RouteError error={error instanceof Error ? error : new Error(String(error))} reset={reset} />
+  ),
+  // View Transition 只给「换页面」，不给「同页改 search」。
+  //
+  // 旧实现 defaultViewTransition: true + 各页用 `navigate({replace: true})` 同步筛选
+  // → 实测在筛选框打一个字就触发**整页 root 快照 cross-fade**（1 次
+  // startViewTransition、18 帧 VT 动画），侧栏 / 顶栏 / 主区一起淡入淡出；
+  // reduced-motion 下也不降级（::view-transition-* 不被 `*` 覆盖，见 index.css）。
+  //
+  // 现在：默认关，导航助手只在线路变化时开。
+  defaultViewTransition: false,
   // 滚动位置恢复：默认是 false（router.d.ts:315）。
   //
   // 实测结论（Playwright，@tanstack/react-router 1.170.39）：
