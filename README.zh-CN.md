@@ -2,15 +2,22 @@
 
 <img src="assets/hero.svg" alt="Thinkback —— 面向 AI 会话的自托管记忆服务" width="100%">
 
-<br>
+<p>
+  <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B82F6" alt="快速开始"></a>
+  <a href="https://github.com/mcgrapeng/thinkback/issues"><img src="https://img.shields.io/badge/问题反馈-0C1222?style=for-the-badge&color=162032" alt="问题反馈"></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-0C1222?style=for-the-badge&color=162032" alt="English"></a>
+</p>
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-1f2937.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-1f2937.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688.svg)](https://fastapi.tiangolo.com)
-[![mypy strict](https://img.shields.io/badge/types-mypy%20strict-009688.svg)](https://mypy.readthedocs.io)
-[![Stars](https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social)](../../stargazers)
+<p>
+  <img src="https://img.shields.io/badge/license-Apache_2.0-0C1222?style=flat-square&labelColor=0C1222" alt="Apache 2.0">
+  <img src="https://img.shields.io/badge/python-3.12%2B-3B82F6?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/React-19-06B6D4?style=flat-square&logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/types-mypy%20strict-8B5CF6?style=flat-square" alt="mypy strict">
+  <a href="https://github.com/mcgrapeng/thinkback/stargazers"><img src="https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social" alt="GitHub stars"></a>
+</p>
 
-<br>
+[English](README.md) · **简体中文**
 
 **自托管的 AI 会话记忆服务。三层显式记忆，一套幂等 API。**
 
@@ -20,15 +27,54 @@ git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
 
 API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
-<br>
-
-[**English**](README.md) · [**中文**](README.zh-CN.md) ·
-[文档](docs/) · [更新日志](CHANGELOG.md) · [路线图](docs/ROADMAP.md) ·
-[报告问题](.github/ISSUE_TEMPLATE/bug_report.md) · [功能请求](.github/ISSUE_TEMPLATE/feature_request.md)
+[文档](docs/) · [更新日志](CHANGELOG.md) · [路线图](docs/ROADMAP.md) · [报告问题](.github/ISSUE_TEMPLATE/bug_report.md) · [功能请求](.github/ISSUE_TEMPLATE/feature_request.md)
 
 </div>
 
-<img src="assets/rule.svg" alt="" width="100%">
+## 界面预览
+
+<img src="assets/screenshots/01-overview.png" alt="深色主题的 Thinkback 治理台，展示有效记忆、24 小时趋势、系统脉搏和需关注任务" width="100%">
+
+<sub>系统健康、记忆索引与失败任务集中在一屏。截图使用治理台内置的演示数据。</sub>
+
+**记忆可以追溯。** 打开一条长期事实，查看生成它的对话轮次；匹配的文本会在 journal 原文中高亮。
+
+<img src="assets/screenshots/02-memories-detail.png" alt="记忆详情抽屉，展示一条长期偏好及其来源对话，匹配文本已高亮" width="100%">
+
+<details>
+<summary>更多界面</summary>
+
+**检索与对比记忆。** 按用户、范围和生命周期状态筛选，选择两条记忆并排对比。
+
+<img src="assets/screenshots/02-memories-list.png" alt="带搜索、生命周期筛选和记忆列表的记忆浏览器" width="100%">
+
+**跟踪后台任务。** 展开失败任务，查看请求 ID、作用域、重试次数、结果 JSON 和错误详情。
+
+<img src="assets/screenshots/03-tasks-expanded.png" alt="任务监控页，一条失败任务已展开并显示详情" width="100%">
+
+**需要确认的治理操作。** 删除、更新与重建共用一套带审计的幂等任务流程。
+
+<img src="assets/screenshots/04-govern-delete.png" alt="治理操作台的删除记忆表单" width="100%">
+
+<img src="assets/screenshots/04-govern-update.png" alt="治理操作台的更新记忆表单" width="100%">
+
+**审计与配置。** 查看操作时间轴，以及敏感值脱敏后的只读配置。
+
+<img src="assets/screenshots/05-audit.png" alt="记录删除、更新和重建操作的审计时间轴" width="100%">
+
+<img src="assets/screenshots/06-config.png" alt="按类别分组的只读系统配置，敏感值已脱敏" width="100%">
+
+**浅色主题，同一套界面。** 主题选择会保留到下次访问。
+
+<img src="assets/screenshots/01-overview-light.png" alt="浅色主题的 Thinkback 总览页" width="100%">
+
+**移动端。** 导航收进抽屉，列表换成卡片。治理操作在移动端禁用，只允许查看。
+
+<img src="assets/screenshots/08-mobile.png" alt="移动端 Thinkback 总览页" width="50%">
+
+</details>
+
+---
 
 ## 目录
 
@@ -230,7 +276,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 ## 04 · 治理台
 
-七个页面，覆盖从系统健康到单条记忆核验的完整链路。
+七个页面，覆盖从系统健康到单条记忆核验的完整链路。[界面预览](#界面预览)展示当前版本。
 
 <table>
 <tr>
@@ -284,48 +330,6 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 </table>
 
 接入页列出当前 API 契约与错误码，作为对接参考。
-
-### 总览
-
-有效记忆数一屏可见，带 24 小时趋势；下方是系统脉搏、需关注项与服务身份。
-
-<img src="assets/screenshots/01-overview.png" alt="治理台总览页" width="100%">
-
-### 记忆浏览器与来源反链
-
-列表按用户与状态检索。点开任意一条，看它是从哪几轮对话抽出来的，原文高亮对照。
-
-<img src="assets/screenshots/02-memories-list.png" alt="记忆浏览器列表" width="100%">
-
-<img src="assets/screenshots/02-memories-detail.png" alt="记忆详情与来源反链" width="100%">
-
-### 任务监控
-
-展开任意任务，看请求 ID、作用域与结果 JSON。失败任务显示重试次数。
-
-<img src="assets/screenshots/03-tasks-expanded.png" alt="任务监控与展开详情" width="100%">
-
-### 治理操作
-
-删除要求复述 `user_id` 确认（全局删除不可逆），更新与重建各有独立表单。
-
-<img src="assets/screenshots/04-govern-delete.png" alt="治理操作：删除" width="100%">
-
-<img src="assets/screenshots/04-govern-update.png" alt="治理操作：更新" width="100%">
-
-### 审计与配置
-
-审计是只读时间轴，按动作筛选。配置页对敏感值脱敏。
-
-<img src="assets/screenshots/05-audit.png" alt="审计时间轴" width="100%">
-
-<img src="assets/screenshots/06-config.png" alt="系统配置" width="100%">
-
-### 移动端
-
-导航收进抽屉，列表换成卡片。治理操作在移动端禁用，只允许查看。
-
-<img src="assets/screenshots/08-mobile.png" alt="移动端总览" width="50%">
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -410,25 +414,40 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 
 ### 常见问题
 
-**为什么不用 Mem0 直接接？**
+<details>
+<summary><b>为什么不直接使用 Mem0？</b></summary>
 
 Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双时态有效性、作用域删除与墓碑、任务状态机、审计留痕和治理台。
 
-**为什么内网部署不做鉴权？**
+</details>
+
+<details>
+<summary><b>为什么内网部署不做鉴权？</b></summary>
 
 信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。
 
-**写入返回 `accepted` 后记忆还没生效？**
+</details>
+
+<details>
+<summary><b>写入返回 <code>accepted</code> 后记忆还没生效？</b></summary>
 
 L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或把 `memory_l3_write_mode` 设为 `sync` 改成同步写入。
 
-**擦除后能重放同一轮次吗？**
+</details>
+
+<details>
+<summary><b>擦除后能重放同一轮次吗？</b></summary>
 
 不能。某轮被 `erase` 物理擦除后，重放同一 `round_id` 返回 409（TB-1005）。必须换一个新的 `round_id`。
 
-**限流怎么算？**
+</details>
+
+<details>
+<summary><b>限流怎么算？</b></summary>
 
 业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带 `Retry-After` 头。
+
+</details>
 
 ### 文档索引
 
@@ -452,3 +471,29 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 ### 致谢
 
 长期记忆引擎基于 [Mem0](https://github.com/mem0ai/mem0)。向量存储基于 [Milvus](https://milvus.io)。
+
+## Star 历史
+
+<div align="center">
+
+<a href="https://star-history.com/#mcgrapeng/thinkback&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date&theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date">
+    <img alt="Thinkback 的 Star 历史" src="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date" width="100%">
+  </picture>
+</a>
+
+</div>
+
+---
+
+<div align="center">
+
+[Apache License 2.0](LICENSE) © Thinkback contributors
+
+<br>
+
+[问题反馈](https://github.com/mcgrapeng/thinkback/issues) · [版本发布](https://github.com/mcgrapeng/thinkback/releases) · [English](README.md)
+
+</div>
