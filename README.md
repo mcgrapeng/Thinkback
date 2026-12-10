@@ -2,15 +2,22 @@
 
 <img src="assets/hero.svg" alt="Thinkback — self-hosted memory service for AI conversations" width="100%">
 
-<br>
+<p>
+  <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B82F6" alt="Quick start"></a>
+  <a href="https://github.com/mcgrapeng/thinkback/issues"><img src="https://img.shields.io/badge/Issues-0C1222?style=for-the-badge&color=162032" alt="Issues"></a>
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/简体中文-0C1222?style=for-the-badge&color=162032" alt="简体中文"></a>
+</p>
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-1f2937.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-1f2937.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688.svg)](https://fastapi.tiangolo.com)
-[![mypy strict](https://img.shields.io/badge/types-mypy%20strict-009688.svg)](https://mypy.readthedocs.io)
-[![Stars](https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social)](../../stargazers)
+<p>
+  <img src="https://img.shields.io/badge/license-Apache_2.0-0C1222?style=flat-square&labelColor=0C1222" alt="Apache 2.0">
+  <img src="https://img.shields.io/badge/python-3.12%2B-3B82F6?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/React-19-06B6D4?style=flat-square&logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/types-mypy%20strict-8B5CF6?style=flat-square" alt="mypy strict">
+  <a href="https://github.com/mcgrapeng/thinkback/stargazers"><img src="https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social" alt="GitHub stars"></a>
+</p>
 
-<br>
+**English** · [简体中文](README.zh-CN.md)
 
 **Self-hosted memory for AI conversations. Three explicit layers, one idempotent API.**
 
@@ -20,15 +27,56 @@ git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
 
 API on `:7002`, admin console on `:7001`. Ports shift automatically when taken.
 
-<br>
-
-[**English**](README.md) · [**中文**](README.zh-CN.md) ·
-[Docs](docs/) · [Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) ·
-[Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Request a feature](.github/ISSUE_TEMPLATE/feature_request.md)
+[Docs](docs/) · [Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Report a bug](.github/ISSUE_TEMPLATE/bug_report.md) · [Request a feature](.github/ISSUE_TEMPLATE/feature_request.md)
 
 </div>
 
-<img src="assets/rule.svg" alt="" width="100%">
+## What it looks like
+
+<img src="assets/screenshots/01-overview.png" alt="Thinkback admin console in dark theme, showing active memories, 24-hour trends, system pulse and tasks needing attention" width="100%">
+
+<sub>System health, the memory index and failed tasks on one screen. Screenshots use the admin console's built-in demo data.</sub>
+
+**Memory you can trace.** Open a durable fact to see the conversation rounds it came from, with matching text highlighted in the original journal.
+
+<img src="assets/screenshots/02-memories-detail.png" alt="Memory detail drawer showing a durable preference and its source conversation with highlighted text" width="100%">
+
+<details>
+<summary>More screens</summary>
+
+**Search and compare memories.** Filter by user, scope and lifecycle state. Select two memories to compare them side by side.
+
+<img src="assets/screenshots/02-memories-list.png" alt="Memory browser with search, lifecycle filters and memory list" width="100%">
+
+**Follow background work.** Expand a failed task for its request ID, scope, retry count, result JSON and error detail.
+
+<img src="assets/screenshots/03-tasks-expanded.png" alt="Task monitor with a failed task expanded to show its details" width="100%">
+
+**Governance with confirmation.** Delete, update and rebuild operations share an audited, idempotent task path.
+
+<img src="assets/screenshots/04-govern-delete.png" alt="Governance console showing the delete memory form" width="100%">
+
+<img src="assets/screenshots/04-govern-update.png" alt="Governance console showing the update memory form" width="100%">
+
+**Audit and configuration.** Review the operation timeline and a read-only configuration view with sensitive values masked.
+
+<img src="assets/screenshots/05-audit.png" alt="Audit timeline showing delete, update and rebuild operations" width="100%">
+
+<img src="assets/screenshots/06-config.png" alt="Read-only system configuration grouped by category with masked values" width="100%">
+
+**Light theme, same interface.** Theme choice persists across visits.
+
+<img src="assets/screenshots/01-overview-light.png" alt="Thinkback overview in light theme" width="100%">
+
+**Mobile**
+
+Navigation collapses into a drawer and lists become cards. Governance is view-only on mobile.
+
+<img src="assets/screenshots/08-mobile.png" alt="Thinkback overview on mobile" width="50%">
+
+</details>
+
+---
 
 ## Contents
 
@@ -230,7 +278,7 @@ The full contract is in [docs/API.md](docs/API.md). SDK usage in [docs/SDK.md](d
 
 ## 04 · Admin console
 
-Seven pages covering the full path from system health down to verifying a single memory.
+Seven pages covering the full path from system health down to verifying a single memory. The [screenshot tour](#what-it-looks-like) shows the current interface.
 
 <table>
 <tr>
@@ -284,48 +332,6 @@ A read-only view of runtime configuration with sensitive values masked. Searchab
 </table>
 
 The integration page lists the current API contract and error codes as a reference.
-
-### Overview
-
-The active memory count on one screen with a 24-hour trend, followed by system pulse, items needing attention and service identity.
-
-<img src="assets/screenshots/01-overview.png" alt="Admin console overview" width="100%">
-
-### Memory browser and source back-link
-
-Search by user and status. Open any memory to see which conversation rounds it was extracted from, highlighted against the original text.
-
-<img src="assets/screenshots/02-memories-list.png" alt="Memory browser list" width="100%">
-
-<img src="assets/screenshots/02-memories-detail.png" alt="Memory detail with source back-link" width="100%">
-
-### Tasks
-
-Expand any task for its request ID, scope and result JSON. Failed tasks show their retry count.
-
-<img src="assets/screenshots/03-tasks-expanded.png" alt="Task monitor with expanded detail" width="100%">
-
-### Governance
-
-Delete requires retyping the `user_id` to confirm (a global delete is irreversible). Update and rebuild have their own forms.
-
-<img src="assets/screenshots/04-govern-delete.png" alt="Governance: delete" width="100%">
-
-<img src="assets/screenshots/04-govern-update.png" alt="Governance: update" width="100%">
-
-### Audit and config
-
-Audit is a read-only timeline, filterable by action. Config masks sensitive values.
-
-<img src="assets/screenshots/05-audit.png" alt="Audit timeline" width="100%">
-
-<img src="assets/screenshots/06-config.png" alt="System config" width="100%">
-
-### Mobile
-
-Navigation collapses into a drawer and the list becomes cards. Governance is disabled on mobile, view only.
-
-<img src="assets/screenshots/08-mobile.png" alt="Mobile overview" width="50%">
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -410,25 +416,40 @@ The admin plane `/admin/api/*` has 12 endpoints, listed in [docs/API.md](docs/AP
 
 ### FAQ
 
-**Why not just wire up Mem0 directly?**
+<details>
+<summary><b>Why not just wire up Mem0 directly?</b></summary>
 
 Mem0 is the L3 engine, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail and the admin console.
 
-**Why no authentication on an internal deployment?**
+</details>
+
+<details>
+<summary><b>Why no authentication on an internal deployment?</b></summary>
 
 The trust boundary is the network boundary. The service assumes callers sit on a controlled internal network (Kubernetes NetworkPolicy default-deny, no public exposure). The admin plane can delete every memory of any user, so the network boundary has to hold it.
 
-**The write returned `accepted` but the memory is not there yet?**
+</details>
+
+<details>
+<summary><b>The write returned <code>accepted</code> but the memory is not there yet?</b></summary>
 
 L3 extraction is asynchronous. Poll `GET /v2/memory/tasks/{task_id}` for the terminal state, or set `memory_l3_write_mode` to `sync`.
 
-**Can I replay a round after erasing it?**
+</details>
+
+<details>
+<summary><b>Can I replay a round after erasing it?</b></summary>
 
 No. Once a round is physically erased, replaying the same `round_id` returns 409 (TB-1005). Use a new `round_id`.
 
-**How does rate limiting work?**
+</details>
+
+<details>
+<summary><b>How does rate limiting work?</b></summary>
 
 The business plane buckets by client IP: 600 requests/minute, burst 50. Over the limit returns 429 (TB-1007) with a `Retry-After` header.
+
+</details>
 
 ### Documentation
 
@@ -452,3 +473,29 @@ The business plane buckets by client IP: 600 requests/minute, burst 50. Over the
 ### Acknowledgments
 
 The long-term memory engine is based on [Mem0](https://github.com/mem0ai/mem0). Vector storage is based on [Milvus](https://milvus.io).
+
+## Star history
+
+<div align="center">
+
+<a href="https://star-history.com/#mcgrapeng/thinkback&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date&theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date">
+    <img alt="Star history for Thinkback" src="https://api.star-history.com/svg?repos=mcgrapeng/thinkback&type=Date" width="100%">
+  </picture>
+</a>
+
+</div>
+
+---
+
+<div align="center">
+
+[Apache License 2.0](LICENSE) © Thinkback contributors
+
+<br>
+
+[Issues](https://github.com/mcgrapeng/thinkback/issues) · [Releases](https://github.com/mcgrapeng/thinkback/releases) · [简体中文](README.zh-CN.md)
+
+</div>
