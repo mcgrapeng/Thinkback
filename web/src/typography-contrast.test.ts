@@ -67,6 +67,74 @@ describe("字号不用硬编码 px（D7）", () => {
   });
 });
 
+/**
+ * 最小字号 12px（2026-12-12）。
+ *
+ * 旧实现有 25 处 `text-[0.625rem]`（10px）/ `text-[0.6875rem]`（11px）：总览吞吐
+ * dt、任务详情 pre、审计时间、integration 描述、onboarding 提示，以及全站 9 处
+ * StatusBadge（默认 size="sm" 就是 11px）。
+ *
+ * 提档实测：最宽的 SECRET / HTTP 徽章只增 7.2px，全部在宽容器或 flex-wrap 里，
+ * 不撑破。onboarding 的 kbd 有 `min-w-[80px]`，提档后 83px 也不破。
+ */
+describe("最小字号 12px（2026-12-12）", () => {
+  it("src 下没有 10px / 11px 的字号类", () => {
+    const offenders: string[] = [];
+    for (const file of SRC_FILES) {
+      const source = readFileSync(file, "utf8");
+      for (const match of source.matchAll(/text-\[(0\.625|0\.6875)rem\]/g)) {
+        offenders.push(`${path.relative(process.cwd(), file)}: text-[${match[1]}rem]`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("Badge 的 sm 与 default 同字号（只差内边距）", () => {
+    const badge = readFileSync(path.resolve(process.cwd(), "src/components/ui/badge.tsx"), "utf8");
+    const sizeBlock = badge.match(/size:\s*\{[\s\S]*?\n      \}/)?.[0] ?? "";
+    expect(sizeBlock).not.toBe("");
+    // sm 不得再单独声明小于 text-xs 的字号
+    expect(sizeBlock).not.toMatch(/text-\[0\.\d+rem\]/);
+    expect(sizeBlock.match(/text-xs/g)?.length).toBe(2);
+  });
+
+  it("section-label 不叠 text-* 字号类（产物顺序会让后者静默失效）", () => {
+    // `.section-label` 在 @layer utilities，产物里排在 text-* 内置类之后，同特异性
+    // 下后者胜 —— `section-label text-[0.625rem]` 实际渲染 12px，小字类被吃掉。
+    // 6 处这种写法已删；这里防止复发。
+    const offenders: string[] = [];
+    for (const file of SRC_FILES) {
+      const source = readFileSync(file, "utf8");
+      for (const match of source.matchAll(/className="[^"]*\bsection-label\b[^"]*\btext-\[[^\]]+\][^"]*"/g)) {
+        offenders.push(`${path.relative(process.cwd(), file)}: ${match[0]}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("中文标签不加 uppercase / tracking-wider", () => {
+    // uppercase 对汉字无效，tracking-wider 把汉字拉散（实测 0.96px）。
+    // 只允许纯拉丁标签用 .label-latin。
+    //
+    // 正则要覆盖 `className={cn("...")}` 写法 —— 只匹配 `className="..."` 会漏掉
+    // 整个 ui/ 目录（实测 table.tsx 因此逃过检查，给假信心）。
+    //
+    // 排除 web/src/components/ui/table.tsx：它整个文件无人 import（6 个导出全未使用），
+    // 是死代码。删文件超出本次范围；启用它之前必须先改成中文安全的写法。
+    const offenders: string[] = [];
+    for (const file of SRC_FILES) {
+      if (file.endsWith(path.join("components", "ui", "table.tsx"))) continue;
+      const source = readFileSync(file, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+      for (const match of source.matchAll(/"([^"\n]*\b(?:uppercase|tracking-wider)\b[^"\n]*)"/g)) {
+        offenders.push(`${path.relative(process.cwd(), file)}: ${match[1]!.trim().slice(0, 110)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe("非文字对比度 ≥3:1（D9）", () => {
   it("亮色输入框边框对卡面 ≥3:1", () => {
     expect(contrast(tokenValue("--input", ":root"), tokenValue("--card", ":root"))).toBeGreaterThanOrEqual(3);
