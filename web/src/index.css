@@ -230,6 +230,13 @@
   /* 字体与圆角 */
   --font-sans: "Geist Sans", -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", monospace;
+  /* 正文 15px（body 声明的 0.9375rem）。
+     Tailwind 内置档只有 12/14/16/18，没有 15px —— 旧实现因此把正文全写到 text-xs /
+     text-sm 上，body 的 15px 实际 0 处落地（实测 7 页可见 15px 节点为 0）。
+     新增展示字号类必须登记进 lib/utils.ts 的 twMerge font-size 组，否则它与
+     text-foreground-muted 等颜色类同处 cn() 时会被当颜色删掉。 */
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.6;
   /* 阴影（appica 规格：subtle 上浮感，暗色加深一档边框代替） */
   --shadow-xs: 0 1px 2px rgb(60 41 17 / 0.05);
   --shadow-sm: 0 2px 12px -2px rgb(60 41 17 / 0.06);

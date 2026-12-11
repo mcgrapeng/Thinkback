@@ -443,7 +443,7 @@ export function OverviewPage() {
           <CardTitle className="flex items-center gap-2 text-base">
             <Server aria-hidden="true" className="size-4" /> 服务身份
           </CardTitle>
-          <CardDescription className="text-xs">版本 / 环境 / 关键开关（运行时只读视图）</CardDescription>
+          <CardDescription className="text-body">版本 / 环境 / 关键开关（运行时只读视图）</CardDescription>
         </CardHeader>
         <CardContent>
           {health.isPending ? (
@@ -525,8 +525,13 @@ export function OverviewPage() {
           { title: "数据分类", description: "合规审计", rows: CLASSIFICATION_ORDER, counts: data.by_classification, className: undefined },
           { title: "记忆来源", description: "人工干预量", rows: SOURCE_TYPE_ORDER, counts: data.by_source_type, className: undefined },
           { title: "记忆状态", description: "本地索引 · 长期趋势观察对象", rows: MEMORY_STATUS_ORDER, counts: data.memories, className: "sm:col-span-2 xl:col-span-3" },
-        ].map((cfg) => (
-          <div key={cfg.title}>
+        ].map(({ className, ...cfg }) => (
+          /* col-span 必须挂在 grid item 上。旧实现把 className 传给 DistributionBars
+             → 它落在内层 <Card> 上，而这个 wrapper 才是 grid item（实测
+             card.gridColumn="span 3" 但 parentDiv.gridColumn="auto"），span 完全
+             不生效：「记忆状态」卡 357px 而非 1120px，右侧空 763px（网格宽 68%）。
+             对比 L3 区块的 Card 直接是 grid 子元素，lg:col-span-2 实测 739px 正确。 */
+          <div key={cfg.title} className={className}>
             <DistributionBars {...cfg} />
           </div>
         ))}
@@ -538,7 +543,7 @@ export function OverviewPage() {
             <CardTitle className="flex items-center gap-2 text-base">
               <ListTodo aria-hidden="true" className="size-4" /> L3 后台写
             </CardTitle>
-            <CardDescription className="text-xs">执行器与队列</CardDescription>
+            <CardDescription className="text-body">执行器与队列</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="grid grid-cols-2 gap-3">
@@ -559,7 +564,7 @@ export function OverviewPage() {
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Activity aria-hidden="true" className="size-4" /> 5min 吞吐
                 </CardTitle>
-                <CardDescription className="text-xs">
+                <CardDescription className="text-body">
                   滑动窗口（{totalOps} 次操作）· 失败率仅统计 append
                 </CardDescription>
               </div>
@@ -656,11 +661,16 @@ export function OverviewPage() {
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">最近治理动作</CardTitle>
-              <AppLink to="/audit" search={{ action: "all" }} className="text-xs text-foreground-intense hover:underline">
+              {/* min-h-11：旧实现是纯文本链接，实测 60.7×16px，触屏上点不准。 */}
+              <AppLink
+                to="/audit"
+                search={{ action: "all" }}
+                className="inline-flex min-h-11 items-center px-2 text-xs text-foreground-intense hover:underline"
+              >
                 查看全部 →
               </AppLink>
             </div>
-            <CardDescription className="text-xs flex items-center gap-2">
+            <CardDescription className="flex items-center gap-2 text-body">
               Top-5
               <StaleIndicator updatedAt={dataUpdatedAt} prefix="更新于" />
             </CardDescription>
@@ -668,7 +678,9 @@ export function OverviewPage() {
           <CardContent className="p-0">
             <ol className="relative pl-6 pr-4">
               {data.recent_audit_actions.map((action, i) => {
-                const tone = action.action === "delete" ? "bg-error" : action.action === "update" ? "bg-info" : "bg-neutral-strong";
+                {/* 圆点用 bg-neutral（对卡面 10.30:1）；bg-neutral-strong 亮色实测
+                    2.58:1，低于 WCAG 1.4.11 的 3:1（暗色同 token 7.45:1 达标）。 */}
+                const tone = action.action === "delete" ? "bg-error" : action.action === "update" ? "bg-info" : "bg-neutral";
                 const label = action.action === "delete" ? "删除" : action.action === "update" ? "更新" : "重建";
                 return (
                   <li
@@ -687,7 +699,7 @@ export function OverviewPage() {
                     <AppLink
                       to="/audit"
                       search={{ action: "all" }}
-                      className="flex-1 truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline"
+                      className="flex min-h-11 flex-1 items-center truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline"
                       title={action.target}
                     >
                       {truncateMiddle(action.target, 18, 6)}

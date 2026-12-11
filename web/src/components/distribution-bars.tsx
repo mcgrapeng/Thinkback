@@ -82,16 +82,20 @@ export function DistributionBars({
             const pct = total > 0 ? Math.round((value / total) * 100) : 0;
             return (
               <li key={row.key} className="flex flex-wrap items-center gap-3">
-                <span className="min-w-[6ch] shrink-0 text-xs text-foreground-muted">
+                {/* 行标签是主体信息（15px）；括号里的百分比是辅助，保留 12px。 */}
+                <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">
                   {row.label}
                 </span>
                 <span
                   aria-hidden="true"
                   className="h-1 min-w-[2rem] flex-1 overflow-hidden rounded-full bg-background-strong"
                 >
+                  {/* min-w：非零值的条至少 4px 宽。旧实现只写 width%，实测真实数据下
+                      18 条里 9 条宽度 < 4px（最极端 0.4px）—— 条形小到看不见，信息实际
+                      由右对齐数字承担。0 值仍不渲染（width: 0），不谎报比例。 */}
                   <span
                     className={cn("block h-full rounded-full", row.bar)}
-                    style={{ width: `${(value / max) * 100}%` }}
+                    style={{ width: `${(value / max) * 100}%`, minWidth: value > 0 ? "4px" : undefined }}
                   />
                 </span>
                 <span className="min-w-[9ch] text-right font-mono text-xs tabular-nums text-foreground-emphasis">
@@ -102,14 +106,14 @@ export function DistributionBars({
           })}
           {unknown > 0 ? (
             <li className="flex flex-wrap items-center gap-3">
-              <span className="min-w-[6ch] shrink-0 text-xs text-foreground-muted">其他</span>
+              <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">其他</span>
               <span
                 aria-hidden="true"
                 className="h-1 min-w-[2rem] flex-1 overflow-hidden rounded-full bg-background-strong"
               >
                 <span
                   className="block h-full rounded-full bg-neutral"
-                  style={{ width: `${(unknown / max) * 100}%` }}
+                  style={{ width: `${(unknown / max) * 100}%`, minWidth: unknown > 0 ? "4px" : undefined }}
                 />
               </span>
               <span className="min-w-[9ch] text-right font-mono text-xs tabular-nums text-foreground-emphasis">

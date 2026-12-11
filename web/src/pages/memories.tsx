@@ -236,7 +236,7 @@ export function MemoriesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="MEMORY BROWSER · 记忆浏览器"
+        title="记忆浏览器"
         // 旧实现把 total 写进描述（「8,247 memories · indexed for retrieval」），而
         // 紧跟其后的 hero 就是同一个 8,247 —— 同一屏出现两次同一个事实。
         description="本地索引多用户视图 · 点击行查看详情与来源反链"
@@ -494,7 +494,7 @@ export function MemoriesPage() {
                       <span className="block text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
                         {memory.memory_text}
                       </span>
-                      <span className="flex w-full flex-wrap items-center gap-3 text-xs text-foreground-muted">
+                      <span className="flex w-full flex-wrap items-center gap-3 text-body text-foreground-muted">
                         <span className="font-mono">{memory.user_id}</span>
                         <span aria-hidden="true">·</span>
                         <span>{memory.memory_scope_id}</span>
@@ -552,7 +552,7 @@ export function MemoriesPage() {
                           <span className="text-sm text-foreground-emphasis line-clamp-2">{item.memory_text}</span>
                           <StatusBadge status={item.memory_status} />
                         </span>
-                        <span className="flex flex-wrap gap-2 text-xs text-foreground-muted">
+                        <span className="flex flex-wrap gap-2 text-body text-foreground-muted">
                           {/* user_id（F10）：旧实现移动卡没有这个字段，触屏用户看不到
                               这条记忆属于谁 —— 2026-09 报告 F1 认定的 P0，桌面修了，
                               移动端漏了。 */}
@@ -659,7 +659,7 @@ export function MemoriesPage() {
               </Button>
             ) : null}
             {selectedIds.size > 2 ? (
-              <span className="text-xs text-foreground-muted">请选择恰好 2 条以对比</span>
+              <span className="text-body text-foreground-muted">请选择恰好 2 条以对比</span>
             ) : null}
             <Button
               variant="outline"

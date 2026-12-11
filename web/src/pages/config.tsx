@@ -107,7 +107,10 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       type="button"
       // 旧实现只有 20px 高（实测），远低于 44px 触达指引。用 min-h-11 扩热区，
       // 负 margin 抵消占位不撑开行高。
-      className="-my-2 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md px-1.5 font-mono text-xs text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
+      // 值本身是正文 15px（text-body）；旧实现 text-xs 让 65 行配置全是 12px ——
+      // 实测 config 页 203/243 个文字节点（84%）是 12px，其中 65 项各 3 个节点
+      // （名 + 值 + copy）= 195。copy 提示与徽章保留 12px（真元数据）。
+      className="-my-2 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md px-1.5 font-mono text-body text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
       title={`${text}（点击复制）`}
       // title 不能当唯一可访问名称（axe: label-title-only）。给读屏一个真名字。
       aria-label={`复制${label ? ` ${label}` : ""}的值 ${text}`}
@@ -170,13 +173,20 @@ export function ConfigPage() {
         { name: field.name, value: field.value, secret },
       ]);
     }
-    return Array.from(bucket.entries()).sort(([a], [b]) => a.localeCompare(b));
+    // 按项数降序（同项数按分组名字母序，保持稳定）。
+    //
+    // 旧实现只按 localeCompare 字母序，两列等高网格里就出现「日志」卡 2037px 高
+    // 只装 1 项、卡内 1863px（91%）空白，而相邻「应用标识」卡仅 224px —— 滚动时
+    // 右列长时间空白，读者会以为页面没加载完。项数多的在前，两列高度自然接近。
+    return Array.from(bucket.entries()).sort(
+      ([a, fa], [b, fb]) => fb.length - fa.length || a.localeCompare(b),
+    );
   }, [data, searchInput]);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="CONFIG · 系统配置"
+        title="系统配置"
         description="运行时只读视图 · 敏感值已脱敏（本端点不回明文）"
         actions={
           data ? (
@@ -209,7 +219,7 @@ export function ConfigPage() {
             aria-describedby="config-search-hint"
           />
         </div>
-        <p id="config-search-hint" className="flex items-center gap-1.5 text-xs text-foreground-muted">
+        <p id="config-search-hint" className="flex items-center gap-1.5 text-body text-foreground-muted">
           <Info aria-hidden="true" className="size-3" />
           提示:支持中英文搜索 + 分组别名。例如搜「数据库」命中 PostgreSQL,搜「向量库」命中 Milvus。
         </p>
@@ -260,7 +270,7 @@ export function ConfigPage() {
                       key={field.name}
                       className="flex items-center justify-between gap-3 overflow-hidden border-b border-border-muted py-2.5 last:border-0"
                     >
-                      <dt className="flex min-w-0 shrink items-center gap-1.5 font-mono text-xs text-foreground-muted">
+                      <dt className="flex min-w-0 shrink items-center gap-1.5 font-mono text-body text-foreground-muted">
                         <span className="truncate">{field.name}</span>
                         {field.secret ? (
                           <Tooltip>

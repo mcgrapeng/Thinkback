@@ -135,15 +135,15 @@ function TaskCard({
             </button>
             <StatusBadge status={task.status} />
             <span className="text-xs text-foreground-muted">·</span>
-            <span className="text-xs text-foreground-emphasis">{task.op_type}</span>
-            <span className="ml-auto flex items-center gap-2 text-xs">
+            <span className="text-body text-foreground-emphasis">{task.op_type}</span>
+            <span className="ml-auto flex items-center gap-2 text-body">
               <span className="shrink-0 text-foreground-muted">用户</span>
               <span className="max-w-[12ch] truncate font-mono text-foreground-emphasis" title={scopeUser(task.scope)}>
                 {scopeUser(task.scope)}
               </span>
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-body">
             {retry > 0 ? (
               <Tooltip>
                 {/* 旧实现的 TooltipTrigger 包的是 <span>（实测 tabindex=null）：键盘与
@@ -255,7 +255,7 @@ export function TasksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="TASKS · 任务监控"
+        title="任务监控"
         description="后台任务队列实时视图 · 展开行查看错误与结果"
         actions={
           <div className="flex items-center gap-3">
@@ -298,11 +298,11 @@ export function TasksPage() {
                 {value}
               </p>
               {value > 0 && (kpi.tone === "error" || kpi.tone === "violet") ? (
-                <p className="text-xs text-warning">需关注</p>
+                <p className="text-body text-warning">需关注</p>
               ) : value > 0 ? (
-                <p className="text-xs text-foreground-muted">正常</p>
+                <p className="text-body text-foreground-muted">正常</p>
               ) : (
-                <p className="text-xs text-foreground-soft">—</p>
+                <p className="text-body text-foreground-soft">—</p>
               )}
             </div>
           );

@@ -5,6 +5,66 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-11
+
+### Fixed
+
+- Fix the overview distribution grid's `col-span` never applying. `sm:col-span-2
+  xl:col-span-3` was passed to `DistributionBars`, which put it on the inner `<Card>`,
+  but the grid item was an unclassed wrapper `<div>` — measured `card.gridColumn="span
+  3"` against `parentDiv.gridColumn="auto"`. The "记忆状态" card rendered 357px instead
+  of 1120px, leaving 763px (68% of the grid) empty. The class now lands on the grid item.
+- Fix 24 touch targets below 44px that bypassed `Button`'s `min-h-11`. The audit page's
+  copy-target button measured 962×20px (200×20px at 390), the overview governance row
+  links 940.8×16px, and "查看全部 →" 60.7×16px. Self-written `<button>` / `<a>` elements
+  now declare `min-h-11` themselves; in-sentence links stay exempt per WCAG 2.5.5.
+- Fix timeline dots failing WCAG 1.4.11 in light mode. `bg-neutral-strong` (`#98a2b3`)
+  measured 2.51–2.58:1 against the card, below the 3:1 threshold for non-text graphics
+  (dark mode measured 7.45–7.74:1). Dots now use `bg-neutral` (10.30:1).
+- Fix the config page's first-viewport column imbalance. Groups were sorted by
+  `localeCompare`, so a card holding one field ("日志") stretched to 2037px with 1863px
+  (91%) empty while its neighbour was 224px. Groups now sort by field count descending.
+- Fix sidebar navigation triggering a 420ms whole-page View Transition. Sidebar links
+  use `AppLink`, so every click ran `startViewTransition` over the `root` snapshot —
+  the sidebar itself faded out and back in, with a `translateY(-4px)` shift. Sidebar
+  navigation is the console's highest-frequency action and now opts out via
+  `transition={false}`.
+- Fix distribution bars rendering under 4px for small non-zero values. Measured 9 of 18
+  bars below 4px (0.4px at the extreme) in real data, so the bar carried no information
+  and the right-aligned number did all the work. Non-zero bars now have a 4px minimum;
+  zero stays unrendered so the ratio is never misrepresented.
+- Fix key/value rows where the key was smaller than the value: `Row`'s `<dt>` was 12px
+  against a 14px `<dd>`, making 25 config labels read like footnotes.
+- Fix the 13px `text-[0.8125rem]` value outside the type scale (mobile brand mark), and
+  remove the `compact` prop that only existed to apply it.
+- Fix `text-body` being silently dropped by `cn()`. It is registered in the twMerge
+  `font-size` group alongside the display sizes, so pairing it with a colour class in
+  the same `cn()` no longer deletes it.
+
+### Changed
+
+- Make the declared 15px body size real. `body` set `0.9375rem`, but that only applies
+  to elements with no font-size class, and Tailwind has no 15px step — measured **zero**
+  visible 15px nodes across all seven pages, with 12px at 71–89% of text nodes. A
+  `--text-body` token (15px) now backs `text-body`, and 12px is narrowed to genuine
+  metadata (timestamps, key caps, badge glyph, table headers, code blocks). Config
+  dropped from 84% to 33% 12px and gained 57% at 15px; audit from 89% to 57%.
+- Make page H1s pure Chinese and identical to their sidebar labels. Six pages carried a
+  Latin uppercase prefix ("MEMORY BROWSER · 记忆浏览器") while the overview did not, and
+  the sidebar has no such prefixes — two names for one destination. At 36px the Latin
+  glyphs outweigh the Chinese, so the heading read as English shouting over Chinese.
+- Sync `DESIGN.md` with the implementation: body type scale, what 12px is reserved for,
+  H1 naming, the touch-target exemption for in-sentence links, heat-zone overlap, the
+  "`col-span` must land on the grid item" rule, two-column ordering by item count, and
+  that `--neutral-strong` is not for dots either.
+
+### Added
+
+- Regression guards for the H1/sidebar naming contract and for timeline dots not
+  reverting to `bg-neutral-strong` (the existing guard asserted the opposite; its
+  premise was falsified by the measurement above and it now pins the govern card border
+  instead).
+
 ## [0.1.2] - 2026-12-11
 
 ### Changed

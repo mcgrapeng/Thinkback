@@ -197,7 +197,7 @@ function EndpointTable({
           </tbody>
         </table>
       </div>
-      <p className="border-t border-border-muted bg-background-subtle px-4 py-2 text-xs text-foreground-muted">
+      <p className="border-t border-border-muted bg-background-subtle px-4 py-2 text-body text-foreground-muted">
         {authNote}
       </p>
     </Card>
@@ -232,7 +232,7 @@ export function IntegrationPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="INTEGRATION · 接入协议"
+        title="接入协议"
         description="业务面 /v2/memory/* · 管理面 /admin/api/* · 内网部署，全部端点免鉴权"
         actions={
           <div className="flex items-center gap-2">
@@ -271,9 +271,10 @@ export function IntegrationPage() {
         </div>
       </section>
 
-      {/* 协议概览（meta strip，降低视觉权重） */}
+      {/* 协议概览四卡的标题与说明是正文（text-body 15px）；表头 / 徽章 / 代码块
+          仍保留 12px —— 那些是真元数据。 */}
       <section className="animate-editorial-fade-up">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {FACTS.map((item) => (
             <div
               key={item.title}
@@ -281,7 +282,7 @@ export function IntegrationPage() {
             >
               <item.icon className="size-3.5 shrink-0 text-foreground-emphasis" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-foreground-intense">{item.title}</p>
+                <p className="truncate text-body font-medium text-foreground-intense">{item.title}</p>
                 <p className="truncate text-xs text-foreground-muted">{item.desc}</p>
               </div>
             </div>
@@ -409,7 +410,7 @@ export function IntegrationPage() {
           <CodeBlock title="召回相关记忆" code={RECALL_CURL} />
           <CodeBlock title="调用管理端点" code={ADMIN_CURL} />
         </div>
-        <p className="text-xs text-foreground-muted">
+        <p className="text-body text-foreground-muted">
           必填字段：request_id、user_id、session_id、event[event_id, source, role, payload,
           occurred_at]；namespace、memory_type 与 metadata 可选。event_id 即幂等锚点，必须全局唯一。完整 schema 见{" "}
           <code className="font-mono">src/thinkback/memory/schemas.py</code>，接口文档见{" "}

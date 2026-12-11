@@ -186,9 +186,25 @@ describe("F5 分布条中性色对轨道 ≥3:1", () => {
     expect(contrast(neutral, track)).toBeGreaterThanOrEqual(3);
   });
 
-  it("--neutral-strong 仍是独立 token（审计圆点 / 卡片左边框还在用，不动它）", () => {
+  it("--neutral-strong 仍是独立 token（卡片左边框还在用，不动它）", () => {
     expect(CSS).toMatch(/--neutral-strong:/);
-    // audit.tsx 的时间轴圆点与 govern 的卡片左边框仍在用，不能改 token 本身
-    expect(code("src/pages/audit.tsx")).toContain("bg-neutral-strong");
+    // govern 的卡片左边框仍在用（border-l-neutral-strong，3px 语义色条），不能改 token 本身。
+    expect(code("src/pages/govern.tsx")).toContain("border-l-neutral-strong");
+  });
+
+  it("时间轴圆点不用 bg-neutral-strong（亮色对卡面 2.51–2.58:1，低于 3:1）", () => {
+    // 旧实现 audit / overview 的时间轴圆点用 bg-neutral-strong：亮色 #98a2b3 对卡面
+    // 实测 2.51（audit 12×12px）/ 2.58（overview 10×10px），低于 WCAG 1.4.11 的 3:1；
+    // 暗色同 token 7.45–7.74 达标，所以问题只在亮色、也只在时间轴。
+    // 分布条当初做过同样修正（F5），圆点漏了。
+    const card = tokenValue("--card", ":root");
+    const neutralStrong = tokenValue("--neutral-strong", ":root");
+    expect(
+      contrast(neutralStrong, card),
+      "--neutral-strong 对卡面应低于 3:1（否则本条断言失去意义）",
+    ).toBeLessThan(3);
+    for (const file of ["src/pages/audit.tsx", "src/pages/overview.tsx"]) {
+      expect(code(file), `${file} 圆点仍用 bg-neutral-strong`).not.toContain("bg-neutral-strong");
+    }
   });
 });

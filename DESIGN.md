@@ -84,11 +84,17 @@
 - **`-soft`** = 徽章底色，同色相低透明度
 - **`-strong`** = 条形 / 圆点等**非文字**图形
 
-**`-strong` 不是「条形的默认色」**——它只用于圆点 / 卡片左边框等小面积图形。
+**`-strong` 不是「条形的默认色」**——它只用于卡片左边框等小面积图形。
 亮色 `--neutral-strong`（`#98a2b3`）对轨道 `#ebe7df` 只有 2.09:1，条在轨道里几乎
 不可辨；分布条的中性档用 `bg-neutral`（对轨道 8.36:1）。实测中性条渲染宽度常
 只有 1–6px（`min-w-[2rem]` 只约束轨道），数字右对齐承担了全部信息，条形等于装饰
 ——所以条形的颜色至少要看得见。
+
+**`--neutral-strong` 亮色对卡面只有 2.51–2.58:1，低于 WCAG 1.4.11 的 3:1，所以它也不
+用于圆点**。旧实现 audit / overview 的时间轴圆点用 `bg-neutral-strong`（实测 audit
+12×12px 对卡面 2.51、overview 10×10px 2.58；暗色同 token 7.45–7.74 达标）。时间轴圆点
+用 `bg-neutral`（对卡面 10.30:1）。`--neutral-strong` 现在只用于 govern 卡片左边框
+（`border-l-neutral-strong`，3px 语义色条）——`data-viz-contrast.test.ts` 钉住这两边。
 
 | 状态 | Light 文字 | Light strong | Dark 文字 | Dark strong |
 |---|---|---|---|---|
@@ -121,6 +127,26 @@ Geist Sans + Geist Mono 配对。**不用 Inter，不用任何衬线字体**（d
 
 中文回退链：`-apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI"`。
 
+### 正文字号（`text-body`）
+
+`body` 声明 15px 不够 —— 它只对**没写字号类**的元素生效。Tailwind 内置档只有
+12/14/16/18，没有 15px，于是旧实现把正文全写到 `text-xs` / `text-sm` 上，**实测 7 页
+可见 15px 节点为 0**（所有 15px 都是 `.sr-only`）。
+
+`@theme` 里加了 `--text-body: 0.9375rem`，用 `text-body` 工具类显式声明正文。
+它必须登记进 `lib/utils.ts` 的 twMerge `font-size` 组（同展示字号类），否则
+`cn("text-body text-foreground-muted")` 会把字号当颜色删掉。
+
+**12px（`text-xs`）只用于真元数据**：时间戳、kbd、徽章内字形、表格表头、代码块、
+侧栏分组标题、`copy` 提示、括号里的百分比。说明性文字（卡片副标题、键值表的键与值、
+列表行标签、配置项名与值、搜索提示）一律 `text-body`。
+
+**键值表的键与值同字号**：旧实现 `dt` 是 12px 而 `dd` 是 14px，键比值还弱，25 处
+配置项标签读起来像注脚。
+
+改字号先跑 `web/src/typography-contrast.test.ts`（无 px 字号）与
+`web/src/distribution-overflow.test.ts`（200% 字号不横向溢出）。
+
 ### 展示字号（等宽数字锚点）
 
 | 类 | 字号 | 用途 |
@@ -148,12 +174,27 @@ Geist Sans + Geist Mono 配对。**不用 Inter，不用任何衬线字体**（d
 - 需要拉丁风格时显式加 `.label-latin`（仅纯英文标签：STATUS / RUNNING / UPTIME / HTTP）。
 - 负字距只用于纯拉丁标题与等宽数字，不用于中文标题。
 
+### 页面标题（H1）
+
+**H1 是纯中文，与侧栏导航同名**（总览 / 记忆浏览器 / 任务监控 / 治理操作 / 审计日志 /
+系统配置 / 接入协议）。旧实现 6 页写「MEMORY BROWSER · 记忆浏览器」式拉丁大写前缀、
+只有总览是纯中文 —— 36px 下拉丁字母视觉重量明显大于汉字，标题读起来「英文在喊、
+中文在跟」，而同一条导航在侧栏里并没有英文前缀。
+
+`web/src/semantics-consistency.test.ts` 钉住「H1 等于对应侧栏 label」且「无 `[A-Z]{2,}`
+前缀」。英文术语留给 `.section-label`（如 `ACTIVE MEMORIES · 实时索引`），那是小字号
+标签，不是标题。
+
 ### 最小字号
 
-**最小 12px（`text-xs`）**，包括元数据标签、键帽、徽章内字形。不得出现
-`text-[0.625rem]`（10px）/ `text-[0.6875rem]`（11px）。
+**最小 12px（`text-xs`）**，只用于真元数据（见上方「正文字号」），包括时间戳、键帽、
+徽章内字形、表格表头、代码块。不得出现 `text-[0.625rem]`（10px）/
+`text-[0.6875rem]`（11px）。
+
+12px 是 **WCAG 下限，不是默认值**——说明性文字用 `text-body`（15px）。
 
 一律用 rem 不用 px——WCAG 1.4.4 要求文字能随根字号放大，px 值在 200% 根字号下不放大。
+也不写 token 外的任意值（旧实现有 `text-[0.8125rem]` 13px）。
 
 ### 自定义工具类与 Tailwind 内置类的顺序陷阱
 
@@ -180,6 +221,19 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 `height`，所以桌面鼠标设备也是 44px）。不用 `pointer-coarse:` 变体——它与无条件
 `min-h-11` 同值，对同一属性写同一个数，零作用；也不靠宽度断点（820px 触屏平板上
 `sm:` 已生效，会回落成 32px）。
+
+**触达下限不只管 Button 组件**——自写的 `<button>` / `<a>` 同样要 `min-h-11`。旧实现
+审计页的复制目标 ID 按钮是 `block`（无高度声明，实测 962×20px）、总览治理动作行链接
+940.8×16px、「查看全部 →」60.7×16px，共 24 处。走 `Button` 组件不自动豁免：组件的
+`min-h-11` 只覆盖用了组件的按钮。纯文字按钮用 `inline-flex min-h-11 items-center`
+（配 `-my-*` 负 margin 抵消占位）。
+
+**句内链接是 WCAG 2.5.5 的明确豁免**（如「提交后可在 任务监控 跟踪执行状态。」）——
+不强行 `min-h-11`，那会撑破段落行高。独立链接（行链接、「查看全部 →」）仍需 44px。
+
+**热区扩张不得遮挡邻居**：用 `-m-4 p-4` 把小徽章扩到 44px 热区时，实测 tasks「重试」
+徽章热区 79×52（可视 47×20）压住 task_id 复制按钮 63×18px（占其 19%），
+`elementFromPoint` 确认命中的是徽章自身。扩热区后量一下邻居。
 
 **Cards** — `default`: `rounded-2xl` + `shadow-xs`；`elevated`: `rounded-3xl` +
 `shadow-md`。卡片只在「浮起」表达层级时用；高密度列表用 `divide-y` + `border-top`
@@ -227,6 +281,14 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 - CSS Grid 优先，不用 `calc()` 百分比凑宽度。
 - **元素不重叠**，每个元素占独立空间区（时间轴圆点、抽屉、选中条各自成层）。
 - Hero 左对齐，不做居中三卡。3 列网格必须用 `col-span` 打破均分（3+1 或 1+2）。
+- **`col-span` 必须挂在 grid item 上**。组件把 col-span 传到内层 `<Card>` 时，它就不是
+  grid item 了——旧实现 `overview.tsx` 把 `sm:col-span-2 xl:col-span-3` 传给
+  `DistributionBars`，Card 被一个无类名 wrapper div 包住，实测
+  `card.gridColumn="span 3"` 但 `parentDiv.gridColumn="auto"`，span 完全不生效：
+  「记忆状态」卡 357px 而非 1120px，右侧空 763px（网格宽 68%）。同文件 L3 区块的 Card
+  直接是 grid 子元素，`lg:col-span-2` 实测 739px 正确——写完量一下实际宽度。
+- **两列等高网格按项数降序排**（同项数按名字字母序）。旧实现按 `localeCompare` 字母序，
+  「日志」卡 2037px 高只装 1 项、卡内 1863px（91%）空白，而相邻「应用标识」卡仅 224px。
 - 移动端单列折叠，无横向滚动。展示字号用 `clamp()` 保证 320px 起装得下 9 字符数字。
 
 ## 6. Motion & Interaction
@@ -256,7 +318,14 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 - **入场 cascade**：`animate-editorial-fade-up`（640ms），区块 delay 递增
   80 / 200 / 250 / 550 / 600 / 650ms。**长列表不做逐行 stagger**——50 行时底部空白
   近 0.8s。入场只留给路由切换。
-- **路由过渡**：View Transitions API，old 180ms / new 280ms 淡入淡出。
+- **路由过渡**：View Transitions API，old 180ms / new 280ms 淡入淡出。**只给内容区的
+  低频导航**（如进入详情），**侧栏导航不开**（`AppLink transition={false}`）。实测点一次
+  侧栏链接触发 1 次 `startViewTransition`，动画持续约 420ms，且
+  `::view-transition-old(root)` 是整页快照 —— 侧栏自己也在淡出淡入。侧栏导航是运维台
+  最高频操作（每天几十上百次），按频率原则高频操作不该有动效；要过渡也该只过渡主区
+  （给侧栏 `view-transition-name`），而不是整页。
+- **分布条非零值至少 4px 宽**（`minWidth`）。旧实现只写 `width%`，实测真实数据下 18 条里
+  9 条 < 4px（最极端 0.4px）——条形小到看不见。0 值仍不渲染，不谎报比例。
 - **悬停**：只在真悬停设备生效。工具类靠 Tailwind v4.3.3 内置 hover 变体自带的
   `(hover: hover)` 守卫（实测 11 条 `hover:` 工具类全在 media 块内、裸露 0 条）；
   自写规则（`.row-hover-warm:hover`）显式包 `@media (hover: hover)`。
