@@ -13,8 +13,11 @@
 
   <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" text-anchor="middle">
 
+    <!-- 圆点用 violet 亮色档 #5b4a9e / 描边档 #6a5cae（与 web/src/index.css 同值；
+         旧值 #6d28d9 / #8d54ff 饱和度 70% / 100%，已随界面 violet 一起降饱和） -->
+
     <!-- v0.1.0 已发布：三层模型 + 治理台 -->
-    <circle cx="250" cy="104" r="12" fill="#6d28d9" stroke="#fdfcf8" stroke-width="2"/>
+    <circle cx="250" cy="104" r="12" fill="#5b4a9e" stroke="#fdfcf8" stroke-width="2"/>
     <text x="250" y="78" font-size="11.5" font-weight="600" fill="#101828">v0.1.0 / shipped</text>
     <g font-size="10.5" fill="#364153">
       <text x="250" y="138">Three-layer memory</text>
@@ -22,7 +25,7 @@
     </g>
 
     <!-- v0.1.0 已发布：集成 API + 类型 profile -->
-    <circle cx="500" cy="104" r="12" fill="#6d28d9" stroke="#fdfcf8" stroke-width="2"/>
+    <circle cx="500" cy="104" r="12" fill="#5b4a9e" stroke="#fdfcf8" stroke-width="2"/>
     <text x="500" y="78" font-size="11.5" font-weight="600" fill="#101828">v0.1.0 / shipped</text>
     <g font-size="10.5" fill="#364153">
       <text x="500" y="138">HTTP + gRPC API</text>
@@ -30,7 +33,7 @@
     </g>
 
     <!-- v1.1 进行中 -->
-    <circle cx="750" cy="104" r="12" fill="#6d28d9" stroke="#fdfcf8" stroke-width="2"/>
+    <circle cx="750" cy="104" r="12" fill="#5b4a9e" stroke="#fdfcf8" stroke-width="2"/>
     <text x="750" y="78" font-size="11.5" font-weight="600" fill="#101828">v1.1 / in progress</text>
     <g font-size="10.5" fill="#364153">
       <text x="750" y="138">Webhook events</text>
@@ -38,7 +41,7 @@
     </g>
 
     <!-- v1.2 计划中：5 项 -->
-    <circle cx="1000" cy="104" r="12" fill="#fdfcf8" stroke="#8d54ff" stroke-width="2" stroke-dasharray="3,2"/>
+    <circle cx="1000" cy="104" r="12" fill="#fdfcf8" stroke="#6a5cae" stroke-width="2" stroke-dasharray="3,2"/>
     <text x="1000" y="78" font-size="11.5" font-weight="600" fill="#5f6775">v1.2 / planned</text>
     <g font-size="10.5" fill="#5f6775">
       <text x="1000" y="138">TypeScript SDK</text>

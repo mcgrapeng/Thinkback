@@ -1,57 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300"
      role="img" aria-label="Thinkback — Self-hosted memory service">
   <title>Thinkback — Self-hosted memory service</title>
-  <desc>Three-node triangle mark in gradient cyan-blue-violet beside the Thinkback wordmark on deep navy.</desc>
+  <desc>Three-node triangle mark in single brand blue beside the Thinkback wordmark on deep navy.</desc>
 
   <defs>
     <linearGradient id="h-bg" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
       <stop offset="0%"   stop-color="#0C1222"/>
       <stop offset="100%" stop-color="#162032"/>
     </linearGradient>
-    <linearGradient id="h-a" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#0891B2"/>
-    </linearGradient>
-    <linearGradient id="h-b" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#2563EB"/>
-    </linearGradient>
-    <linearGradient id="h-c" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#8B5CF6"/>
-      <stop offset="100%" stop-color="#7C3AED"/>
-    </linearGradient>
+    <!-- 字标渐变保留：它只做白→浅灰的亮度过渡，不引入色相。 -->
     <linearGradient id="h-text" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#E2E8F0"/>
     </linearGradient>
-    <!-- 暗色适配：文本/背景自动切换 -->
-    <style>
-      @media (prefers-color-scheme: light) {
-        .h-bg-top { stop-color: #0C1222; }
-        .h-bg-bot { stop-color: #162032; }
-      }
-    </style>
   </defs>
 
   <rect width="1200" height="300" fill="url(#h-bg)"/>
 
-  <!-- 三角形态 logo -->
+  <!-- 三角形态 logo：单色 brand #3B6FD4（与 web/src/index.css 的 brand token 同值）
+       旧实现是青→蓝→紫三色渐变（#06B6D4 / #3B82F6 / #8B5CF6，饱和度 89–95%）。
+       连线靠透明度分层，不再靠色相区分；汇聚节点镂空一圈表示「汇总」。 -->
   <g transform="translate(280,135)">
-    <line x1="-38" y1="-42" x2="0" y2="48" stroke="url(#h-a)" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-    <line x1="38" y1="-42" x2="0" y2="48" stroke="url(#h-c)" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-    <line x1="-38" y1="-42" x2="38" y2="-42" stroke="url(#h-b)" stroke-width="2.5" stroke-linecap="round" opacity="0.5"/>
-    <circle cx="-38" cy="-42" r="11" fill="url(#h-a)"/>
-    <circle cx="38" cy="-42" r="11" fill="url(#h-c)"/>
-    <circle cx="0" cy="48" r="14" fill="url(#h-b)"/>
-    <circle cx="0" cy="48" r="5" fill="#0C1222" opacity="0.5"/>
+    <line x1="-38" y1="-42" x2="0" y2="48" stroke="#3B6FD4" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+    <line x1="38" y1="-42" x2="0" y2="48" stroke="#3B6FD4" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+    <line x1="-38" y1="-42" x2="38" y2="-42" stroke="#3B6FD4" stroke-width="2.5" stroke-linecap="round" opacity="0.4"/>
+    <circle cx="-38" cy="-42" r="11" fill="#3B6FD4"/>
+    <circle cx="38" cy="-42" r="11" fill="#3B6FD4"/>
+    <circle cx="0" cy="48" r="14" fill="#3B6FD4"/>
+    <circle cx="0" cy="48" r="5" fill="#0C1222"/>
   </g>
 
   <!-- 字标 -->
   <g transform="translate(440,135)">
     <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="0" fill="url(#h-text)" font-size="58" font-weight="800" letter-spacing="-1.5">Thinkback</text>
-    <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="34" fill="#475569" font-size="14" letter-spacing="3">SELF-HOSTED MEMORY SERVICE</text>
-    <rect x="0" y="52" width="120" height="3" rx="1.5" fill="url(#h-a)"/>
-    <rect x="128" y="52" width="60" height="3" rx="1.5" fill="url(#h-b)"/>
-    <rect x="196" y="52" width="30" height="3" rx="1.5" fill="url(#h-c)"/>
+    <!-- 副文案 #94A3B8：旧值 #475569 on navy 只有 2.15–2.46:1，远低于 AA 4.5:1。 -->
+    <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="34" fill="#94A3B8" font-size="14" letter-spacing="3">SELF-HOSTED MEMORY SERVICE</text>
+    <!-- 装饰三段：同色，靠长度递减（140 / 70 / 36）表达节奏，不再用三色。 -->
+    <rect x="0" y="52" width="140" height="3" rx="1.5" fill="#3B6FD4"/>
+    <rect x="148" y="52" width="70" height="3" rx="1.5" fill="#3B6FD4" opacity="0.7"/>
+    <rect x="226" y="52" width="36" height="3" rx="1.5" fill="#3B6FD4" opacity="0.4"/>
   </g>
 </svg>
