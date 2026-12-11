@@ -5,6 +5,34 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Converge the brand mark to a single blue (`#3B6FD4`), replacing the cyan / blue /
+  violet palette. The sidebar logo was the only coloured element in an otherwise
+  black-and-white interface, and violet already carried the dead-letter status
+  meaning. Sidebar logo, favicon, apple-touch-icon, the four `assets/*.svg` and the
+  README badges are now in sync.
+- Lower the violet status colour's saturation (100% to 34-43%) while keeping the hue,
+  so dead-letter stays distinct from failed.
+- Raise the minimum font size to 12px. Metadata labels, key caps and badge glyphs were
+  10-11px; `Badge`'s `sm` variant affected all nine status badges.
+- Remove `uppercase` / `tracking-wider` from Chinese labels and table headers, which
+  spaced the characters apart without upper-casing them.
+- Replace circular spinners with skeleton placeholders, and `h-screen` with `100dvh`
+  so the sticky sidebar survives iOS Safari's collapsing address bar.
+- Add `.text-display-md-grid` for multi-column grids: the old `12vw` value was sized
+  for a single column and squeezed neighbouring tiles on narrow viewports.
+- Turn the six "write semantics" cards on the integration page into a single-column
+  `divide-y` list.
+- Refresh all 11 README screenshots.
+
+### Added
+
+- `DESIGN.md` as the single source of truth for the design system.
+- `web/take-readme-screenshots.mjs` to regenerate the README screenshot tour.
+
 ## [0.1.1] - 2026-12-11
 
 ### Changed
