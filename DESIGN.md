@@ -84,6 +84,12 @@
 - **`-soft`** = 徽章底色，同色相低透明度
 - **`-strong`** = 条形 / 圆点等**非文字**图形
 
+**`-strong` 不是「条形的默认色」**——它只用于圆点 / 卡片左边框等小面积图形。
+亮色 `--neutral-strong`（`#98a2b3`）对轨道 `#ebe7df` 只有 2.09:1，条在轨道里几乎
+不可辨；分布条的中性档用 `bg-neutral`（对轨道 8.36:1）。实测中性条渲染宽度常
+只有 1–6px（`min-w-[2rem]` 只约束轨道），数字右对齐承担了全部信息，条形等于装饰
+——所以条形的颜色至少要看得见。
+
 | 状态 | Light 文字 | Light strong | Dark 文字 | Dark strong |
 |---|---|---|---|---|
 | success | `#067647` | `#00bb7f` | `#30cf9a` | `#00bb7f` |
@@ -225,17 +231,28 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 
 ## 6. Motion & Interaction
 
-不用弹簧物理。dashboard 场景用三档时长 + 两条缓动，exits 比 entrances 短。
+不用弹簧物理。dashboard 场景用四档时长 + 两条缓动，exits 比 entrances 短。
+**全部 `animation` / `transition` 简写都引用 token**，不写毫秒字面量——声明了不用
+等于没统一（旧实现散落 7 种时长 + 4 种缓动）。
 
-| Token | 值 |
-|---|---|
-| `--duration-fast` | 150ms |
-| `--duration-base` | 200ms |
-| `--duration-slow` | 280ms |
-| `--ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` |
-| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` |
-| `--ease-in-out` | `cubic-bezier(0.4, 0, 0.2, 1)` |
+| Token | 值 | 用途 |
+|---|---|---|
+| `--duration-fast` | 150ms | tooltip / 遮罩出场 / 焦点环 |
+| `--duration-base` | 200ms | 弹层入场 / 面板出场 / tab 切换 |
+| `--duration-slow` | 280ms | 抽屉入场 / 路由 view-transition |
+| `--duration-editorial` | 640ms | 页面级入场（总览的 7 张卡） |
+| `--ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | 入场（减速到位） |
+| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | 出场（加速离场） |
 
+没有 `--ease-in-out`：它从未被引用，而 shimmer / pulse-soft 用的字面 `ease-in-out`
+是 CSS 关键字（与 token 的 cubic-bezier 不同）——循环动画不该被过渡缓动约束。
+留一个没人用的 token 只会让下一个人以为缓动已经统一了。
+
+- **弹层入场**：`@keyframes dialog-pop` 只做 `scale(0.97 → 1)` + `opacity`，**不含
+  位移**。居中由 `DialogContent` / `AlertDialogContent` 类名上的
+  `-translate-x-1/2 -translate-y-1/2` 承担（Tailwind v4 走 `translate` 属性）。
+  `translate` 与 `transform` 是两个独立属性、互不覆盖——两处都写会位移两次
+  （实测命令面板 1440px x=160、应居中 440；390px 可见宽只有 195/390）。
 - **入场 cascade**：`animate-editorial-fade-up`（640ms），区块 delay 递增
   80 / 200 / 250 / 550 / 600 / 650ms。**长列表不做逐行 stagger**——50 行时底部空白
   近 0.8s。入场只留给路由切换。
@@ -306,7 +323,7 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 
 | 文件 | 钉住什么 |
 |---|---|
-| `web/src/typography-contrast.test.ts` | 无 px 字号、前景 ≥4.5:1、边框 ≥3:1 |
+| `web/src/typography-contrast.test.ts` | 无 px 字号、无 10/11px、前景 ≥4.5:1、边框 ≥3:1 |
 | `web/src/display-type-scale.test.ts` | 展示字号容量（含多列网格） |
 | `web/src/distribution-overflow.test.ts` | 200% 字号不横向溢出 |
 | `web/src/hover-transition.test.ts` | 触屏不应用悬停、过渡属性合法 |
@@ -315,5 +332,10 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 | `web/src/reduced-motion.test.ts` | reduced-motion 完整覆盖 |
 | `web/src/index.css.test.ts` | token 块外无裸 hex |
 | `web/src/continuity.test.ts` | 侧栏 sticky、`dvh`、命令面板无假数据 |
+| `web/src/dialog-centering.test.ts` | 弹层 keyframes 不含位移（`translate` 与 `transform` 不叠加） |
+| `web/src/command-palette-selection.test.ts` | 键盘选中项有视觉反馈 |
+| `web/src/data-viz-contrast.test.ts` | chip 边框 ≥3:1、热力图 0/1 次可分辨、分布条对轨道 ≥3:1 |
+| `web/src/motion-touch-consistency.test.ts` | 无冗余 `pointer-coarse`、动效 token 真的被用、无触屏复位块 |
+| `web/src/semantics-consistency.test.ts` | 可访问名不吞正文、移动卡带 user_id、中文旁白、填充与描边同源 |
 
 改完跑 `cd web && npx vitest run`。
