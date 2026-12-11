@@ -3,7 +3,7 @@
  *
  * 重产原因：截图是 12-11 01:36 生成的，早于品牌色收敛（logo 青→蓝→紫 → 单色
  * #3B6FD4）、最小字号提档（10/11px → 12px）、多列网格字号容量修正、integration
- * 卡片清单化。README 里 11 张图全部过期。
+ * 卡片清单化。README 里引用的 10 张图全部过期。
  *
  * 用法：先起 mock dev server，再跑本脚本。
  *   cd web && VITE_USE_MOCK=1 FRONTEND_PORT=7001 npx vite
@@ -76,7 +76,6 @@ const SHOTS = [
       await el.click();
     },
   },
-  { name: "03-tasks-list.png", path: "/tasks", theme: "dark" },
   {
     name: "03-tasks-expanded.png",
     path: "/tasks",
