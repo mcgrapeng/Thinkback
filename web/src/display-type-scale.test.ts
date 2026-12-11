@@ -73,3 +73,69 @@ describe("展示字号不横向溢出（E2）", () => {
     }
   });
 });
+
+/** 按 clamp(下限, vw, 上限) 算出给定视口下的实际字号（px）。 */
+function fontPxAt(selector: string, vw: number): number {
+  const size = fontSizeOf(selector);
+  const min = Number(size.match(/clamp\(\s*([\d.]+)rem/)?.[1]) * 16;
+  const mid = Number(size.match(/clamp\([^,]+,\s*([\d.]+)vw/)?.[1]) / 100 * vw;
+  const max = Number(size.match(/,\s*([\d.]+)rem\s*\)/)?.[1]) * 16;
+  return Math.min(Math.max(min, mid), max);
+}
+
+/**
+ * 多列网格里的展示字号容量（2026-12-12）。
+ *
+ * 上面的单列断言只管「9 字符装得下整行」。但 `.text-display-md` 还用在**多列网格**
+ * 里（总览 System Pulse 的 `grid-cols-2 gap-8`、任务页 KPI 的 `grid-cols-2 gap-6`），
+ * 那里每列只有一半宽度 —— 旧 `12vw` 从没按多列算过容量。
+ *
+ * 实测（08-mobile.png，414 CSS px）：48px 字号下「47/1000」占 191.5px，列宽只有
+ * 175px，尾部吃进 gap-8，与右侧「4.5d」的间距从 32px 被压到 15px。页面不出横向
+ * 滚动条（grid 吸收了），所以是视觉挤压而非溢出 —— 静态扫描发现不了。
+ *
+ * 修法：新增 `.text-display-md-grid`，中间值 7.2vw 按 2 列反推
+ * （font ≤ (vw - 64) / 10.8 ≈ 7.4vw，留裕度取 7.2vw）。md 本身保留 12vw：
+ * 它在记忆页当单列 hero 锚点，那里可用宽度是整行，不该被网格约束。
+ */
+describe("多列网格展示字号不挤压（2026-12-12）", () => {
+  const MOBILE_VIEWPORTS = [320, 360, 375, 390, 414, 430];
+  /** main 的 p-4（两侧各 16px）+ grid gap-8（32px）。gap-6 的任务页更宽裕，gap-8 是紧的那个。 */
+  const columnWidth = (vw: number) => (vw - 32 - 32) / 2;
+
+  it(".text-display-md-grid 存在且用 clamp + vw", () => {
+    const size = fontSizeOf(".text-display-md-grid");
+    expect(size).toMatch(/clamp\(/);
+    expect(size).toMatch(/vw/);
+  });
+
+  it("等宽数字与 line-height: 1 保留", () => {
+    const r = rule(".text-display-md-grid");
+    expect(r).toContain("tabular-nums");
+    expect(r).toMatch(/line-height:\s*1/);
+  });
+
+  it.each(MOBILE_VIEWPORTS)("%ipx 视口下 9 字符（1000/1000）装得进 2 列", (vw) => {
+    const need = widthAt(fontPxAt(".text-display-md-grid", vw), 9);
+    expect(need, `${vw}px: 需 ${need.toFixed(1)}px，列宽 ${columnWidth(vw).toFixed(1)}px`).toBeLessThanOrEqual(
+      columnWidth(vw),
+    );
+  });
+
+  it("旧 md 在同样视口下确实装不下（证明这条断言有区分力）", () => {
+    // 护栏：若哪天把 md 也改成网格容量级，这条会红 —— 那时要先确认记忆页 hero 的
+    // 视觉锚点是否可接受变小，不能静默改掉。
+    const vw = 414;
+    expect(widthAt(fontPxAt(".text-display-md", vw), 9)).toBeGreaterThan(columnWidth(vw));
+  });
+
+  it("768px 以上夹回 48px（桌面视觉锚点不回归）", () => {
+    for (const vw of [768, 1024, 1440]) {
+      expect(fontPxAt(".text-display-md-grid", vw)).toBe(48);
+    }
+  });
+
+  it("md 单列语义不变（记忆页 hero 仍是 12vw）", () => {
+    expect(fontSizeOf(".text-display-md")).toBe("clamp(1.5rem, 12vw, 3rem)");
+  });
+});

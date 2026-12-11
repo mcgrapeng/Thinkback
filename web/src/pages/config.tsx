@@ -127,7 +127,7 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       {copied ? (
         <Check aria-hidden="true" className="size-3 shrink-0 text-success" />
       ) : (
-        <span aria-hidden="true" className="shrink-0 text-foreground-soft text-[0.625rem]">copy</span>
+        <span aria-hidden="true" className="shrink-0 text-foreground-soft text-xs">copy</span>
       )}
     </button>
   );
@@ -272,7 +272,7 @@ export function ConfigPage() {
                                 aria-label={`敏感字段 ${field.name}:值已脱敏,不回明文`}
                                 className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-warning focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
                               >
-                                <span className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-[0.625rem] font-medium text-warning">
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-xs font-medium text-warning">
                                   <Lock aria-hidden="true" className="size-2.5" />
                                   SECRET
                                 </span>

@@ -211,7 +211,7 @@ export function OnboardingDialog() {
                     <p className="text-sm font-semibold text-foreground-intense">{page.title}</p>
                   </div>
                   <p className="text-xs text-foreground-muted leading-relaxed">{page.desc}</p>
-                  <p className="text-[0.6875rem] text-foreground-soft leading-relaxed border-l-2 border-border-warm pl-2">
+                  <p className="text-xs text-foreground-soft leading-relaxed border-l-2 border-border-warm pl-2">
                     {page.tip}
                   </p>
                 </div>
@@ -248,7 +248,7 @@ export function OnboardingDialog() {
                   ["Esc", "关闭弹窗/清除选中"],
                 ].map(([key, desc]) => (
                   <div key={key} className="flex items-center gap-3">
-                    <kbd className="inline-flex min-w-[80px] justify-center rounded-md border border-border bg-background-muted px-2 py-0.5 font-mono text-[0.625rem]">
+                    <kbd className="inline-flex min-w-[80px] justify-center rounded-md border border-border bg-background-muted px-2 py-0.5 font-mono text-xs">
                       {key}
                     </kbd>
                     <span>{desc}</span>

@@ -145,7 +145,7 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
         });
       }}
       // 旧实现只有 26px 高（px-2 py-1 + 10px 字号），远低于 44px 触达指引。
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 font-mono text-[0.625rem] text-foreground-emphasis hover:bg-background-muted transition-colors"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground-emphasis hover:bg-background-muted transition-colors"
       aria-label="复制代码"
     >
       {copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3 text-foreground-soft" />}
@@ -173,16 +173,18 @@ function EndpointTable({
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-background-subtle">
             <tr className="border-b border-border-muted">
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">方法</th>
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">路径</th>
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">说明</th>
+              {/* 表头是中文：uppercase 对汉字无效，tracking-wider 会把汉字拉散
+                  （实测 0.96px）。拉丁表头才用 .label-latin。 */}
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">方法</th>
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">路径</th>
+              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">说明</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((ep) => (
               <tr key={ep.method + ep.path} className="border-b border-border-muted last:border-0">
                 <td className="px-4 py-2.5">
-                  <span className={cn("rounded-md px-2 py-0.5 font-mono text-[0.625rem] font-medium", METHOD_TONE[ep.method])}>
+                  <span className={cn("rounded-md px-2 py-0.5 font-mono text-xs font-medium", METHOD_TONE[ep.method])}>
                     {ep.method}
                   </span>
                 </td>
@@ -240,33 +242,33 @@ export function IntegrationPage() {
         }
       />
 
-      {/* 信任边界 —— 先说清楚「谁能调」 */}
+      {/* 信任边界 —— 先说清楚「谁能调」。
+          不用卡片：三段连续叙述属于同一段内容，卡片边框不传达层级，只增加视觉噪声
+          （DESIGN.md：卡片只在「浮起」表达层级时用）。 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
           <ShieldCheck className="size-4" /> 信任边界
         </h2>
-        <Card className="border-border-muted">
-          <CardContent className="space-y-3 p-4 text-sm leading-relaxed text-foreground-muted">
-            <p>
-              业务端点 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code>{" "}
-              <span className="font-medium text-foreground-emphasis">不做调用方鉴权</span>
-              ：没有 API Key、没有 Scope、没有{" "}
-              <code className="font-mono">X-Tenant-Id</code>。服务假定调用方位于受控内网，
-              <span className="font-medium text-foreground-emphasis">信任边界就是网络边界</span>
-              （k8s NetworkPolicy 默认拒绝 + 服务不对公网暴露）。
-            </p>
-            <p>
-              管理端点 <code className="font-mono text-foreground-emphasis">/admin/api/*</code>{" "}
-              <span className="font-medium text-foreground-emphasis">同样不做调用方鉴权</span>
-              ：没有 Bearer token，也没有 fail-closed 的 503。
-              它能删任意用户全部记忆、触发重建，因此必须由网络边界兜住。
-            </p>
-            <p>
-              v1 公开 API（<code className="font-mono">/v1/memory/*</code>、API Key、Scope、租户头）
-              已下线，本页只描述当前契约，不提供任何写操作。
-            </p>
-          </CardContent>
-        </Card>
+        <div className="space-y-3 text-sm leading-relaxed text-foreground-muted">
+          <p>
+            业务端点 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code>{" "}
+            <span className="font-medium text-foreground-emphasis">不做调用方鉴权</span>
+            ：没有 API Key、没有 Scope、没有{" "}
+            <code className="font-mono">X-Tenant-Id</code>。服务假定调用方位于受控内网，
+            <span className="font-medium text-foreground-emphasis">信任边界就是网络边界</span>
+            （k8s NetworkPolicy 默认拒绝 + 服务不对公网暴露）。
+          </p>
+          <p>
+            管理端点 <code className="font-mono text-foreground-emphasis">/admin/api/*</code>{" "}
+            <span className="font-medium text-foreground-emphasis">同样不做调用方鉴权</span>
+            ：没有 Bearer token，也没有 fail-closed 的 503。
+            它能删任意用户全部记忆、触发重建，因此必须由网络边界兜住。
+          </p>
+          <p>
+            v1 公开 API（<code className="font-mono">/v1/memory/*</code>、API Key、Scope、租户头）
+            已下线，本页只描述当前契约，不提供任何写操作。
+          </p>
+        </div>
       </section>
 
       {/* 协议概览（meta strip，降低视觉权重） */}
@@ -280,7 +282,7 @@ export function IntegrationPage() {
               <item.icon className="size-3.5 shrink-0 text-foreground-emphasis" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="truncate text-xs font-medium text-foreground-intense">{item.title}</p>
-                <p className="truncate text-[0.625rem] text-foreground-muted">{item.desc}</p>
+                <p className="truncate text-xs text-foreground-muted">{item.desc}</p>
               </div>
             </div>
           ))}
@@ -323,79 +325,76 @@ export function IntegrationPage() {
 
       <div className="editorial-rule" />
 
-      {/* 写入语义 */}
+      {/* 写入语义：6 条平级并列的独立条目，用单列 divide-y 清单而不是 2 列卡片。
+          旧实现每张卡里只有一句说明，套 rounded-2xl 边框 + 阴影 —— 那个信息密度下
+          卡片边框不传达层级，只增视觉噪声（DESIGN.md：卡片只在「浮起」表达层级时用）。
+          单列比 2 列更能表达「清单」而非「并列模块」，长文本也好读。 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
           <Zap className="size-4" /> 写入语义与幂等
         </h2>
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">异步写入（默认）</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                <code className="font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
-                返回 <code className="font-mono text-foreground-emphasis">status="accepted"</code>
-                ，L3 抽取在后台执行。轮询{" "}
-                <code className="font-mono text-foreground-emphasis">
-                  {"GET /v2/memory/tasks/{task_id}"}
-                </code>{" "}
-                取终态：completed / failed / dead_letter。
-              </p>
-            </CardContent>
-          </Card>
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">同步写入（memory_l3_write_mode=sync）</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                返回 <code className="font-mono text-foreground-emphasis">status="completed"</code>
-                ，L3 已落盘，无需再轮询任务。其余状态（already_done / running / failed）按响应体
-                <code className="font-mono">status</code> 字段判断。
-              </p>
-            </CardContent>
-          </Card>
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">Idempotency-Key（仅写操作）</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                只对 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code> 的写操作生效，
-                缓存 24h：同 key 同 body 回放上次响应（带{" "}
-                <code className="font-mono">X-Idempotent-Replay</code>），同 key 不同 body → 409。
-                <code className="font-mono text-foreground-emphasis">/v2/memory/recall</code>{" "}
-                是读路径，不进缓存，也不接受幂等键。
-              </p>
-            </CardContent>
-          </Card>
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">擦除后不可重写</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                某轮被 <code className="font-mono text-foreground-emphasis">erase</code>{" "}
-                物理擦除后，重放同一 <code className="font-mono">round_id</code> 会返回 409
-                （TB-1005，round_id conflict）——调用方必须换一个新的{" "}
-                <code className="font-mono">round_id</code>。
-              </p>
-            </CardContent>
-          </Card>
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">限流（429）</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带{" "}
-                <code className="font-mono">Retry-After</code> 头，调用方应退避重试。
-              </p>
-            </CardContent>
-          </Card>
-          <Card className="border-border-muted">
-            <CardContent className="p-4">
-              <p className="section-label mb-2">业务级幂等键 operation_id</p>
-              <p className="text-sm leading-relaxed text-foreground-muted">
-                删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带{" "}
-                <code className="font-mono text-foreground-emphasis">operation_id</code>
-                ，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+        <dl className="divide-y divide-border-muted border-y border-border-muted">
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">异步写入（默认）</dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              <code className="font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
+              返回 <code className="font-mono text-foreground-emphasis">status="accepted"</code>
+              ，L3 抽取在后台执行。轮询{" "}
+              <code className="font-mono text-foreground-emphasis">
+                {"GET /v2/memory/tasks/{task_id}"}
+              </code>{" "}
+              取终态：completed / failed / dead_letter。
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+              同步写入（memory_l3_write_mode=sync）
+            </dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              返回 <code className="font-mono text-foreground-emphasis">status="completed"</code>
+              ，L3 已落盘，无需再轮询任务。其余状态（already_done / running / failed）按响应体
+              <code className="font-mono">status</code> 字段判断。
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+              Idempotency-Key（仅写操作）
+            </dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              只对 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code> 的写操作生效，
+              缓存 24h：同 key 同 body 回放上次响应（带{" "}
+              <code className="font-mono">X-Idempotent-Replay</code>），同 key 不同 body → 409。
+              <code className="font-mono text-foreground-emphasis">/v2/memory/recall</code>{" "}
+              是读路径，不进缓存，也不接受幂等键。
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">擦除后不可重写</dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              某轮被 <code className="font-mono text-foreground-emphasis">erase</code>{" "}
+              物理擦除后，重放同一 <code className="font-mono">round_id</code> 会返回 409
+              （TB-1005，round_id conflict）——调用方必须换一个新的{" "}
+              <code className="font-mono">round_id</code>。
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">限流（429）</dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带{" "}
+              <code className="font-mono">Retry-After</code> 头，调用方应退避重试。
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+              业务级幂等键 operation_id
+            </dt>
+            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+              删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带{" "}
+              <code className="font-mono text-foreground-emphasis">operation_id</code>
+              ，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。
+            </dd>
+          </div>
+        </dl>
       </section>
 
       <div className="editorial-rule" />
@@ -431,9 +430,9 @@ export function IntegrationPage() {
               <caption className="sr-only">标准化错误码：错误码 / HTTP 状态 / 语义</caption>
               <thead className="bg-background-subtle">
                 <tr className="border-b border-border-muted">
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">错误码</th>
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">HTTP</th>
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-foreground-muted">语义</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">错误码</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium label-latin text-foreground-muted">HTTP</th>
+                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">语义</th>
                 </tr>
               </thead>
               <tbody>

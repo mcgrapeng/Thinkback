@@ -32,7 +32,7 @@ export function MemoryCompareSheet({
                 const other = idx === 0 ? items[1] : items[0];
                 return (
                   <div key={idx} className="rounded-2xl border border-border p-4 space-y-3">
-                    <p className="section-label text-[0.625rem]">
+                    <p className="section-label">
                       {idx === 0 ? "LEFT" : "RIGHT"} · {item.memory_id.slice(-6)}
                     </p>
                     <p className="text-sm leading-relaxed text-foreground-intense">
