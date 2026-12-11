@@ -1,0 +1,319 @@
+# Design System: Thinkback 治理台
+
+本文是 Thinkback 界面设计的单一事实来源。改颜色、字号、圆角、动效之前先读这里，
+改完同步更新这里。实现在 `web/src/index.css`（token 与工具类）与
+`web/src/components/ui/*`（组件）。
+
+历史决策见 `docs/specs/2026-10-08-thinkback-editorial-premium-design.md`。
+那份 spec 已与实现漂移（`max-w`、`.section-label` 字距），**以本文为准**。
+
+---
+
+## 1. Visual Theme & Atmosphere
+
+暖白纸面上的运维仪器。底色是暖调纸面而非冷灰，卡片是纯白浮在暖底上，阴影带暖棕
+色调；彩色只承担状态语义，主操作色是黑白。数字用等宽字体做视觉锚点，一个页面只有
+一个最大数字。
+
+- **Density 6（Daily App 偏密）** — 运维台要看数字，但每页保留一个大数字锚点与呼吸区。
+- **Variance 4（轻度不对称）** — 侧栏 + 主区固定骨架；Hero 左对齐，KPI 网格等分。
+  不做杂志式错位，运维界面要可预期。
+- **Motion 4（克制）** — 入场 cascade、悬停上浮、路由淡入淡出。不用弹簧物理，
+  不做常驻循环动画（只有倒计时最后 3s 与 fetch 进度条在动）。
+
+一句话：**纸面的温度，仪器的克制**。
+
+## 2. Color Palette & Roles
+
+### 中性底色（暖调）
+
+| Token | Light | Dark | 角色 |
+|---|---|---|---|
+| `--background` | `#fdfcf8` | `#030712` | 主背景 |
+| `--background-subtle` | `#f8f6f0` | `#0a0d18` | 侧栏、卡片内分区 |
+| `--background-muted` | `#f5f2ec` | `#101828` | 悬停底、代码块底 |
+| `--background-strong` | `#ebe7df` | `#1e2939` | 分隔线、骨架 |
+| `--card` | `#ffffff` | `#0a0d18` | 卡片与容器 |
+
+### 前景五档
+
+| Token | Light | Dark | 角色 |
+|---|---|---|---|
+| `--foreground-intense` | `#101828` | `#ffffff` | 标题、关键数字 |
+| `--foreground-emphasis` | `#1e2939` | `#f3f4f6` | 强调正文 |
+| `--foreground` | `#364153` | `#d0d5dd` | 正文 |
+| `--foreground-muted` | `#5f6775` | `#99a1af` | 次要文字、描述 |
+| `--foreground-soft` | `#656c7b` | `#7a8394` | 元数据、最弱一级 |
+
+五档对主底均 ≥4.5:1（`web/src/typography-contrast.test.ts` 钉住）。
+
+### 边框四档（职责分离）
+
+| Token | Light | Dark | 角色 |
+|---|---|---|---|
+| `--border-muted` | `#f5f2ec` | `#101828` | 列表内分隔线 |
+| `--border` | `#ebe7df` | `#1e2939` | 层级分隔（允许浅） |
+| `--border-strong` | `#8f8773` | `#7b8494` | **可交互部件边界**（≥3:1） |
+| `--input` | `#7b8494` | `#6a7282` | 表单边框（≥3:1） |
+
+`--border` 负责层级分隔所以允许浅；凡是「可点的东西」的边界必须用
+`--border-strong` / `--input`，WCAG 1.4.11 要求 ≥3:1。
+
+### 主色与品牌色
+
+| Token | 值 | 角色 |
+|---|---|---|
+| `--primary` | `#101828` / `#f3f4f6` | 主按钮、active 指示条（黑白） |
+| `--brand` | `#3b6fd4` | **唯一品牌色**，只用于 logo 图形 |
+
+`--brand` 的约束：
+
+- 饱和度 64%，色相 220，落在语义色空档（error 4° / warning 17° / success 155° /
+  info 202° / violet 252°）
+- 五个面上对比度均 ≥3:1，最紧的是暗色侧栏 4.07:1
+- **单值跨主题共用**——品牌色不随主题变色。`:root` 和 `.dark` 里都要声明
+  （Tailwind v4 会把 `.dark` 里的同名变量编译成独立规则，漏改一处会静默不一致）
+- 改色时三处同步：`web/src/index.css`、`web/index.html`（favicon + apple-touch-icon）、
+  `assets/*.svg`（hero / social-preview / architecture / roadmap）
+
+### 状态色六档 × 三用途
+
+每个状态色三档，分工固定：
+
+- **默认**（`--success` 等）= 徽章文字 / 正文文字色，对底 ≥4.5:1
+- **`-soft`** = 徽章底色，同色相低透明度
+- **`-strong`** = 条形 / 圆点等**非文字**图形
+
+| 状态 | Light 文字 | Light strong | Dark 文字 | Dark strong |
+|---|---|---|---|---|
+| success | `#067647` | `#00bb7f` | `#30cf9a` | `#00bb7f` |
+| error | `#c2261b` | `#fb2c36` | `#ff8a80` | `#ff6568` |
+| info | `#006fae` | `#00a5ef` | `#6ecbff` | `#00bcfe` |
+| warning | `#b83c0a` | `#fe6e00` | `#ff9350` | `#ff8524` |
+| neutral | `#364153` | `#98a2b3` | `#99a1af` | `#99a1af` |
+| violet | `#5b4a9e` | `#6a5cae` | `#a79bd6` | `#ada2da` |
+
+**violet 是有意的语义色**：死信（dead_letter）区别于失败（failed），所以保留色相，
+但饱和度压到 34–43%（旧值 100%）。文案里 dead_letter 永远带「死信」文字标签，
+不只靠颜色区分。
+
+### 禁止
+
+- 纯黑 `#000000`（用 `#101828` / `#030712`）
+- 霓虹 / 外发光阴影
+- 饱和度 >80% 的强调色
+- 青→蓝→紫渐变（原品牌三色，2026-12-12 收敛为单色）
+- 任何随主题变色的品牌色
+
+## 3. Typography Rules
+
+- **Body:** Geist Sans — 15px（`0.9375rem`）/ 行高 1.6，标题与正文最大宽度 65ch
+- **Display:** Geist Mono — 数字锚点，`tabular-nums`，字距收紧
+- **Mono:** Geist Mono — 代码、时间戳、ID、全部数字
+
+Geist Sans + Geist Mono 配对。**不用 Inter，不用任何衬线字体**（dashboard 禁 serif）。
+
+中文回退链：`-apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI"`。
+
+### 展示字号（等宽数字锚点）
+
+| 类 | 字号 | 用途 |
+|---|---|---|
+| `.text-display-xl` | `clamp(3rem, 12vw, 6rem)` | 页面唯一最大数字（总览 Hero） |
+| `.text-display-lg` | `clamp(2.25rem, 12vw, 4.5rem)` | 预留 |
+| `.text-display-md` | `clamp(1.5rem, 12vw, 3rem)` | **单列** Hero（记忆页总数） |
+| `.text-display-md-grid` | `clamp(1.4375rem, 7.2vw, 3rem)` | **多列网格**里的数字 |
+
+`md` 与 `md-grid` 分开是因为容量约束不同：单列可用整行宽度，2 列网格每列只有一半。
+`12vw` 只按单列算过容量，414px 下 48px 字号的 9 字符（`1000/1000`）要 259px 而 2 列
+只有 175px——实测尾部吃进 `gap-8`，与右邻间距从 32px 压到 15px。`7.2vw` 按 2 列
+反推（font ≤ (vw−64)/10.8 ≈ 7.4vw，留裕度）。
+
+768px 以上两者都夹回 48px，桌面视觉锚点一致。`web/src/display-type-scale.test.ts`
+钉住容量、tabular-nums 与 line-height。
+
+**新增展示字号类时必须登记进 `web/src/lib/utils.ts` 的 twMerge `font-size` 组**，否则它与
+`text-error` / `text-foreground-intense` 出现在同一个 `cn()` 里会被当颜色类删掉。
+
+### 字距与大小写
+
+- **默认不加字距、不加 `uppercase`**。中英混排标签（「INDEXED MEMORIES · 索引记忆总数」）
+  加 `letter-spacing: .08em` 后中文被拉散，字形松垮。
+- 需要拉丁风格时显式加 `.label-latin`（仅纯英文标签：STATUS / RUNNING / UPTIME / HTTP）。
+- 负字距只用于纯拉丁标题与等宽数字，不用于中文标题。
+
+### 最小字号
+
+**最小 12px（`text-xs`）**，包括元数据标签、键帽、徽章内字形。不得出现
+`text-[0.625rem]`（10px）/ `text-[0.6875rem]`（11px）。
+
+一律用 rem 不用 px——WCAG 1.4.4 要求文字能随根字号放大，px 值在 200% 根字号下不放大。
+
+### 自定义工具类与 Tailwind 内置类的顺序陷阱
+
+`.section-label`（`@layer utilities`）在产物里排在 `text-*` 内置类**之后**，同特异性下
+后者胜。所以 `className="section-label text-[0.625rem]"` 实际渲染 12px，小字类被静默
+吃掉——写了等于没写。**要在 `section-label` 上改字号，不能叠 `text-*`**，得改
+`.section-label` 本身或换用不冲突的类。
+
+新增 `@layer utilities` 自定义类时先确认它与内置类的产物顺序，别假设「后写的赢」。
+
+### 死代码
+
+`web/src/components/ui/table.tsx` 曾整个文件无人 import（6 个导出全未使用），已于
+2026-12-12 删除。若将来需要表格组件，`TableHead` 不要照旧实现带 `uppercase
+tracking-wider`——那是中文不安全的写法（见上方「字距与大小写」）。
+
+## 4. Component Stylings
+
+**Buttons** — `rounded-xl`（12px）。flat，无外发光。悬停 `-translate-y-px` + 阴影
+加深，按压 `active:scale-[0.98]`。过渡属性必须逐个列名（`translate, scale, transform,
+color, background-color, border-color, box-shadow, opacity`）——`transition-colors`
+漏掉 `translate`/`scale`，上浮与按压会瞬切。尺寸 `default` 40px / `sm` 32px /
+`icon` 44px，触达下限一律 44px：各变体无条件写 `min-h-11`（`min-height` 压过
+`height`，所以桌面鼠标设备也是 44px）。不用 `pointer-coarse:` 变体——它与无条件
+`min-h-11` 同值，对同一属性写同一个数，零作用；也不靠宽度断点（820px 触屏平板上
+`sm:` 已生效，会回落成 32px）。
+
+**Cards** — `default`: `rounded-2xl` + `shadow-xs`；`elevated`: `rounded-3xl` +
+`shadow-md`。卡片只在「浮起」表达层级时用；高密度列表用 `divide-y` + `border-top`
+分隔线，不用卡片。**静态卡片不对指针有反应**（无 hover 阴影变化）——悬停暗示可点，
+不可点的卡片做悬停反馈是误导。
+
+判断「该不该用卡片」看卡片里装的是什么：
+
+| 卡片内容 | 用不用卡片 |
+|---|---|
+| 表格（需圆角收口 + 溢出裁剪） | 用，`overflow-hidden p-0` |
+| 代码块（深色 `pre` 需要容器边界） | 用 |
+| 连续多段叙述 | 不用，直接跟在 `h2` 下 |
+| 「标签 + 一句说明」重复多条 | 不用，改单列 `divide-y` 清单 |
+
+第四种最容易踩：`section-label` + 一段文字套上 `rounded-2xl` 边框 + 阴影，那个信息
+密度下边框不传达层级，只增视觉噪声。`web/src/pages/integration.tsx` 的「写入语义」
+6 条已从 2 列
+卡片改为单列 `<dl>` + `divide-y`（2026-12-12），标签列 `sm:w-56` 固定宽、说明在右，
+移动端堆叠。
+
+**Inputs** — `rounded-xl`，label 在上、error 在下，无浮动 label。边框 `--input`
+（≥3:1），聚焦时 `outline: 2px` + 3px 暖色光晕。
+
+**Loaders** — 骨架屏（`Skeleton` shimmer / `SkeletonLines`），尺寸匹配真实布局。
+**不用圆形 spinner**。按钮 pending 态也用小骨架块，不用 `Loader2`。
+
+**Empty / Error States** — `EmptyState` 组件：图标环 + 标题（`h2`）+ 描述 +
+可选操作。不用「暂无数据」一行灰字。错误态保留旧数据时用顶部条幅说明「下面是上一次
+成功的数据」，不整页换成错误页。
+
+**Badges** — `rounded-md`，`soft` 底 + 语义文字色，无边框。状态永远带文字，不只靠
+颜色（WCAG 4.1.1 / 1.4.1）。
+
+**Sheets** — 桌面 480px（对比 720px），`rounded-l-3xl` 不顶边，`p-8`。入场 280ms /
+出场 200ms。
+
+## 5. Layout Principles
+
+- 骨架：桌面 `sticky` 侧栏 256px + 主区 `max-w-[1400px]`；移动端 sticky 顶栏 57px
+  + Sheet 抽屉。视口高度一律用 `100dvh`，**不用 `h-screen` / `min-h-screen`**
+  （iOS Safari 地址栏伸缩时 vh 不变，侧栏底部控件被推出屏幕）。
+- 页面内边距 `p-4 md:p-6 lg:p-8`，页面根容器 `space-y-6`，区块间距 `space-y-6`，
+  editorial 分隔线 `.editorial-rule`。
+- CSS Grid 优先，不用 `calc()` 百分比凑宽度。
+- **元素不重叠**，每个元素占独立空间区（时间轴圆点、抽屉、选中条各自成层）。
+- Hero 左对齐，不做居中三卡。3 列网格必须用 `col-span` 打破均分（3+1 或 1+2）。
+- 移动端单列折叠，无横向滚动。展示字号用 `clamp()` 保证 320px 起装得下 9 字符数字。
+
+## 6. Motion & Interaction
+
+不用弹簧物理。dashboard 场景用三档时长 + 两条缓动，exits 比 entrances 短。
+
+| Token | 值 |
+|---|---|
+| `--duration-fast` | 150ms |
+| `--duration-base` | 200ms |
+| `--duration-slow` | 280ms |
+| `--ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` |
+| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` |
+| `--ease-in-out` | `cubic-bezier(0.4, 0, 0.2, 1)` |
+
+- **入场 cascade**：`animate-editorial-fade-up`（640ms），区块 delay 递增
+  80 / 200 / 250 / 550 / 600 / 650ms。**长列表不做逐行 stagger**——50 行时底部空白
+  近 0.8s。入场只留给路由切换。
+- **路由过渡**：View Transitions API，old 180ms / new 280ms 淡入淡出。
+- **悬停**：只在真悬停设备生效。工具类靠 Tailwind v4.3.3 内置 hover 变体自带的
+  `(hover: hover)` 守卫（实测 11 条 `hover:` 工具类全在 media 块内、裸露 0 条）；
+  自写规则（`.row-hover-warm:hover`）显式包 `@media (hover: hover)`。
+  **不要**在文件末尾加 `@media (hover: none) { *:hover { ... } }` 复位块：未分层 CSS
+  胜过所有 `@layer`，而 `:hover` 与工具类同特异性 —— 它只能靠源码顺序取胜，于是
+  把常驻声明一并抹掉（对话框 `shadow-lg`、链接的常驻 `underline`、
+  `-translate-x/y-1/2` 居中，实测均变 `none`）。也不要改成
+  `@custom-variant hover (@media ...)`（v4.3.3 不支持在 custom-variant 选择器里嵌
+  `@media`，实测 hover 规则数归零）。
+- **常驻循环**：只有倒计时最后 3s（`animate-pulse-soft`）与 fetch 进度条
+  （`fetch-bar`）。其余静止。
+- **性能**：只动 `transform` / `opacity`。
+- **reduced-motion**：`animation-duration` / `animation-delay` /
+  `animation-iteration-count` / `transition-*` 全部压到近零，**并显式关掉
+  `::view-transition-*`**（`*` 选择器盖不到这些伪元素）。
+- 焦点环全局 `2px solid var(--ring)` + `outline-offset: 2px`；`<main>` 是编程式焦点
+  目标，不显示焦点环。
+
+## 7. Anti-Patterns (Banned)
+
+**颜色**
+- 纯黑 `#000000`
+- 霓虹 / 外发光 / 饱和度 >80% 的强调色
+- 青→蓝→紫渐变（原品牌三色）
+- 随主题变色的品牌色
+- 冷灰（`#f3f4f6` / `#98a2b3` / `#7b8494`）压在暖底上混用——新 token 一律取暖调
+
+**字体**
+- Inter
+- 任何衬线字体（dashboard / 软件界面禁用）
+- 中文标签加 `uppercase` / `letter-spacing`
+- 硬编码 px 字号（必须 rem）
+
+**组件**
+- 圆形 spinner（`Loader2 animate-spin` 等）
+- 静态卡片的悬停阴影变化
+- 「暂无数据」一行灰字当空状态
+- 状态只靠颜色区分（必须带文字）
+- 圆形/方形 loading 指示器以外的通用 spinner
+
+**布局**
+- 居中 Hero + 3 张等分卡片
+- 3 列完全均分的特性行
+- `h-screen` / `min-h-screen`
+- 元素重叠、绝对定位堆叠
+- 移动端横向滚动
+
+**文案**
+- AI 陈词：赋能、无缝、下一代、极致、Elevate、Seamless、Unleash、Next-Gen
+- 填充 UI 文案：「Scroll to explore」「Swipe down」「了解更多」、滚动箭头、弹跳箭头
+- 通用假名：John Doe、Acme、Nexus
+- 假圆整数字：99.99%、50%
+
+**其它**
+- emoji（勾选框用 `☑`/`☐` 文本字形是允许的，它带 `aria-hidden`）
+- 自定义鼠标光标
+- 失效的图片链接
+
+---
+
+## 回归护栏
+
+设计约束由测试钉住，改 token / 组件时先看这些文件：
+
+| 文件 | 钉住什么 |
+|---|---|
+| `web/src/typography-contrast.test.ts` | 无 px 字号、前景 ≥4.5:1、边框 ≥3:1 |
+| `web/src/display-type-scale.test.ts` | 展示字号容量（含多列网格） |
+| `web/src/distribution-overflow.test.ts` | 200% 字号不横向溢出 |
+| `web/src/hover-transition.test.ts` | 触屏不应用悬停、过渡属性合法 |
+| `web/src/touch-targets.test.ts` | 44px 触达、hover 在 `(hover: hover)` 内 |
+| `web/src/a11y-semantics.test.ts` | 标题层级、role、aria-live |
+| `web/src/reduced-motion.test.ts` | reduced-motion 完整覆盖 |
+| `web/src/index.css.test.ts` | token 块外无裸 hex |
+| `web/src/continuity.test.ts` | 侧栏 sticky、`dvh`、命令面板无假数据 |
+
+改完跑 `cd web && npx vitest run`。
