@@ -198,7 +198,7 @@ export function GovernPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="GOVERN · 治理操作台"
+        title="治理操作"
         description="危险区 · 所有操作记录审计 · 不可逆操作要求复述确认"
       />
 
@@ -207,7 +207,7 @@ export function GovernPage() {
           <ShieldAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div>
             <p className="text-sm font-medium text-foreground-intense">移动端仅可查看</p>
-            <p className="mt-0.5 text-xs text-foreground-muted">治理操作请在桌面端执行</p>
+            <p className="mt-0.5 text-body text-foreground-muted">治理操作请在桌面端执行</p>
           </div>
         </div>
       ) : null}
@@ -364,7 +364,7 @@ export function GovernPage() {
             </FormField>
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
-            <p className="text-xs text-foreground-muted">
+            <p className="text-body text-foreground-muted">
               执行后进入后台任务队列,结果可在任务监控页跟踪。
             </p>
             <Button
@@ -478,7 +478,7 @@ export function GovernPage() {
             </FormField>
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
-            <p className="text-xs text-foreground-muted">
+            <p className="text-body text-foreground-muted">
               执行后进入后台任务队列,结果可在任务监控页跟踪。
             </p>
             <Button
@@ -602,7 +602,7 @@ export function GovernPage() {
             </FormField>
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
-            <p className="text-xs text-foreground-muted">
+            <p className="text-body text-foreground-muted">
               重建耗时与用户记忆量成正比,结果可在任务监控页跟踪。
             </p>
             <Button

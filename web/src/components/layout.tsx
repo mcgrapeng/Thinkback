@@ -71,7 +71,7 @@ function useDarkMode() {
   return { dark, toggle: () => setDark((value) => !value) };
 }
 
-function BrandMark({ compact = false }: { compact?: boolean }) {
+function BrandMark() {
   return (
     <div className="flex items-center gap-2.5">
       <svg
@@ -96,10 +96,7 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
         <circle cx="12" cy="18" r="1.3" className="fill-background-subtle" />
       </svg>
       <p
-        className={cn(
-          "text-sm font-semibold text-foreground-intense",
-          compact && "text-[0.8125rem]",
-        )}
+        className="text-sm font-semibold text-foreground-intense"
       >
         Thinkback
         <span className="font-normal text-foreground-muted"> · 治理台</span>
@@ -126,6 +123,7 @@ function NavLink({
   return (
     <AppLink
       to={to}
+      transition={false}
       aria-current={active ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
@@ -229,7 +227,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               <Menu aria-hidden="true" />
             </Button>
-            <BrandMark compact />
+            <BrandMark />
           </div>
           <ThemeButton dark={dark} toggle={toggle} />
         </header>

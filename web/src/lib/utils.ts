@@ -19,7 +19,11 @@ import { extendTailwindMerge } from "tailwind-merge";
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      "font-size": [{ text: ["display-xl", "display-lg", "display-md", "display-md-grid"] }],
+      // `body` 是 index.css @theme 里的 --text-body（15px 正文），同属字号组：
+      // 不登记的话 `cn("text-body text-foreground-muted")` 会把 text-body 当颜色删掉。
+      "font-size": [
+        { text: ["display-xl", "display-lg", "display-md", "display-md-grid", "body"] },
+      ],
     },
   },
 });

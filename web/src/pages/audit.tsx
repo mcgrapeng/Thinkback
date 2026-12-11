@@ -112,12 +112,16 @@ function TimelineNode({
       </div>
       {/* 中心:圆点 + 竖线 */}
       <div className="relative flex flex-col items-center">
+        {/* 圆点用 bg-neutral 而非 bg-neutral-strong：亮色 --neutral-strong (#98a2b3)
+            对卡面实测 2.51:1，低于 WCAG 1.4.11 的 3:1；--neutral (#364153) 对卡面
+            10.30:1。暗色下 --neutral 是 #99a1af，同样达标。distribution-bars.tsx
+            对分布条做过同样修正（条对轨道 2.09:1），时间轴圆点当时漏了。 */}
         <span
           className={cn(
             "z-10 mt-1.5 size-3 rounded-full ring-4 ring-background",
             tone === "error" && "bg-error",
             tone === "info" && "bg-info",
-            tone === "neutral" && "bg-neutral-strong",
+            tone === "neutral" && "bg-neutral",
           )}
         />
         {isLast ? null : (
@@ -134,16 +138,20 @@ function TimelineNode({
           <Badge variant={tone as "error" | "info" | "neutral"}>
               {label}
             </Badge>
-            <span className="text-xs text-foreground-muted">
+            {/* 说明性文字升正文 15px；时间戳 / 徽章 / 代码块保留 12px。 */}
+            <span className="text-body text-foreground-muted">
               由 <span className="max-w-[16ch] truncate font-mono text-foreground-emphasis" title={operator}>{operator}</span> 执行
             </span>
             <span className="ml-auto">
               <FieldHint text="审计日志是只读留痕,所有治理操作都会自动记录到这里,不可篡改。" />
             </span>
           </div>
+          {/* min-h-11：复制目标是排查问题的高频操作，旧实现 `block` 无高度声明，
+              实测 962×20px（390 视口 200×20px），远低于 44px 触达下限。Button 组件
+              的 min-h-11 只覆盖走组件的按钮，这个自写按钮不在其内。 */}
           <button
             type="button"
-            className="block w-full truncate text-left font-mono text-sm text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            className="flex min-h-11 w-full items-center truncate text-left font-mono text-sm text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             title={`${target}（点击复制）`}
             aria-label={`复制目标 ID ${target}`}
             onClick={() => {
@@ -157,7 +165,7 @@ function TimelineNode({
           </button>
           {Object.keys(detail).length > 0 ? (
             <details className="mt-2 group">
-              <summary className="cursor-pointer text-xs text-foreground-muted hover:text-foreground-emphasis select-none">
+              <summary className="cursor-pointer text-body text-foreground-muted hover:text-foreground-emphasis select-none">
                 详情 <span className="text-foreground-soft">({Object.keys(detail).length} 字段)</span>
               </summary>
               <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-xs text-foreground-emphasis">
@@ -199,7 +207,7 @@ export function AuditPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="AUDIT · 审计日志"
+        title="审计日志"
         description="治理台操作留痕 · 只读不可篡改"
         actions={
           <div className="flex items-center gap-3">

@@ -224,3 +224,38 @@ describe("F15 FAILED 指标的语义色自洽", () => {
     expect(OVERVIEW).toMatch(/tone:\s*"neutral" as const/);
   });
 });
+
+describe("H1 与侧栏导航同名（F16）", () => {
+  const LAYOUT = src("src/components/layout.tsx");
+
+  /** 侧栏里每条导航的 to / label。 */
+  const navItems = [...LAYOUT.matchAll(/\{\s*to:\s*"([^"]+)",\s*label:\s*"([^"]+)"/g)].map(
+    ([, to, label]) => ({ to: to!, label: label! }),
+  );
+
+  it("侧栏解析出 7 条导航", () => {
+    expect(navItems).toHaveLength(7);
+  });
+
+  it("每个页面的 PageHeader title 等于对应侧栏 label", () => {
+    for (const { to, label } of navItems) {
+      const file = to === "/" ? "src/pages/overview.tsx" : `src/pages${to}.tsx`;
+      const source = src(file);
+      const titles = [...source.matchAll(/<PageHeader[\s\S]{0,80}?title="([^"]+)"/g)].map(([, t]) => t!);
+      expect(titles.length, `${file} 找不到 PageHeader title`).toBeGreaterThan(0);
+      for (const title of titles) {
+        expect(title, `${file} 的 H1 应与侧栏「${label}」同名`).toBe(label);
+      }
+    }
+  });
+
+  it("H1 不带拉丁大写前缀（36px 下拉丁字母视觉重量压过汉字）", () => {
+    for (const { to } of navItems) {
+      const file = to === "/" ? "src/pages/overview.tsx" : `src/pages${to}.tsx`;
+      const titles = [...src(file).matchAll(/<PageHeader[\s\S]{0,80}?title="([^"]+)"/g)].map(([, t]) => t!);
+      for (const title of titles) {
+        expect(title, `${file} 的 H1 不应有拉丁前缀`).not.toMatch(/[A-Z]{2,}/);
+      }
+    }
+  });
+});
