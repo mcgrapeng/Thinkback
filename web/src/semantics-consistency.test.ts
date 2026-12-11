@@ -259,3 +259,60 @@ describe("H1 与侧栏导航同名（F16）", () => {
     }
   });
 });
+
+describe("document.title 与侧栏 label 同名（F17）", () => {
+  const LAYOUT = src("src/components/layout.tsx");
+  const navItems = [...LAYOUT.matchAll(/\{\s*to:\s*"([^"]+)",\s*label:\s*"([^"]+)"/g)].map(
+    ([, to, label]) => ({ to: to!, label: label! }),
+  );
+
+  it("每页 useDocumentTitle 的入参等于侧栏 label", () => {
+    for (const { to, label } of navItems) {
+      const file = to === "/" ? "src/pages/overview.tsx" : `src/pages${to}.tsx`;
+      const source = src(file);
+      const titles = [...source.matchAll(/useDocumentTitle\("([^"]+)"\)/g)].map(([, t]) => t!);
+      expect(titles.length, `${file} 找不到 useDocumentTitle`).toBeGreaterThan(0);
+      for (const title of titles) {
+        // 实测漂移：H1 改「治理操作」后 govern.tsx 仍写「治理操作台」，浏览器标签与
+        // 页内标题叫同一个页面两个名字。
+        expect(title, `${file} 的 document.title 应与侧栏「${label}」同名`).toBe(label);
+      }
+    }
+  });
+});
+
+describe("Radix 弹层都有 aria-modal（F18）", () => {
+  it("sheet / dialog 的 Content 都设 aria-modal=\"true\"", () => {
+    // Radix 1.1.23 的 Content 只设 role="dialog" / aria-labelledby / data-state，不设
+    // aria-modal（实测 alertdialog / sheet / dialog 三处都为 null）；不设它时读屏不知道
+    // 「模态」语义，加上背景 #root 未被 hideOthers 遮蔽（实测 rootAriaHidden=null），
+    // 读屏会读穿到弹层后面。手写的 onboarding-dialog.tsx 显式写了，Radix 三处补齐。
+    for (const file of ["src/components/ui/sheet.tsx", "src/components/ui/dialog.tsx"]) {
+      expect(src(file), `${file} 缺 aria-modal`).toContain('aria-modal="true"');
+    }
+  });
+
+  it("AlertDialog 自己的 Content 也带 aria-modal", () => {
+    // alert-dialog.tsx 用 AlertDialogPrimitive.Content（不是 DialogContent 包装），
+    // 必须自己设。它是不可逆删除的确认弹层，读屏不能读穿背景。
+    expect(src("src/components/ui/alert-dialog.tsx")).toContain('aria-modal="true"');
+  });
+});
+
+describe("FormField 有 error 槽（F19）", () => {
+  const GOVERN_PARTS = src("src/components/govern-parts.tsx");
+
+  it("FormField 接受 error 并渲染在控件下方", () => {
+    // DESIGN.md：「Inputs — label 在上、error 在下」。旧实现只有 hint，复述确认填错时
+    // 实测 aria-invalid=null、无错误文案、submit 无 title —— 用户不知道为什么点不动。
+    expect(GOVERN_PARTS).toContain("error?: string");
+    expect(GOVERN_PARTS).toMatch(/<p\s+id=\{`\$\{htmlFor\}-error`\}/);
+    expect(GOVERN_PARTS).toContain('role="alert"');
+  });
+
+  it("错误态接 aria-invalid 与 aria-describedby", () => {
+    // 由 pages/govern.tsx 的调用方接线。
+    expect(src("src/pages/govern.tsx")).toMatch(/aria-invalid=\{mismatch/);
+    expect(src("src/pages/govern.tsx")).toMatch(/aria-describedby=\{mismatch \? "del-confirm-error"/);
+  });
+});

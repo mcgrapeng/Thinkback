@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix the "confirm user ID" field on the irreversible user-wide delete silently refusing
+  input. Typing a non-matching confirmation only disabled the submit button with no
+  `aria-invalid`, no error text and no `title` on the button — measured all three
+  absent while the user had no way to learn why the button was dead. `FormField` now
+  has an `error` slot that renders a `role="alert"` message under the control and wires
+  `aria-invalid` / `aria-describedby` to it.
+- Add `aria-modal="true"` to the Radix modal surfaces (`dialog`, `alert-dialog`,
+  `sheet`). Radix 1.1.23's Content only sets `role="dialog"` / `aria-labelledby` /
+  `data-state` — measured `aria-modal` as null on all three — and the background
+  `#root` is not `aria-hidden` while a modal is open (measured `rootAriaHidden: null`),
+  so screen readers could read through to the content behind. The hand-rolled onboarding
+  dialog already had it; the three Radix wrappers now match.
+- Align the govern page's `document.title` with its H1 and sidebar label. Renaming the
+  H1 to「治理操作」left `useDocumentTitle("治理操作台")` behind, so the browser tab and
+  the in-page heading named the same page two different things.
+
 - Fix the overview distribution grid's `col-span` never applying. `sm:col-span-2
   xl:col-span-3` was passed to `DistributionBars`, which put it on the inner `<Card>`,
   but the grid item was an unclassed wrapper `<div>` — measured `card.gridColumn="span
@@ -60,10 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Regression guards for the H1/sidebar naming contract and for timeline dots not
-  reverting to `bg-neutral-strong` (the existing guard asserted the opposite; its
-  premise was falsified by the measurement above and it now pins the govern card border
-  instead).
+- Regression guards for the H1/sidebar naming contract (and the matching
+  `document.title` contract), for timeline dots not reverting to `bg-neutral-strong`,
+  for `aria-modal` on all three Radix modal wrappers, and for `FormField`'s error slot.
+  The existing `bg-neutral-strong` guard asserted the opposite; its premise was
+  falsified by the measurement above and it now pins the govern card border instead.
 
 ## [0.1.2] - 2026-12-11
 

@@ -35,8 +35,14 @@ const SheetContent = React.forwardRef<
     {/* 旧实现定义了 SheetOverlay 但从未渲染：实测打开详情抽屉 / 移动导航时
         scrims=[]，面板直接浮在内容上，没有遮罩。 */}
     <SheetOverlay />
+    {/* aria-modal：Radix 1.1.23 的 Content 只设 role="dialog" / aria-labelledby /
+        data-state，不设 aria-modal（实测 alertdialog / sheet / dialog 三处都为 null）。
+        不设它时读屏不知道「模态」语义，加上背景 #root 未被 hideOthers 遮蔽
+        （实测 rootAriaHidden=null），读屏会读穿到抽屉后面的内容。
+        手写的 onboarding-dialog.tsx 显式写了 aria-modal="true"，这里补齐使全站弹层一致。 */}
     <SheetPrimitive.Content
       ref={ref}
+      aria-modal="true"
       className={cn(
         "sheet-panel fixed z-50 flex flex-col gap-4 bg-background shadow-lg",
         side === "right" &&

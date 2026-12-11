@@ -181,9 +181,12 @@ Geist Sans + Geist Mono 配对。**不用 Inter，不用任何衬线字体**（d
 只有总览是纯中文 —— 36px 下拉丁字母视觉重量明显大于汉字，标题读起来「英文在喊、
 中文在跟」，而同一条导航在侧栏里并没有英文前缀。
 
-`web/src/semantics-consistency.test.ts` 钉住「H1 等于对应侧栏 label」且「无 `[A-Z]{2,}`
-前缀」。英文术语留给 `.section-label`（如 `ACTIVE MEMORIES · 实时索引`），那是小字号
-标签，不是标题。
+**`useDocumentTitle` 的入参也是同一个名字**——浏览器标签、H1、侧栏三处必须一致。
+实测漂移：H1 改「治理操作」后 govern.tsx 仍写「治理操作台」，同一页面两个名字。
+
+`web/src/semantics-consistency.test.ts` 钉住「H1 等于对应侧栏 label」、「无 `[A-Z]{2,}`
+前缀」、「document.title 也等于侧栏 label」。英文术语留给 `.section-label`
+（如 `ACTIVE MEMORIES · 实时索引`），那是小字号标签，不是标题。
 
 ### 最小字号
 
@@ -257,6 +260,18 @@ color, background-color, border-color, box-shadow, opacity`）——`transition-
 
 **Inputs** — `rounded-xl`，label 在上、error 在下，无浮动 label。边框 `--input`
 （≥3:1），聚焦时 `outline: 2px` + 3px 暖色光晕。
+
+**FormField 的 error 槽**（`components/govern-parts.tsx`）：字段校验失败时把错误**渲染在控件
+下方**（不是只靠 submit 按钮 disabled）—— disabled 不告诉用户为什么点不动。`FormField`
+的 `error` 非空时渲染 `role="alert"` 的 `p#<htmlFor>-error`，调用方要给控件接
+`aria-invalid` + `aria-describedby="<htmlFor>-error"`。用户全局删除的复述确认是第一个用例：
+填错时实测 `aria-invalid=null`、无错误文案、submit 无 title，用户不知道为什么点不动。
+
+**弹层必须 `aria-modal="true"`**：Radix 1.1.23 的 Dialog / AlertDialog / Sheet 的 Content
+都只设 `role="dialog"` / `aria-labelledby` / `data-state`，**不设** `aria-modal`（实测三处都为
+null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=null`），读屏会读穿到弹层
+后面。三个 `components/ui/{dialog,sheet,alert-dialog}.tsx` 都显式补了 `aria-modal="true"`；
+手写的 `onboarding-dialog.tsx` 本来就有。新增弹层组件时不要漏。
 
 **Loaders** — 骨架屏（`Skeleton` shimmer / `SkeletonLines`），尺寸匹配真实布局。
 **不用圆形 spinner**。按钮 pending 态也用小骨架块，不用 `Loader2`。
