@@ -1,25 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img"
      aria-label="Thinkback — Self-hosted memory service for AI conversations">
   <title>Thinkback — Social Preview</title>
-  <desc>Three-node triangle mark in gradient cyan-blue-violet beside the Thinkback wordmark on deep navy.</desc>
+  <desc>Three-node triangle mark in single brand blue beside the Thinkback wordmark on deep navy.</desc>
 
   <defs>
     <linearGradient id="sp-bg" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
       <stop offset="0%"   stop-color="#0C1222"/>
       <stop offset="100%" stop-color="#162032"/>
     </linearGradient>
-    <linearGradient id="sp-a" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#0891B2"/>
-    </linearGradient>
-    <linearGradient id="sp-b" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#2563EB"/>
-    </linearGradient>
-    <linearGradient id="sp-c" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#8B5CF6"/>
-      <stop offset="100%" stop-color="#7C3AED"/>
-    </linearGradient>
+    <!-- 字标渐变保留：只做白→浅灰的亮度过渡，不引入色相。 -->
     <linearGradient id="sp-text" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#E2E8F0"/>
@@ -28,26 +17,29 @@
 
   <rect width="1280" height="640" fill="url(#sp-bg)"/>
 
-  <!-- 三角形态 logo -->
+  <!-- 三角形态 logo：单色 brand #3B6FD4（与 web/src/index.css 的 brand token 同值）
+       旧实现是青→蓝→紫三色渐变（#06B6D4 / #3B82F6 / #8B5CF6，饱和度 89–95%）。 -->
   <g transform="translate(320,300)">
-    <line x1="-42" y1="-46" x2="0" y2="52" stroke="url(#sp-a)" stroke-width="3.2" stroke-linecap="round" opacity="0.75"/>
-    <line x1="42" y1="-46" x2="0" y2="52" stroke="url(#sp-c)" stroke-width="3.2" stroke-linecap="round" opacity="0.75"/>
-    <line x1="-42" y1="-46" x2="42" y2="-46" stroke="url(#sp-b)" stroke-width="2.5" stroke-linecap="round" opacity="0.5"/>
-    <circle cx="-42" cy="-46" r="12" fill="url(#sp-a)"/>
-    <circle cx="42" cy="-46" r="12" fill="url(#sp-c)"/>
-    <circle cx="0" cy="52" r="15" fill="url(#sp-b)"/>
-    <circle cx="0" cy="52" r="5.5" fill="#0C1222" opacity="0.5"/>
+    <line x1="-42" y1="-46" x2="0" y2="52" stroke="#3B6FD4" stroke-width="3.2" stroke-linecap="round" opacity="0.75"/>
+    <line x1="42" y1="-46" x2="0" y2="52" stroke="#3B6FD4" stroke-width="3.2" stroke-linecap="round" opacity="0.75"/>
+    <line x1="-42" y1="-46" x2="42" y2="-46" stroke="#3B6FD4" stroke-width="2.5" stroke-linecap="round" opacity="0.4"/>
+    <circle cx="-42" cy="-46" r="12" fill="#3B6FD4"/>
+    <circle cx="42" cy="-46" r="12" fill="#3B6FD4"/>
+    <circle cx="0" cy="52" r="15" fill="#3B6FD4"/>
+    <circle cx="0" cy="52" r="5.5" fill="#0C1222"/>
   </g>
 
   <!-- 字标 -->
   <g transform="translate(500,290)">
     <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="0" fill="url(#sp-text)" font-size="78" font-weight="800" letter-spacing="-2">Thinkback</text>
-    <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="44" fill="#475569" font-size="16" letter-spacing="4">SELF-HOSTED MEMORY SERVICE</text>
-    <rect x="0" y="68" width="140" height="3.5" rx="1.75" fill="url(#sp-a)"/>
-    <rect x="152" y="68" width="70" height="3.5" rx="1.75" fill="url(#sp-b)"/>
-    <rect x="234" y="68" width="36" height="3.5" rx="1.75" fill="url(#sp-c)"/>
+    <!-- 副文案 #94A3B8：旧值 #475569 on navy 只有 2.15–2.46:1，远低于 AA 4.5:1。 -->
+    <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="0" y="44" fill="#94A3B8" font-size="16" letter-spacing="4">SELF-HOSTED MEMORY SERVICE</text>
+    <!-- 装饰三段：同色，靠长度递减（140 / 70 / 36）表达节奏，不再用三色。 -->
+    <rect x="0" y="68" width="140" height="3.5" rx="1.75" fill="#3B6FD4"/>
+    <rect x="152" y="68" width="70" height="3.5" rx="1.75" fill="#3B6FD4" opacity="0.7"/>
+    <rect x="234" y="68" width="36" height="3.5" rx="1.75" fill="#3B6FD4" opacity="0.4"/>
   </g>
 
   <!-- 右下：仓库路径 -->
-  <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="1220" y="590" fill="#475569" font-size="13" letter-spacing="1.2" text-anchor="end">github.com/mcgrapeng/Thinkback</text>
+  <text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" x="1220" y="590" fill="#94A3B8" font-size="13" letter-spacing="1.2" text-anchor="end">github.com/mcgrapeng/Thinkback</text>
 </svg>

@@ -3,17 +3,17 @@
 <img src="assets/hero.svg" alt="Thinkback —— 面向 AI 会话的自托管记忆服务" width="100%">
 
 <p>
-  <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B82F6" alt="快速开始"></a>
+  <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>
   <a href="https://github.com/mcgrapeng/thinkback/issues"><img src="https://img.shields.io/badge/问题反馈-0C1222?style=for-the-badge&color=162032" alt="问题反馈"></a>
   <a href="README.md"><img src="https://img.shields.io/badge/English-0C1222?style=for-the-badge&color=162032" alt="English"></a>
 </p>
 
 <p>
   <img src="https://img.shields.io/badge/license-Apache_2.0-0C1222?style=flat-square&labelColor=0C1222" alt="Apache 2.0">
-  <img src="https://img.shields.io/badge/python-3.12%2B-3B82F6?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/python-3.12%2B-3B6FD4?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+">
   <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/React-19-06B6D4?style=flat-square&logo=react&logoColor=white" alt="React 19">
-  <img src="https://img.shields.io/badge/types-mypy%20strict-8B5CF6?style=flat-square" alt="mypy strict">
+  <img src="https://img.shields.io/badge/React-19-3B6FD4?style=flat-square&logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/types-mypy%20strict-3B6FD4?style=flat-square" alt="mypy strict">
   <a href="https://github.com/mcgrapeng/thinkback/stargazers"><img src="https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social" alt="GitHub stars"></a>
 </p>
 

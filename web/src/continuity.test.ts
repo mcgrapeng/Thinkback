@@ -148,10 +148,18 @@ describe("C5 桌面侧栏 sticky", () => {
     expect(nav).toContain("md:top-0");
   });
 
-  it("nav 有 md:h-screen + 自滚动（内容超长时可滚，且不撑破页面）", () => {
+  it("nav 有 md:h-[100dvh] + 自滚动（内容超长时可滚，且不撑破页面）", () => {
     const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?>/)?.[0] ?? "";
-    expect(nav).toContain("md:h-screen");
+    expect(nav).toContain("md:h-[100dvh]");
     expect(nav).toContain("md:overflow-y-auto");
+  });
+
+  it("视口高度用 dvh 而非 h-screen（iOS Safari 地址栏伸缩）", () => {
+    // h-screen = 100vh：iOS Safari 地址栏伸缩时 vh 不变，sticky 侧栏高度与实际可见
+    // 高度不符，底部主题按钮被推出屏幕。回归护栏：不得出现 h-screen / min-h-screen。
+    expect(LAYOUT).not.toMatch(/(?:^|[\s":])min-h-screen(?:[\s"]|$)/);
+    expect(LAYOUT).not.toMatch(/(?:^|[\s":])h-screen(?:[\s"]|$)/);
+    expect(LAYOUT).toMatch(/min-h-\[100dvh\]/);
   });
 
   it("sticky 只在 md 以上（移动端侧栏在 Sheet 里，不受影响）", () => {

@@ -81,16 +81,19 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
         fill="none"
         strokeLinecap="round"
       >
-        {/* 三角形态：青→蓝→紫渐变连接线 */}
-        <line x1="6" y1="6" x2="12" y2="18" stroke="#06B6D4" strokeWidth="1.8" opacity="0.8" />
-        <line x1="18" y1="6" x2="12" y2="18" stroke="#8B5CF6" strokeWidth="1.8" opacity="0.8" />
-        <line x1="6" y1="6" x2="18" y2="6" stroke="#3B82F6" strokeWidth="1.5" opacity="0.5" />
+        {/* 三角形态：单色 brand（连线用透明度分层，不再靠青→蓝→紫色相区分）。
+            旧实现是 #06B6D4 / #3B82F6 / #8B5CF6 三色（饱和度 89–95%），是全 UI
+            唯一彩色元素，与黑白 primary 两套语言并存。收敛成单色后色相 220 落在
+            语义色空档，饱和度 64%。 */}
+        <line x1="6" y1="6" x2="12" y2="18" className="stroke-brand" strokeWidth="1.8" opacity="0.75" />
+        <line x1="18" y1="6" x2="12" y2="18" className="stroke-brand" strokeWidth="1.8" opacity="0.75" />
+        <line x1="6" y1="6" x2="18" y2="6" className="stroke-brand" strokeWidth="1.5" opacity="0.4" />
         {/* 两个源节点 */}
-        <circle cx="6" cy="6" r="2.6" fill="#06B6D4" />
-        <circle cx="18" cy="6" r="2.6" fill="#8B5CF6" />
-        {/* 汇聚节点 */}
-        <circle cx="12" cy="18" r="3.2" fill="#3B82F6" />
-        <circle cx="12" cy="18" r="1.3" fill="#0C1222" opacity="0.5" />
+        <circle cx="6" cy="6" r="2.6" className="fill-brand" />
+        <circle cx="18" cy="6" r="2.6" className="fill-brand" />
+        {/* 汇聚节点：镂空一圈，跟两个源节点区分「汇总」语义 */}
+        <circle cx="12" cy="18" r="3.2" className="fill-brand" />
+        <circle cx="12" cy="18" r="1.3" className="fill-background-subtle" />
       </svg>
       <p
         className={cn(
@@ -170,7 +173,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <>
       {NAV_GROUPS.map((group) => (
         <div key={group.label} className="flex flex-col gap-0.5">
-          <p className="px-3 pb-1 text-[0.6875rem] font-medium tracking-wider text-foreground-soft">
+          {/* 分组标题是中文（「监控」/「治理」/「集成」）：不加 tracking-wider。
+              字距只对拉丁字母有效，汉字加字距会被拉散（实测 0.96px）。 */}
+          <p className="px-3 pb-1 text-xs font-medium text-foreground-soft">
             {group.label}
           </p>
           {group.items.map(({ to, label, icon }) => (
@@ -189,7 +194,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-[100dvh] bg-background">
       {/* 网络状态：离线时明确告知「数据是旧的」（旧实现完全无感知）。 */}
       <OfflineBanner />
       {/* 应用外壳：onboarding 模态打开时会被打上 aria-hidden（背景不可被读屏读穿）。 */}
@@ -210,7 +215,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       >
         跳到主内容
       </a>
-      <div className="flex min-h-screen flex-col md:flex-row">
+      <div className="flex min-h-[100dvh] flex-col md:flex-row">
         {/* 移动顶栏：汉堡 + 标题 + 主题切换 */}
         <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-background px-2 py-1.5 md:hidden">
           <div className="flex items-center gap-1">
@@ -234,8 +239,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
           aria-label="主导航"
           // 旧实现是 position: static：滚到 scrollY=588 后整个侧栏滚出视口
           // （nav.top = -588），主题切换按钮靠 flex 勉强留在 top:736，视口再矮就掉出去。
-          // sticky + h-screen + 自滚动：导航始终可见，mt-auto 的主题按钮留在底部。
-          className="hidden shrink-0 flex-col gap-6 border-r border-border bg-background-subtle p-5 md:flex md:sticky md:top-0 md:h-screen md:w-64 md:overflow-y-auto"
+          // sticky + 视口高 + 自滚动：导航始终可见，mt-auto 的主题按钮留在底部。
+          //
+          // 用 100dvh 而非 h-screen：iOS Safari 地址栏伸缩时 vh 不变，sticky 侧栏
+          // 高度与实际可见高度不符，底部主题按钮被推出屏幕。
+          className="hidden shrink-0 flex-col gap-6 border-r border-border bg-background-subtle p-5 md:flex md:sticky md:top-0 md:h-[100dvh] md:w-64 md:overflow-y-auto"
         >
           <div className="px-1 pb-1 pt-1">
             <BrandMark />
