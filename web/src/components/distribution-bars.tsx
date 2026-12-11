@@ -3,6 +3,12 @@
  * 从 pages/overview.tsx 抽出（原文件 808 行，超出项目 500 行约定）。
  * 行为零改变：列宽用 min-w + flex-wrap（200% 字号下不横向溢出，见
  * distribution-overflow.test.ts）。
+ *
+ * 中性条用 `bg-neutral` 而不是 `bg-neutral-strong`：`--neutral-strong`（亮色
+ * #98a2b3）设计用途是圆点 / 左边框等非文字图形，对轨道 #ebe7df 只有 2.09:1 ——
+ * 条在轨道里几乎不可辨。`--neutral`（#364153）对卡面 10.30:1、对轨道 8.36:1。
+ * 暗色下 --neutral 是 #99a1af，对轨道 5.64:1，同样达标。
+ * `--neutral-strong` token 本身不动（audit 时间轴圆点、govern 卡片左边框仍在用）。
  */
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 export const TASK_STATUS_ORDER = [
   { key: "running", label: "运行中", bar: "bg-info" },
-  { key: "pending", label: "等待中", bar: "bg-neutral-strong" },
+  { key: "pending", label: "等待中", bar: "bg-neutral" },
   { key: "completed", label: "已完成", bar: "bg-success" },
   { key: "failed", label: "失败", bar: "bg-error" },
   { key: "dead_letter", label: "死信", bar: "bg-violet" },
@@ -18,9 +24,9 @@ export const TASK_STATUS_ORDER = [
 
 export const MEMORY_STATUS_ORDER = [
   { key: "ACTIVE", label: "有效", bar: "bg-success" },
-  { key: "SUPERSEDED", label: "已取代", bar: "bg-neutral-strong" },
-  { key: "DELETED", label: "已删除", bar: "bg-neutral-strong" },
-  { key: "SUPPRESSED", label: "已抑制", bar: "bg-neutral-strong" },
+  { key: "SUPERSEDED", label: "已取代", bar: "bg-neutral" },
+  { key: "DELETED", label: "已删除", bar: "bg-neutral" },
+  { key: "SUPPRESSED", label: "已抑制", bar: "bg-neutral" },
 ] as const;
 
 export const CLASSIFICATION_ORDER = [
@@ -34,7 +40,7 @@ export const SOURCE_TYPE_ORDER = [
   { key: "chat_round", label: "对话抽取", bar: "bg-info" },
   { key: "manual_fix", label: "人工修正", bar: "bg-warning" },
   { key: "session_rebuild", label: "会话重建", bar: "bg-success" },
-  { key: "import", label: "导入", bar: "bg-neutral-strong" },
+  { key: "import", label: "导入", bar: "bg-neutral" },
   { key: "system_migration", label: "系统迁移", bar: "bg-violet" },
 ] as const;
 
@@ -102,7 +108,7 @@ export function DistributionBars({
                 className="h-1 min-w-[2rem] flex-1 overflow-hidden rounded-full bg-background-strong"
               >
                 <span
-                  className="block h-full rounded-full bg-neutral-strong"
+                  className="block h-full rounded-full bg-neutral"
                   style={{ width: `${(unknown / max) * 100}%` }}
                 />
               </span>

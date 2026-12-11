@@ -2,19 +2,20 @@
  *
  * 3 个操作(删除/更新/重建)各一张 elevated 卡,字段 label 在上、控件在下。
  * 删除要求复述 user_id(sc=all);所有操作经 AlertDialog 二次确认。
- * 操作中按钮 disabled + Loader2 spinner,toast 含\"查看任务\"跳转。
+ * 操作中按钮 disabled + 骨架占位,toast 含\"查看任务\"跳转。
  */
 
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, ShieldAlert, Trash2, Wrench, RefreshCw } from "lucide-react";
+import { AlertTriangle, ShieldAlert, Trash2, Wrench, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -235,7 +236,10 @@ export function GovernPage() {
                 "flex min-h-11 items-center gap-2 rounded-xl border px-4 text-sm font-medium transition-colors",
                 active
                   ? "border-foreground-intense text-foreground-intense bg-background"
-                  : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
+                  // border-border-strong 而不是 border-border：--border（#ebe7df on
+                  // #fdfcf8 = 1.20:1）只负责层级分隔，可交互部件边界需 ≥3:1
+                  // （WCAG 1.4.11）。三页筛选 chip 同修，见 data-viz-contrast.test.ts。
+                  : "border-border-strong text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
                 active && "shadow-[inset_0_-1px_0_0_var(--foreground-intense)]",
               )}
             >
@@ -402,7 +406,7 @@ export function GovernPage() {
               }
             >
               {running && pending?.kind === "delete" ? (
-                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行删除
             </Button>
@@ -504,7 +508,7 @@ export function GovernPage() {
               }
             >
               {running && pending?.kind === "update" ? (
-                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行更新
             </Button>
@@ -634,7 +638,7 @@ export function GovernPage() {
               }
             >
               {running && pending?.kind === "rebuild" ? (
-                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行重建
             </Button>

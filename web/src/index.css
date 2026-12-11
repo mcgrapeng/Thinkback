@@ -7,22 +7,22 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* 悬停只在真悬停设备上生效（C1）。
-   旧实现只有 `.row-hover-warm` / `.kpi-tile-hover` 两条规则包在 (hover: hover) 里，
-   其余 48 处 `hover:` 工具类全裸（构建产物 17 条 :hover，只有 2 组在 media 内）——
-   触屏点完按钮「粘住」上浮 / 底色，直到点别处。
+/* 悬停只在真悬停设备上生效（C1 / F8）。
+   旧实现只有两条自写规则包在 (hover: hover) 里，其余 48 处 `hover:` 工具类全裸
+   —— 触屏点完按钮「粘住」上浮 / 底色，直到点别处。
 
-   做法：不改 hover 变体本身，而是在**触屏上把 hover 态打回原形**
-   （见文件末尾的 `@media (hover: none)` 复位规则）。为什么不改变体：
-   Tailwind v4.3.3 的 `@custom-variant` 不支持在选择器里嵌 @media —— 实测四种写法
-   （`@media(...){&:hover}` / body 形式 / 合并写法）生成的 `hover:` 规则数都是 0，
-   而写成 `@custom-variant hover (&:hover)` 会让 hover 规则全部消失。
-   相比逐个包 media，这个写法对新增工具类自动生效，且鼠标设备完全不受影响。 */
+   现在的做法：依赖 Tailwind v4.3.3 内置 hover 变体自带的 `(hover: hover)` 守卫
+   （实测 11 条 hover: 工具类全在 media 块内，裸露 0 条）+ 自写规则显式包 media。
+   旧实现在文件末尾的 `@media (hover: none)` 复位块会误伤常驻声明，已删（见文件末尾注释）。 */
 
-/* 触屏设备变体：触达尺寸用它判定，而不是 Tailwind 的 sm:/md: 断点。
-   旧实现靠 `sm:min-h-11`（sm: 生效时又回落 min-h-8），于是 820px 平板（触屏）
-   上按钮只有 32px。断点描述的是宽度，触达尺寸该看指针类型。 */
-@custom-variant pointer-coarse (@media (pointer: coarse));
+/* 触达尺寸用 `min-h-11`（44px）无条件声明，不靠断点也不靠指针类型变体。
+   旧实现靠 `sm:min-h-11`（sm: 生效时又回落 min-h-8），820px 平板（触屏）上按钮
+   只有 32px —— 断点描述的是宽度，触达尺寸该看指针类型。
+
+   F6：曾用 `@custom-variant pointer-coarse` + `min-h-11 pointer-coarse:min-h-11`
+   表达同一件事，但两者值相同（`calc(var(--spacing) * 11)`），构建产物里
+   `.min-h-11` 与 `@media(pointer:coarse)` 对同一属性写同一个值 —— 零作用。
+   删掉变体与所有 `pointer-coarse:` 前缀，只留无条件的 `min-h-11`。 */
 
 /* appica.dev 语义 token（2026-09 从线上 CSS 提取）：
    纯中性灰阶基调 + 黑白主色，彩色只承担状态语义。
@@ -34,15 +34,29 @@
      滚动锚定必须避开它：旧实现 scroll-mt-6(24px) 让结果区 top=24px 压在
      顶栏（bottom=57px）下 33px（实测）。桌面没有顶栏，用 md:scroll-mt-6。 */
   --header-h: 57px;
-  /* ── 动效 token（C5）──────────────────────────────────────
+  /* ── 动效 token（C5 / F7）────────────────────────────────
      旧实现散落 7 种时长（150/200/360/640/180/280/1100ms）与 4 种缓动，各自为政。
-     统一成三档时长 + 两条缓动：exits 比 entrances 短（离场不该抢戏）。 */
+     统一成四档时长 + 三条缓动：exits 比 entrances 短（离场不该抢戏）。
+
+     F7：旧实现把 token 声明了却不用 —— --duration-* 全部 0 次引用，实际 animation
+     简写里仍硬编码 7 种时长 + 4 种缓动。声明了不用等于没统一。
+     现在全部 animation / transition 都引用 token（见 motion-touch-consistency.test.ts）。
+
+     --ease-in-out 已删：它从未被引用过，而 shimmer / pulse-soft 用的字面 `ease-in-out`
+     是 CSS 关键字（与 token 的 cubic-bezier 不同）—— 循环动画不该被过渡缓动约束。
+     留一个没人用的 token 只会让下一个人以为缓动已经统一了。
+
+     四档（按位移距离与作用范围分）：
+       fast  150ms  tooltip / 遮罩出场 / 焦点环
+       base  200ms  弹层入场 / 面板出场 / tab 切换
+       slow  280ms  抽屉入场 / 路由 view-transition
+       editorial 640ms  页面级入场（总览的 7 张卡） */
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 280ms;
+  --duration-editorial: 640ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   /* 背景 */
   --background: #fdfcf8;        /* 暖白主底 */
   --background-subtle: #f8f6f0;  /* 暖米黄副底 */
@@ -96,7 +110,15 @@
   --info: #006fae;     --info-soft: #00a5ef1f;     --info-strong: #00a5ef;
   --warning: #b83c0a;  --warning-soft: #fe6e001f;  --warning-strong: #fe6e00;
   --neutral: #364153;  --neutral-soft: #98a2b31f;  --neutral-strong: #98a2b3;
-  --violet: #6d28d9;   --violet-soft: #8d54ff1f;   --violet-strong: #8d54ff;
+  --violet: #5b4a9e;   --violet-soft: #6a5cae1f;   --violet-strong: #6a5cae;
+  /* ── 品牌单色（2026-12-12）───────────────────────────────
+     旧实现侧栏 logo 是青→蓝→紫三色渐变（#06B6D4 / #3B82F6 / #8B5CF6，饱和度
+     89–95%），是全 UI 唯一彩色元素，而 primary 是黑白 —— 品牌与产品两套语言。
+     收敛成单一冷色：色相 220 落在语义色空档（error 4° / warning 17° /
+     success 155° / info 202° / violet 252°），饱和度 64% < 80%。
+     对 --background-subtle（logo 所在面）亮色 4.41:1、暗色 4.07:1，均 ≥ 3:1
+     （WCAG 1.4.11 非文字对比）。单值跨主题共用 —— 品牌色不该随主题变色。 */
+  --brand: #3b6fd4;
 }
 
 .dark {
@@ -142,7 +164,9 @@
   --info: #6ecbff;     --info-soft: #00a5ef2e;     --info-strong: #00bcfe;
   --warning: #ff9350;  --warning-soft: #fe6e002e;  --warning-strong: #ff8524;
   --neutral: #99a1af;  --neutral-soft: #98a2b32e;  --neutral-strong: #99a1af;
-  --violet: #b39aff;   --violet-soft: #8d54ff2e;   --violet-strong: #9e7bff;
+  --violet: #a79bd6;   --violet-soft: #ada2da2e;   --violet-strong: #ada2da;
+  /* 品牌色跨主题单值（见 :root 注释）：暗色侧栏面上 4.07:1，已达 3:1。 */
+  --brand: #3b6fd4;
 }
 
 @theme inline {
@@ -198,6 +222,8 @@
   --color-violet: var(--violet);
   --color-violet-soft: var(--violet-soft);
   --color-violet-strong: var(--violet-strong);
+  /* 品牌单色：logo 图形专用（fill-brand / stroke-brand） */
+  --color-brand: var(--brand);
   /* 兼容别名：旧类名指向新灰阶，避免全量改写 */
   --color-muted: var(--background-muted);
   --color-muted-foreground: var(--foreground-muted);
@@ -234,7 +260,8 @@
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
-    transition: outline-offset 120ms ease-out, box-shadow 200ms ease-out;
+    transition: outline-offset var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-base) var(--ease-out);
   }
   /* <main> 是 tabIndex={-1} 的编程式焦点目标（路由切换后移焦点），它不需要可见环：
      实测程序化 focus 也命中 :focus-visible，一进页面主区就带 2px 黑框。 */
@@ -326,10 +353,10 @@
     }
   }
   .sheet-overlay[data-state="open"] {
-    animation: overlay-in 200ms var(--ease-out) both;
+    animation: overlay-in var(--duration-base) var(--ease-out) both;
   }
   .sheet-overlay[data-state="closed"] {
-    animation: overlay-out 160ms var(--ease-in) both;
+    animation: overlay-out var(--duration-fast) var(--ease-in) both;
   }
 
   @keyframes panel-in-right {
@@ -397,45 +424,51 @@
     }
   }
   .sheet-panel-from-right {
-    animation: panel-in-right 280ms var(--ease-out) both;
+    animation: panel-in-right var(--duration-slow) var(--ease-out) both;
   }
   .sheet-panel-to-right {
-    animation: panel-out-right 200ms var(--ease-in) both;
+    animation: panel-out-right var(--duration-base) var(--ease-in) both;
   }
   .sheet-panel-from-left {
-    animation: panel-in-left 280ms var(--ease-out) both;
+    animation: panel-in-left var(--duration-slow) var(--ease-out) both;
   }
   .sheet-panel-to-left {
-    animation: panel-out-left 200ms var(--ease-in) both;
+    animation: panel-out-left var(--duration-base) var(--ease-in) both;
   }
   .sheet-panel-from-top {
-    animation: panel-in-top 280ms var(--ease-out) both;
+    animation: panel-in-top var(--duration-slow) var(--ease-out) both;
   }
   .sheet-panel-to-top {
-    animation: panel-out-top 200ms var(--ease-in) both;
+    animation: panel-out-top var(--duration-base) var(--ease-in) both;
   }
   .sheet-panel-from-bottom {
-    animation: panel-in-bottom 280ms var(--ease-out) both;
+    animation: panel-in-bottom var(--duration-slow) var(--ease-out) both;
   }
   .sheet-panel-to-bottom {
-    animation: panel-out-bottom 200ms var(--ease-in) both;
+    animation: panel-out-bottom var(--duration-base) var(--ease-in) both;
   }
 
-  /* AlertDialog / Tooltip：弹层不需要位移，缩放 + 淡入即可。
-     注意 AlertDialogContent 本身带 -translate-x-1/2 -translate-y-1/2 居中，
-     keyframe 里必须保留这个位移，否则弹层会跳到左上角。 */
+  /* AlertDialog / Dialog：弹层入场只做缩放 + 淡入，**不含位移**。
+     居中由 DialogContent / AlertDialogContent 类名上的 -translate-x-1/2
+     -translate-y-1/2 承担（Tailwind v4 的 `translate` 属性）。
+
+     旧实现在 keyframe 里也写了 translate(-50%, -50%)，注释说「必须保留这个位移，
+     否则弹层会跳到左上角」—— 判断反了。`translate` 属性与 `transform` 是两个独立
+     属性，互不覆盖：类名的 -50% 与 keyframe 的 -50% 叠加，位移两次。
+     实测命令面板 1440px x=160（应居中 440，偏左 280px）；390px x=-195，可见宽
+     只有 195/390；AlertDialog 1440px x=208（应 464）。见 dialog-centering.test.ts。 */
   @keyframes dialog-pop {
     from {
       opacity: 0;
-      transform: translate(-50%, -48%) scale(0.97);
+      transform: scale(0.97);
     }
     to {
       opacity: 1;
-      transform: translate(-50%, -50%) scale(1);
+      transform: scale(1);
     }
   }
   .dialog-pop[data-state="open"] {
-    animation: dialog-pop 200ms var(--ease-out) both;
+    animation: dialog-pop var(--duration-base) var(--ease-out) both;
   }
   @keyframes tooltip-in {
     from {
@@ -447,15 +480,15 @@
   }
   .tooltip-pop[data-state="delayed-open"],
   .tooltip-pop[data-state="instant-open"] {
-    animation: tooltip-in 140ms var(--ease-out) both;
+    animation: tooltip-in var(--duration-fast) var(--ease-out) both;
   }
 
   /* View Transitions API:路由切换真·柔顺过渡（原生浏览器动画） */
   ::view-transition-old(root) {
-    animation: fade-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
+    animation: fade-out var(--duration-fast) var(--ease-in) both;
   }
   ::view-transition-new(root) {
-    animation: fade-in 280ms cubic-bezier(0, 0, 0.2, 1) both;
+    animation: fade-in var(--duration-slow) var(--ease-out) both;
   }
   @keyframes fade-out {
     to {
@@ -501,6 +534,26 @@
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
+  /* md 的多列变体：md 用在**多列网格**里（总览 System Pulse 的 grid-cols-2、
+     任务页 KPI 的 grid-cols-2 sm:grid-cols-4），而 12vw 只按单列算过容量。
+     414px 下 48px 字号、9 字符（如「1000/1000」）要 259px，而 2 列只有 175px ——
+     实测 08-mobile.png 里「47/1000」尾部吃进 gap-8，与右侧「4.5d」的间距从 32px
+     被压到 15px。页面不出横向滚动条（grid 吸收了），所以是视觉挤压而非溢出。
+
+     7.2vw 按 2 列反推：col = (vw - 32 主区 padding - 32 gap) / 2，9 字符等宽
+     需 font * 0.6 * 9 ≤ col → font ≤ (vw - 64) / 10.8 ≈ 7.4vw（留裕度取 7.2vw）。
+     768px 以上夹回 48px，桌面视觉锚点不回归。
+
+     单独一类而不是改 md：md 还在记忆页当单列 hero 锚点（memories.tsx），
+     那里可用宽度是整行，不该被网格容量约束。 */
+  .text-display-md-grid {
+    font-family: var(--font-mono);
+    font-size: clamp(1.4375rem, 7.2vw, 3rem);
+    line-height: 1;
+    letter-spacing: -0.02em;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
   /* Editorial 装饰 */
   .editorial-rule {
     border-top: 1px solid var(--border-warm);
@@ -521,23 +574,21 @@
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
-  /* 悬停上浮：transition 无条件声明（不悬停时无害），:hover 规则只在真悬停设备生效 */
-  .kpi-tile-hover {
-    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
-                box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
   /* 触屏上 :hover 会「粘住」：点过的行一直留着悬停底色，直到点别处。
      触屏设备不应用悬停样式 —— 粘住的悬停态会误导「哪一行被选中」。
-     （工具类的 hover: 位移 / 阴影由文件末尾的 @media (hover: none) 统一复位。） */
+
+     为什么只包自写规则就够了：Tailwind v4.3.3 的内置 hover 变体自带
+     `(hover: hover)` 守卫（源码 `i.static("hover", p => { p.nodes = [H("&:hover",
+     [B("@media", "(hover: hover)", p.nodes)])] })`）—— 实测 11 条 `hover:` 工具类
+     全部落在 media 块内，裸露 0 条；触屏下强制 :hover 时 hover:bg-background-muted
+     不生效。F8：旧实现在文件末尾还有一个未分层的 `@media (hover: none)` 复位块，
+     它误伤三类常驻声明（对话框 shadow-lg、govern 链接的常驻 underline、
+     -translate-x/y-1/2 居中），已删。 */
   @media (hover: hover) {
     /* 悬停只改底色，不碰左边框：旧实现悬停把 border-left 染成 warning 橙，而
        选中态是 info 蓝 —— 两个语义色在同一处碰撞，「悬停」与「已选」难以分辨。 */
     .row-hover-warm:hover {
       background-color: var(--hover-warm);
-    }
-    .kpi-tile-hover:hover {
-      transform: translateY(-2px);
-      box-shadow: var(--shadow-md);
     }
   }
   /* 入场动画（页面加载/路由切换） */
@@ -551,11 +602,8 @@
       transform: translateY(0) scale(1);
     }
   }
-  .animate-fade-up {
-    animation: fade-up 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
   .animate-editorial-fade-up {
-    animation: fade-up 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: fade-up var(--duration-editorial) var(--ease-out) both;
   }
   /* Skeleton shimmer */
   @keyframes shimmer {
@@ -600,7 +648,7 @@
     }
   }
   [data-state="active"][role="tabpanel"] {
-    animation: tab-fade-in 200ms ease-out both;
+    animation: tab-fade-in var(--duration-base) var(--ease-out) both;
   }
   /* 全局 fetch 进度条（layout 顶部） */
   @keyframes fetch-bar {
@@ -649,28 +697,19 @@
   }
 }
 
-/* ── C1：触屏上不应用悬停样式 ────────────────────────────────
-   放在文件末尾（utilities 层之后），靠源码顺序盖住 hover: 工具类。
+/* C1 / F8：触屏上的悬停样式由两处守卫处理，本文件末尾不再需要复位块。
+   - 工具类：Tailwind v4.3.3 内置 hover 变体自带 `(hover: hover)` 守卫。
+   - 自写规则：`.row-hover-warm:hover` 显式包在 `@media (hover: hover)` 里。
 
-   为什么需要：触屏的 :hover 会「粘住」—— 点过的按钮一直留着上浮 / 底色，直到
-   点别处，误导「哪一个被选中」。旧实现只有两条自写规则包在 (hover: hover) 里，
-   其余 48 处 hover: 工具类全裸。
+   旧实现在此处有一个未分层的 `@media (hover: none) { *:hover { translate: none;
+   box-shadow: none; text-decoration-line: none } }`。它靠源码顺序盖住 hover: 工具类，
+   但工具类已经自带守卫 —— 而它自己会误伤三类**常驻**声明（CDP forcePseudoState 实测）：
+     - 对话框的 shadow-lg → 按住时变 none
+     - govern「任务监控」链接的常驻 underline → 按住时变 none
+     - 对话框的 -translate-x/y-1/2 居中 → 按住时变 none（弹层跳到左上角）
+   未分层 CSS 胜过所有 @layer，而 `:hover` 特异度 (0,1,0) 与工具类相同 —— 只能靠
+   源码顺序取胜，于是常驻声明一并被抹。已删除。
 
-   为什么不用 `@custom-variant hover (@media (hover: hover) { &:hover })`：
+   为什么不用 `@custom-variant hover (@media (hover: hover) { &:hover })` 一次性覆盖：
    Tailwind v4.3.3 不支持在 custom-variant 选择器里嵌 @media —— 实测四种写法生成的
-   hover: 规则数都是 0（等于把悬停整体删掉）。
-
-   为什么不用 `revert` / `inherit` / `revert-layer`：实测分别回落到
-   透明（父级）、UA 初始值（白底黑字，暗色模式被打回浅色）、UA 按钮默认值。
-   `!important` + 这些关键字都会盖掉元素自身的类（destructive 按钮的红底消失）。
-
-   做法：只复位「hover 工具类会改、而元素自身没有对应声明」的属性 —— 位移与阴影
-   归零（它们本来就只在 hover 时出现），颜色与透明度不动（元素自己的类说了算，
-   粘住的底色由 `.row-hover-warm` 那条 (hover: hover) 规则单独处理）。 */
-@media (hover: none) {
-  *:hover {
-    translate: none;
-    box-shadow: none;
-    text-decoration-line: none;
-  }
-}
+   hover: 规则数都是 0（等于把悬停整体删掉）。现在也不需要了：内置变体已自带守卫。 */

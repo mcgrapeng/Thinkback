@@ -36,12 +36,3 @@ export function deltaToneClass(tone: DeltaTone): string {
       return "text-foreground-muted";
   }
 }
-
-/** 色调 → 屏幕阅读器播报用的方向词。 */
-export function deltaAriaDirection(tone: DeltaTone): "增加" | "减少" | "持平" {
-  if (tone === "positive" || tone === "negative") {
-    // 方向由 delta 符号决定，这里只用于措辞兜底；调用方应传 abs(delta) 作为数值。
-    return tone === "positive" ? "增加" : "减少";
-  }
-  return "持平";
-}

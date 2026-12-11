@@ -11,7 +11,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Loader2,
   Search,
   SearchX,
 } from "lucide-react";
@@ -306,7 +305,7 @@ export function MemoriesPage() {
             className="hidden md:flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 h-11 text-xs text-foreground-muted hover:bg-background-muted transition-colors"
           >
             <span>Quick switch</span>
-            <kbd className="rounded-md bg-background-muted px-1.5 py-0.5 font-mono text-[0.625rem]">⌘K</kbd>
+            <kbd className="rounded-md bg-background-muted px-1.5 py-0.5 font-mono text-xs">⌘K</kbd>
           </button>
         </form>
 
@@ -341,7 +340,10 @@ export function MemoriesPage() {
                   "relative flex min-h-11 items-center gap-1.5 rounded-xl border px-4 text-sm font-medium transition-colors",
                   active
                     ? "border-foreground-intense text-foreground-intense bg-background"
-                    : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
+                    // border-border-strong 而不是 border-border：--border（#ebe7df on
+                    // #fdfcf8 = 1.20:1）只负责层级分隔，可交互部件边界需 ≥3:1
+                    // （WCAG 1.4.11）。三页筛选 chip 同修，见 data-viz-contrast.test.ts。
+                    : "border-border-strong text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
                   active && "shadow-[inset_0_-1px_0_0_var(--foreground-intense)]",
                 )}
               >
@@ -388,6 +390,13 @@ export function MemoriesPage() {
           每次数据变化读屏会朗读整份列表。 */}
       <p className="sr-only" aria-live="polite">
         {data ? `已加载 ${data.items.length} 条记忆，共 ${data.total} 条` : ""}
+      </p>
+
+      {/* 行主体的动作提示（F9）：行主 button 的可访问名是它内部的内容（记忆正文 /
+          用户 / scope / 状态），动作语义挂在这里的描述上。
+          不用 aria-label：那会整体覆盖内部文本，读屏只读标签。 */}
+      <p id="memory-row-hint" className="sr-only">
+        按回车或空格打开详情
       </p>
 
       <div ref={resultsRef} aria-busy={isFetching} className="scroll-mt-[calc(var(--header-h)+1rem)] md:scroll-mt-6">
@@ -457,7 +466,11 @@ export function MemoriesPage() {
                           且 drawer 打开）。右键 / ⌘-click 同理。 */}
                       <button
                         type="button"
-                        aria-label={`打开记忆 ${memory.memory_id}`}
+                        // 不用 aria-label：它会整体覆盖内部文本，读屏只读「打开记忆
+                        // mem_001」，而 button 内部有记忆正文 / 用户 / scope / 状态 /
+                        // 分类共 9 项 —— 治理台最该被读到的内容恰好读不到。
+                        // 改用 aria-describedby：可访问名仍是内容，动作提示挂在描述上。
+                        aria-describedby="memory-row-hint"
                         // select-text：<button> 的 UA 默认是 user-select: none，
                         // 不加就把「拖选记忆正文去复制」这个能力弄丢了（实测拖选拿不到
                         // 选区）。配上 shouldOpenOnClick，拖选仍然不会开抽屉。
@@ -468,14 +481,14 @@ export function MemoriesPage() {
                         }}
                       >
                       <span className="flex w-full items-baseline gap-3 mb-2">
-                        <span className="section-label text-[0.625rem] label-latin">
+                        <span className="section-label label-latin">
                           MEMORY · {memory.memory_id.slice(-3)}
                         </span>
                         <span className="font-mono text-xs text-foreground-soft">
-                          {memory.last_recalled_at ? formatTime(memory.last_recalled_at) : "never"}
+                          {memory.last_recalled_at ? formatTime(memory.last_recalled_at) : "从未召回"}
                         </span>
                         <span className="ml-auto text-sm text-foreground-muted tabular-nums">
-                          recalled <strong className="font-semibold text-foreground-intense">{memory.recall_count}×</strong>
+                          召回 <strong className="font-semibold text-foreground-intense">{memory.recall_count}×</strong>
                         </span>
                       </span>
                       <span className="block text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
@@ -530,6 +543,8 @@ export function MemoriesPage() {
                       </button>
                       <button
                         type="button"
+                        // 与桌面行同口径：可访问名是内部内容，动作语义挂在描述上。
+                        aria-describedby="memory-row-hint"
                         className="flex min-h-11 w-full flex-col gap-1 text-left"
                         onClick={() => openDetail(item)}
                       >
@@ -537,11 +552,16 @@ export function MemoriesPage() {
                           <span className="text-sm text-foreground-emphasis line-clamp-2">{item.memory_text}</span>
                           <StatusBadge status={item.memory_status} />
                         </span>
-                        <span className="flex gap-2 text-xs text-foreground-muted">
+                        <span className="flex flex-wrap gap-2 text-xs text-foreground-muted">
+                          {/* user_id（F10）：旧实现移动卡没有这个字段，触屏用户看不到
+                              这条记忆属于谁 —— 2026-09 报告 F1 认定的 P0，桌面修了，
+                              移动端漏了。 */}
+                          <span className="font-mono">{item.user_id}</span>
+                          <span aria-hidden="true">·</span>
                           <span>{item.conflict_slot ?? "无槽位"}</span>
-                          <span>·</span>
+                          <span aria-hidden="true">·</span>
                           <span>{formatTime(item.valid_at)}</span>
-                          <span>·</span>
+                          <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">{item.recall_count}×</span>
                         </span>
                       </button>
@@ -554,7 +574,9 @@ export function MemoriesPage() {
             {/* 分页器 */}
             <nav className="flex items-center justify-between pt-4" aria-label="分页">
               <p className="flex items-center gap-2 text-sm tabular-nums text-foreground-muted">
-                {isFetching ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                {isFetching ? (
+                  <Skeleton aria-hidden="true" className="h-3.5 w-3.5 rounded-sm" />
+                ) : null}
                 {totalPages > 1
                   ? `第 ${applied.page} / ${totalPages} 页 · 共 ${data.total.toLocaleString()} 条`
                   : `共 ${data.total.toLocaleString()} 条`}

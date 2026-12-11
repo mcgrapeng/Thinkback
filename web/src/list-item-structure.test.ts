@@ -65,22 +65,29 @@ describe("记忆行：<li> 是纯列表项", () => {
     expect(listItemOpenTag()).not.toMatch(/onClick/);
   });
 
-  it("行内有真 button 承担「打开详情」", () => {
-    expect(MEMORIES).toMatch(/aria-label=\{`打开记忆 \$\{memory\.memory_id\}`\}/);
+  it("行内有真 button 承担「打开详情」（可访问名是内容，不靠 aria-label）", () => {
+    // F9：旧实现用 aria-label={`打开记忆 ${memory.memory_id}`}，它会整体覆盖内部
+    // 文本 —— 读屏只读「打开记忆 mem_001」，而 button 内部有记忆正文 / 用户 /
+    // scope / 状态 / 分类共 9 项。现在靠 aria-describedby 挂动作提示。
+    const main = MEMORIES.match(/<button[\s\S]{0,500}?select-text[\s\S]{0,200}?>/)?.[0] ?? "";
+    expect(main, "找不到行主 button").not.toBe("");
+    expect(main).toMatch(/aria-describedby="memory-row-hint"/);
+    expect(main, "aria-label 会吞掉记忆正文").not.toMatch(/aria-label=/);
   });
 
   it("checkbox 与主 button 是兄弟（不是嵌套）", () => {
-    // 主 button 必须不是 checkbox 的后代：两者的 aria-label 各自独立，且 checkbox
-    // 的开标签里不能包含「打开记忆」。
+    // 主 button 必须不是 checkbox 的后代：两者的可访问名各自独立，且 checkbox
+    // 的开标签里不能包含 select-text（那是主 button 的标记）。
     const checkbox = MEMORIES.match(/<button[\s\S]{0,500}?role="checkbox"[\s\S]{0,600}?>/)?.[0] ?? "";
     expect(checkbox, "找不到 checkbox").not.toBe("");
-    expect(checkbox).not.toContain("打开记忆");
+    expect(checkbox).not.toContain("select-text");
+    expect(checkbox).not.toContain("memory-row-hint");
   });
 });
 
 describe("行主体可拖选文字", () => {
   it("主 button 带 select-text（<button> 默认 user-select: none）", () => {
-    const main = MEMORIES.match(/<button[\s\S]{0,400}?aria-label=\{`打开记忆[\s\S]{0,500}?>/)?.[0] ?? "";
+    const main = MEMORIES.match(/<button[\s\S]{0,500}?select-text[\s\S]{0,200}?>/)?.[0] ?? "";
     expect(main, "找不到主 button").not.toBe("");
     expect(main).toContain("select-text");
   });

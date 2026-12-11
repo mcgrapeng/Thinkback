@@ -137,11 +137,16 @@ export function OverviewPage() {
   // 每个指标的极性显式声明：数值变大是好事还是坏事。
   // 旧实现每处各写一遍 `delta > 0 ? "text-error" : "text-success"`，
   // 把「有效记忆增加」染成红色 —— 语义色与业务含义相反。
+  //
+  // suffix 是给人读的旁白（F11）：界面 lang="zh-CN"，旧实现却是 tasks /
+  // needs attention / all clear / % used / stable —— 实测页面上 30 处纯英文片段。
+  // label 仍保留英文（RUNNING / FAILED / UPTIME 走 label-latin，是既定设计）：
+  // 标签是字段名，旁白是数据。
   const pulses = [
     {
       label: "RUNNING",
       value: String(data.tasks.running ?? 0),
-      suffix: "tasks",
+      suffix: "个任务",
       tone: "neutral" as const,
       delta: prevValues?.running !== undefined ? (data.tasks.running ?? 0) - prevValues.running : undefined,
       polarity: "lower-better" as DeltaPolarity,
@@ -150,8 +155,11 @@ export function OverviewPage() {
     {
       label: "FAILED",
       value: String(failed),
-      tone: failed > 0 ? ("warning" as const) : ("neutral" as const),
-      suffix: failed > 0 ? "needs attention" : "all clear",
+      // F15：旧实现声明 tone: "warning" 却在渲染时写 `pulse.tone === "warning" ?
+      // "text-error"` —— 数字是 error 红（实测 rgb(194,38,27)），紧邻的「需关注」
+      // 徽章是 warning 橙，同一状态两种色。统一成 error。
+      tone: failed > 0 ? ("error" as const) : ("neutral" as const),
+      suffix: failed > 0 ? "需关注" : "全部正常",
       delta: prevValues ? failed - prevValues.failed : undefined,
       polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.failed_24h ?? [],
@@ -159,7 +167,7 @@ export function OverviewPage() {
     {
       label: "L3 QUEUE",
       value: `${queueUsed}/${data.l3.max_pending_tasks}`,
-      suffix: `${queuePct}% used`,
+      suffix: `已用 ${queuePct}%`,
       tone: "neutral" as const,
       delta: undefined,
       polarity: "lower-better" as DeltaPolarity,
@@ -168,7 +176,7 @@ export function OverviewPage() {
     {
       label: "UPTIME",
       value: formatUptime(health.data?.uptime_seconds ?? 0),
-      suffix: health.data ? "stable" : "—",
+      suffix: health.data ? "稳定运行" : "—",
       tone: "neutral" as const,
       delta: undefined,
       polarity: "higher-better" as DeltaPolarity,
@@ -303,12 +311,12 @@ export function OverviewPage() {
                 {Math.abs(activeDelta)}
               </span>
             ) : (
-              <span className="text-base text-foreground-muted">stable</span>
+              <span className="text-base text-foreground-muted">持平</span>
             )}
             <span className="text-sm text-foreground-muted">
-              next refresh · {secondsToNext}s
+              下次刷新 · {secondsToNext} 秒
             </span>
-            <StaleIndicator updatedAt={dataUpdatedAt} prefix="last sync" />
+            <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
           </div>
         </div>
         <p className="mt-5 max-w-2xl text-base text-foreground-muted leading-relaxed">
@@ -329,8 +337,8 @@ export function OverviewPage() {
               <p className="section-label label-latin">{pulse.label}</p>
               <p
                 className={cn(
-                  "text-display-md tabular-nums leading-none",
-                  pulse.tone === "warning" ? "text-error" : "text-foreground-intense",
+                  "text-display-md-grid tabular-nums leading-none",
+                  pulse.tone === "error" ? "text-error" : "text-foreground-intense",
                 )}
               >
                 {pulse.value}
@@ -342,8 +350,8 @@ export function OverviewPage() {
                   height={28}
                   fill
                   smooth
-                  strokeClass={pulse.tone === "warning" ? "stroke-error" : "stroke-foreground-emphasis"}
-                  endClass={pulse.tone === "warning" ? "fill-error" : "fill-foreground-intense"}
+                  strokeClass={pulse.tone === "error" ? "stroke-error" : "stroke-foreground-emphasis"}
+                  endClass={pulse.tone === "error" ? "fill-error" : "fill-foreground-intense"}
                   ariaLabel={`${pulse.label} 过去 24h 趋势`}
                 />
               ) : null}
@@ -388,7 +396,7 @@ export function OverviewPage() {
               }}
               className="text-sm text-foreground-emphasis hover:underline"
             >
-              {failed} item{failed !== 1 ? "s" : ""} →
+              {failed} 项 →
             </AppLink>
           </div>
           <ul className="divide-y divide-border-muted border-y border-border-muted">
@@ -557,25 +565,25 @@ export function OverviewPage() {
               </div>
               <dl className="hidden sm:grid grid-cols-4 gap-3 text-right">
                 <div>
-                  <dt className="text-[0.625rem] text-foreground-muted">append ok</dt>
+                  <dt className="text-xs text-foreground-muted">append ok</dt>
                   <dd className="font-mono text-sm tabular-nums text-success">
                     {throughput.append_ok.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[0.625rem] text-foreground-muted">append fail</dt>
+                  <dt className="text-xs text-foreground-muted">append fail</dt>
                   <dd className={cn("font-mono text-sm tabular-nums", throughput.append_fail.count > 0 ? "text-error" : "text-foreground-emphasis")}>
                     {throughput.append_fail.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[0.625rem] text-foreground-muted">recall ok</dt>
+                  <dt className="text-xs text-foreground-muted">recall ok</dt>
                   <dd className="font-mono text-sm tabular-nums text-foreground-emphasis">
                     {throughput.recall_ok.count}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[0.625rem] text-foreground-muted">recall fail</dt>
+                  <dt className="text-xs text-foreground-muted">recall fail</dt>
                   <dd className={cn("font-mono text-sm tabular-nums", throughput.recall_fail.count > 0 ? "text-error" : "text-foreground-emphasis")}>
                     {throughput.recall_fail.count}
                   </dd>
@@ -654,7 +662,7 @@ export function OverviewPage() {
             </div>
             <CardDescription className="text-xs flex items-center gap-2">
               Top-5
-              <StaleIndicator updatedAt={dataUpdatedAt} prefix="updated" />
+              <StaleIndicator updatedAt={dataUpdatedAt} prefix="更新于" />
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">

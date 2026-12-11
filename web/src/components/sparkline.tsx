@@ -52,6 +52,11 @@ export function Sparkline({
     : points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const fillPath = `${path} L${points[points.length - 1]![0].toFixed(1)},${height - pad} L${points[0]![0].toFixed(1)},${height - pad} Z`;
   const last = points[points.length - 1]!;
+  // F13：渐变用 stopColor="currentColor"，而 currentColor 取自 svg 的 `color`。
+  // 旧实现没设 color，currentColor 落到继承来的 --foreground —— 实测 FAILED 指标
+  // 描边是 error 红 rgb(194,38,27)，面积填充却是灰 rgb(54,65,83)，语义色只用了
+  // 一半。把 strokeClass 的 stroke- 前缀换成 text-，让 currentColor 与描边同源。
+  const fillColorClass = strokeClass.replace(/^stroke-/, "text-");
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
@@ -61,7 +66,7 @@ export function Sparkline({
       // 不设 preserveAspectRatio="none"：那会把末端圆点压成椭圆（用缺陷换缺陷）。
       // 默认的等比缩放在窄容器下高度跟着降（容器 180px -> 33px），圆点保持正圆。
       style={{ width: "100%", maxWidth: `${width}px`, height: "auto" }}
-      className={cn("block", className)}
+      className={cn("block", fillColorClass, className)}
       role="img"
       aria-label={ariaLabel}
     >
