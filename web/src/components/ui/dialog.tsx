@@ -34,8 +34,11 @@ const DialogContent = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
+    {/* aria-modal：Radix 1.1.23 不设（实测 alertdialog / dialog 都为 null），见 sheet.tsx
+        同处注释。手写的 onboarding-dialog.tsx 显式写了，这里补齐使全站弹层一致。 */}
     <DialogPrimitive.Content
       ref={ref}
+      aria-modal="true"
       className={cn(
         "dialog-pop fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-background p-6 shadow-lg",
         className,

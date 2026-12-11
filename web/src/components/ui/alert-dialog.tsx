@@ -30,8 +30,11 @@ const AlertDialogContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPortal>
     <AlertDialogOverlay />
+    {/* aria-modal：Radix 1.1.23 不设（实测 alertdialog / dialog / sheet 三处都为 null），
+        见 sheet.tsx 同处注释。这里是最危险的确认弹层（不可逆删除），读屏不能读穿背景。 */}
     <AlertDialogPrimitive.Content
       ref={ref}
+      aria-modal="true"
       className={cn(
         "dialog-pop fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-background p-6 shadow-lg",
         className,

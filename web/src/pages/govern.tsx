@@ -51,7 +51,9 @@ import { AppLink } from "@/components/app-link";
 import { useDocumentTitle } from "@/lib/document-title";
 
 export function GovernPage() {
-  useDocumentTitle("治理操作台");
+  // 与侧栏 label / H1 同名（实测不一致：H1 改为「治理操作」后这里仍写「治理操作台」，
+  // 浏览器标签与页内标题叫同一个页面两个名字）。
+  useDocumentTitle("治理操作");
   const navigate = useNavigate({ from: "/govern" });
   // 类型由路由的 validateSearch 保证（见 main.tsx）。
   const search = useSearch({ from: "/govern" });
@@ -331,18 +333,32 @@ export function GovernPage() {
             ) : null}
             {deleteIsAll ? (
               <div className="rounded-2xl border border-error-strong/40 bg-error-soft/30 p-4 space-y-2">
-                <FormField
-                  label="复述该用户 ID 以确认（不可逆操作）"
-                  htmlFor="del-confirm"
-                  hint={`输入 ${deleteForm.user_id || "用户 ID"} 后按钮才会启用。`}
-                >
-                  <Input
-                    id="del-confirm"
-                    className="font-mono"
-                    value={confirmText}
-                    onChange={(event) => setConfirmText(event.target.value)}
-                  />
-                </FormField>
+                {/* 复述不匹配要**明说**（DESIGN.md：「label 在上、error 在下」）：旧实现只靠
+                    submit disabled，实测 fill 错误值时 aria-invalid=null、无任何错误文案、
+                    submit 无 title —— 用户不知道为什么点不动，而这是全台最危险的操作。 */}
+                {(() => {
+                  const mismatch =
+                    confirmText.trim().length > 0 &&
+                    deleteForm.user_id.trim().length > 0 &&
+                    confirmText !== deleteForm.user_id;
+                  return (
+                    <FormField
+                      label="复述该用户 ID 以确认（不可逆操作）"
+                      htmlFor="del-confirm"
+                      hint={`输入 ${deleteForm.user_id || "用户 ID"} 后按钮才会启用。`}
+                      error={mismatch ? "与上方用户 ID 不一致，请重新输入。" : undefined}
+                    >
+                      <Input
+                        id="del-confirm"
+                        className="font-mono"
+                        value={confirmText}
+                        aria-invalid={mismatch || undefined}
+                        aria-describedby={mismatch ? "del-confirm-error" : undefined}
+                        onChange={(event) => setConfirmText(event.target.value)}
+                      />
+                    </FormField>
+                  );
+                })()}
                 <p className="flex items-center gap-1.5 text-xs text-error">
                   <AlertTriangle aria-hidden="true" className="size-3.5" />
                   用户全局删除将抹除该用户全部记忆,且审计记录中标记为不可恢复。
