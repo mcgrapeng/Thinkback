@@ -126,7 +126,7 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
-        "relative flex h-10 min-h-11 pointer-coarse:min-h-11 items-center gap-2.5 rounded-lg pl-4 pr-3 text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
+        "relative flex h-10 min-h-11 items-center gap-2.5 rounded-lg pl-4 pr-3 text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
         active && "bg-background-muted pl-3 text-foreground-intense font-semibold",
       )}
     >

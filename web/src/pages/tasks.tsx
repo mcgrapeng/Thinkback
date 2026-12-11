@@ -50,26 +50,26 @@ function TaskDetail({ task }: { task: TaskItem }) {
   return (
     <div className="grid grid-cols-1 gap-4 px-5 pb-5 pt-1 sm:grid-cols-2">
       <div className="space-y-1">
-        <p className="section-label label-latin text-[0.625rem]">REQUEST ID</p>
+        <p className="section-label label-latin">REQUEST ID</p>
         <p className="break-all font-mono text-xs text-foreground-emphasis">
           {task.request_id}
         </p>
       </div>
       <div className="space-y-1">
-        <p className="section-label label-latin text-[0.625rem]">SCOPE</p>
-        <pre className="overflow-auto rounded-lg bg-background-muted p-2 font-mono text-[0.6875rem] text-foreground-emphasis">
+        <p className="section-label label-latin">SCOPE</p>
+        <pre className="overflow-auto rounded-lg bg-background-muted p-2 font-mono text-xs text-foreground-emphasis">
           {JSON.stringify(task.scope, null, 2)}
         </pre>
       </div>
       <div className="sm:col-span-2 space-y-1">
-        <p className="section-label label-latin text-[0.625rem]">RESULT · JSON</p>
-        <pre className="max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[0.6875rem] text-foreground-emphasis">
+        <p className="section-label label-latin">RESULT · JSON</p>
+        <pre className="max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-xs text-foreground-emphasis">
           {JSON.stringify(task.result ?? {}, null, 2)}
         </pre>
       </div>
       {task.last_error ? (
         <div className="sm:col-span-2 space-y-1">
-          <p className="section-label label-latin text-[0.625rem] text-error">LAST ERROR</p>
+          <p className="section-label label-latin text-error">LAST ERROR</p>
           <p className="break-all rounded-lg bg-error-soft/40 p-3 font-mono text-xs text-error">
             {task.last_error}
           </p>
@@ -259,7 +259,7 @@ export function TasksPage() {
         description="后台任务队列实时视图 · 展开行查看错误与结果"
         actions={
           <div className="flex items-center gap-3">
-            <StaleIndicator updatedAt={dataUpdatedAt} prefix="last sync" />
+            <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
             <Button variant="outline" size="sm" onClick={() => refetch()}>
               <RefreshCw aria-hidden="true" /> 刷新
             </Button>
@@ -291,7 +291,7 @@ export function TasksPage() {
               <p className="section-label label-latin">{kpi.label}</p>
               <p
                 className={cn(
-                  "text-display-md tabular-nums leading-none",
+                  "text-display-md-grid tabular-nums leading-none",
                   value > 0 ? toneClass : "text-foreground-intense",
                 )}
               >
@@ -333,7 +333,10 @@ export function TasksPage() {
                 "relative min-h-11 rounded-xl border px-4 text-sm font-medium transition-colors",
                 active
                   ? "border-foreground-intense text-foreground-intense bg-background"
-                  : "border-border text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
+                  // border-border-strong 而不是 border-border：--border（#ebe7df on
+                  // #fdfcf8 = 1.20:1）只负责层级分隔，可交互部件边界需 ≥3:1
+                  // （WCAG 1.4.11）。三页筛选 chip 同修，见 data-viz-contrast.test.ts。
+                  : "border-border-strong text-foreground-muted hover:text-foreground-emphasis hover:bg-background-muted",
                 active && "shadow-[inset_0_-1px_0_0_var(--foreground-intense)]",
               )}
             >

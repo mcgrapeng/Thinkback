@@ -5,10 +5,16 @@
  *   里，其余 48 处 `hover:` 工具类全裸（构建产物 17 条 :hover，只有 2 组在 media
  *   内）—— 触屏点完按钮「粘住」上浮 / 底色，直到点别处。
  *
+ *   中间方案（已废弃）：文件末尾的 `@media (hover: none)` 复位位移 / 阴影。
+ *   F8 实测它多余且有害 —— Tailwind v4.3.3 的内置 hover 变体自带 `(hover: hover)`
+ *   守卫（源码 `i.static("hover", p => { p.nodes = [H("&:hover", [B("@media",
+ *   "(hover: hover)", p.nodes)])] })`），11 条 hover: 工具类全在 media 块内；而未分层
+ *   的复位块会误伤常驻声明（对话框 shadow-lg、govern 链接的常驻 underline、
+ *   -translate-x/y-1/2 居中）。已删除，现在只靠内置守卫 + 自写规则包 media。
+ *
  *   踩过的坑：想用 `@custom-variant hover (@media (hover: hover) { &:hover })`
  *   一次性覆盖，但 Tailwind v4.3.3 不支持在 custom-variant 选择器里嵌 @media ——
  *   实测四种写法生成的 `hover:` 规则数都是 **0**，等于把悬停整体删掉（比原问题更糟）。
- *   现在的做法是文件末尾的 `@media (hover: none)` 复位位移 / 阴影。
  *
  * C2：`transition-[transform,colors,box-shadow]` 里的 `colors` 不是合法
  *   transition-property 值（getComputedStyle 原样返回、浏览器忽略），而 v4 的上浮
@@ -27,27 +33,18 @@ function code(source: string): string {
 }
 
 describe("C1 触屏不应用悬停样式", () => {
-  it("有 @media (hover: none) 复位规则", () => {
-    expect(CSS).toMatch(/@media\s*\(hover:\s*none\)/);
+  it("没有 (hover: none) 复位块（F8：它误伤常驻声明，Tailwind v4.3.3 已自带守卫）", () => {
+    // 旧实现靠未分层的 `@media (hover: none) { *:hover { translate: none;
+    // box-shadow: none; text-decoration-line: none } }` 盖住 hover: 工具类。
+    // 实测 Tailwind v4.3.3 的内置 hover 变体自带 `(hover: hover)` 守卫（11 条
+    // hover: 工具类全在 media 块内、裸露 0 条）—— 复位块多余，而它自己误伤三类
+    // 常驻声明：对话框 shadow-lg、govern 链接的常驻 underline、-translate-x/y-1/2 居中。
+    expect(code(CSS)).not.toMatch(/@media\s*\(hover:\s*none\)/);
   });
 
-  it("复位规则盖住位移与阴影（hover 工具类会设的属性）", () => {
-    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(block, "找不到 (hover: none) 块").not.toBe("");
-    expect(block).toMatch(/translate:\s*none/);
-    expect(block).toMatch(/box-shadow:\s*none/);
-  });
-
-  it("复位规则不用 !important（否则会盖掉元素自身的类，按钮底色消失）", () => {
-    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(block).not.toContain("!important");
-  });
-
-  it("复位规则不用 revert / inherit / revert-layer（实测分别回落成透明 / 白底黑字 / UA 按钮色）", () => {
-    const block = CSS.match(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
-    for (const bad of ["revert", "inherit"]) {
-      expect(block, `不应使用 ${bad}`).not.toMatch(new RegExp(`:\\s*${bad}`));
-    }
+  it("没有用 *:hover 全局复位（那会抹掉常驻的 translate / box-shadow / underline）", () => {
+    const css = code(CSS);
+    expect(css).not.toMatch(/\*:hover\s*\{/);
   });
 
   it("没有把 hover 变体改坏（@custom-variant hover 会让悬停整体消失）", () => {

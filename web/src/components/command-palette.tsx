@@ -157,7 +157,13 @@ export function CommandPalette() {
                   id={`command-palette-item-${i}`}
                   role="option"
                   aria-selected={i === activeIndex}
-                  className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm hover:bg-background-muted focus-visible:bg-background-muted focus-visible:outline-none"
+                  // 选中态必须看得见：旧实现只设 aria-selected，CSS 里对 aria-selected
+                  // 零命中 —— 实测按 ArrowDown 后三项底色全是 rgba(0,0,0,0)，键盘用户
+                  // 看不到自己在哪一项（读屏能收到，视觉收不到）。
+                  //
+                  // 不再加 hover:bg-*：onMouseEnter 已同步 activeIndex，悬停与选中
+                  // 是同一个状态。两个来源会同时点亮两项（鼠标停一项、键盘移到另一项）。
+                  className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm aria-selected:bg-background-muted aria-selected:text-foreground-intense focus-visible:outline-none"
                   onMouseEnter={() => setActiveIndex(i)}
                   onClick={() => go(item)}
                 >

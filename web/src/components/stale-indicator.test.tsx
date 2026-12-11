@@ -18,15 +18,23 @@ describe("StaleIndicator", () => {
     vi.setSystemTime(new Date("2026-05-04T10:00:00Z"));
     render(<StaleIndicator updatedAt={Date.now()} />);
 
-    expect(screen.getByText(/just now/)).toBeInTheDocument();
-    expect(screen.getByText(/just now/)).toHaveClass("text-foreground-muted");
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
+    expect(screen.getByText(/刚刚/)).toHaveClass("text-foreground-muted");
 
     act(() => {
       vi.advanceTimersByTime(31_000);
     });
 
-    const stale = screen.getByText(/31s ago/);
+    const stale = screen.getByText(/31 秒前/);
     expect(stale).toHaveClass("text-warning");
+  });
+
+  it("时间词是中文（F11：界面 lang=zh-CN，旧实现是 just now / Xs ago）", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-04T10:00:00Z"));
+    render(<StaleIndicator updatedAt={Date.now()} />);
+    expect(screen.queryByText(/just now/)).not.toBeInTheDocument();
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
   });
 
   it("自定义前缀", () => {

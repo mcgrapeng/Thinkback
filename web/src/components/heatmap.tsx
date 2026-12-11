@@ -4,6 +4,20 @@
 import { useId, useState } from "react";
 import { cn } from "@/lib/utils";
 
+/** 非零格的最低不透明度。
+ *
+ * 旧实现是 `0.15 + intensity * 0.85`。下限 0.15 渲染出的颜色（亮色 info@0.15 =
+ * #d9e9f3）与零值格 #f5f2ec 只差 1.11:1 —— 「0 次」与「1 次」分不开。
+ *
+ * 取 0.40：亮色下对卡面 1.84:1、对零值格 1.65:1；暗色下 2.60 / 2.38，双模式都过
+ * 1.5:1。0.35 刚好卡在 1.51，裕度太薄。
+ *
+ * 图例色带必须从同一个下限起步（LEGEND_STEPS），否则图例与实际编码不符。 */
+const INTENSITY_FLOOR = 0.4;
+
+/** 图例色带：下限到 1 等距 5 档。最低档等于 INTENSITY_FLOOR。 */
+const LEGEND_STEPS = [0.4, 0.55, 0.7, 0.85, 1] as const;
+
 export function Heatmap({
   data,
   rows = 5,
@@ -69,7 +83,7 @@ export function Heatmap({
               )}
               style={
                 v > 0
-                  ? { opacity: 0.15 + intensity * 0.85 }
+                  ? { opacity: INTENSITY_FLOOR + intensity * (1 - INTENSITY_FLOOR) }
                   : undefined
               }
             />
@@ -82,10 +96,10 @@ export function Heatmap({
       </p>
       {/* 图例:色带 + 少→多 + 时间轴 */}
       {showLegend ? (
-        <div className="flex items-center gap-2 text-[0.625rem] text-foreground-soft">
+        <div className="flex items-center gap-2 text-xs text-foreground-soft">
           <span>少</span>
           <div className="flex h-2 flex-1 gap-px overflow-hidden rounded-full">
-            {[0.15, 0.35, 0.55, 0.75, 1].map((o) => (
+            {LEGEND_STEPS.map((o) => (
               <div
                 key={o}
                 className={cn("flex-1", cellClassName ?? "bg-info")}

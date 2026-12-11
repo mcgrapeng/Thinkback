@@ -26,14 +26,18 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        // 默认尺寸也带触屏下限：旧实现 h-10 = 40px，实测「检索」按钮在 390px 触屏上
-        // 只有 40px。鼠标设备视觉不变。
-        default: "h-10 min-h-11 pointer-coarse:min-h-11 px-5",
-        // 触达尺寸用 pointer: coarse 判定，而不是 Tailwind 的 sm: 断点：
+        // 默认尺寸也带触达下限：旧实现 h-10 = 40px，实测「检索」按钮在 390px 触屏上
+        // 只有 40px。
+        default: "h-10 min-h-11 px-5",
+        // 触达尺寸无条件声明 min-h-11（44px），不靠断点也不靠指针类型：
         // 旧实现是 `sm:min-h-11`，在 820px 平板（触屏）上 sm: 已生效，于是又回落成
         // min-h-8 = 32px（实测分页按钮 32px、chip 34px、侧栏链接 40px）。
-        // 鼠标设备保持 h-8 的紧凑视觉，触屏一律 44px。
-        sm: "h-8 px-3 text-xs min-h-11 pointer-coarse:min-h-11",
+        //
+        // 注意：`min-height` 压过 `height` —— h-8 写的是 height: 2rem，而 min-h-11
+        // 写的是 min-height: 2.75rem，所以**所有设备**（含桌面鼠标）实际都是 44px。
+        // 旧注释声称「鼠标设备保持 h-8 的紧凑视觉」与实现不符（实测 tasks 页 14 个
+        // 按钮全 44px）。h-8 只在内容超过 44px 时才起作用。
+        sm: "h-8 px-3 text-xs min-h-11",
         lg: "h-12 px-7 text-base",
         icon: "size-11",
       },

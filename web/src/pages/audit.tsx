@@ -103,7 +103,7 @@ function TimelineNode({
             hour12: false,
           })}
         </time>
-        <time className="text-[0.625rem] text-foreground-muted tabular-nums" dateTime={createdAt}>
+        <time className="text-xs text-foreground-muted tabular-nums" dateTime={createdAt}>
           {new Date(createdAt).toLocaleDateString("zh-CN", {
             month: "2-digit",
             day: "2-digit",
@@ -126,7 +126,10 @@ function TimelineNode({
       </div>
       {/* 右侧:内容卡 */}
       <div className="flex-1 min-w-0">
-        <div className="rounded-2xl border border-border bg-card p-4 hover:shadow-md transition-shadow">
+        {/* 静态卡片不对指针有反应（F14）：旧实现带 hover:shadow-md，但卡本身不可点
+            （实测 tabIndex=-1 / role=null）—— 悬停暗示「可点」却没有任何动作。
+            card.tsx 的 elevated 已因此移除 hover，这里是漏掉的一处。 */}
+        <div className="rounded-2xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center gap-2 mb-2">
           <Badge variant={tone as "error" | "info" | "neutral"}>
               {label}
@@ -157,7 +160,7 @@ function TimelineNode({
               <summary className="cursor-pointer text-xs text-foreground-muted hover:text-foreground-emphasis select-none">
                 详情 <span className="text-foreground-soft">({Object.keys(detail).length} 字段)</span>
               </summary>
-              <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-[0.6875rem] text-foreground-emphasis">
+              <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-xs text-foreground-emphasis">
                 {JSON.stringify(detail, null, 2)}
               </pre>
             </details>
@@ -200,7 +203,7 @@ export function AuditPage() {
         description="治理台操作留痕 · 只读不可篡改"
         actions={
           <div className="flex items-center gap-3">
-            <StaleIndicator updatedAt={dataUpdatedAt} prefix="last sync" />
+            <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
             {/* Select 回传 string；选项集合与路由白名单同源（ACTION_OPTIONS），且 URL
                 侧 validateSearch 会再夹一次。 */}
             <Select

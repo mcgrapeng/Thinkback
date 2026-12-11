@@ -11,11 +11,15 @@ import { extendTailwindMerge } from "tailwind-merge";
  *     实际渲染 15px 而不是 48px —— 「48px 副 KPI」的设计静默失效；
  *   - 任务监控 4 张 KPI、同理。
  * （hero 的 text-display-xl 没受害，只因为它用裸 className 而不是 cn()。）
+ *
+ * `display-md-grid` 是 md 的多列变体（总览 System Pulse / 任务页 KPI 的 2 列网格），
+ * 同样必须登记进 font-size 组 —— 否则它与 text-error / text-foreground-intense
+ * 出现在同一个 cn() 里时会被当颜色类删掉，复现上面那个静默失效。
  */
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      "font-size": [{ text: ["display-xl", "display-lg", "display-md"] }],
+      "font-size": [{ text: ["display-xl", "display-lg", "display-md", "display-md-grid"] }],
     },
   },
 });
