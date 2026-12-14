@@ -121,51 +121,73 @@
   --brand: #3b6fd4;
 }
 
+/* ── 暗色：近黑仪器舱（2026-12-14）────────────────────────────
+   旧实现是蓝调石板（#030712 / #0a0d18 / #101828），亮色是暖白纸面 —— 两套主题
+   是两个产品：底色一个暖一个冷，前景一个棕一个蓝，阴影一个暖棕一个冷蓝。
+
+   现在暗色对齐亮色的中性灰阶方向（Primer 的做法：亮暗两套灰阶方向相反，功能
+   token 共用同一批语义），实测自 axiom.co 首页（taste/axiom/ 画布）：
+     底 #090909（实测 lab(2.47865 0 0) 换算）/ 面板 #0c0c0c / 浮层 #111111
+
+   为什么不用 #000000：纯黑配纯白 21:1 长时间盯屏会刺眼；9% 灰度让巨型标题
+   「压得住场」又不晃眼，也避开了 DESIGN.md §2 禁纯黑的规矩。
+
+   墨色五档改为中性灰（旧实现带蓝调 #d0d5dd / #99a1af / #7a8394）：对底
+   19.08 / 17.16 / 9.60 / 5.77 / 4.70，最弱一级仍过 AA。
+
+   线的两档职责（照抄 Axiom 会踩 WCAG 1.4.11）：Axiom 全站只有一种线
+   #222222，对底 1.25:1 —— 远低于可交互边界 3:1。这里拆成两档：
+     --border        #222222  层级分隔（卡片边框 / 列表分隔线），允许浅
+     --border-strong #6e6e6e  可点击部件边界（按钮 / 输入框 / 选中框），3.91:1
+   Semi Design 的 rgba(255,255,255,.08) 是同一个坑（≈1.2:1），同样不照抄。 */
 .dark {
-  --background: #030712;
-  --background-subtle: #0a0d18;
-  --background-muted: #101828;
-  --background-strong: #1e2939;
-  --background-inverse: #f3f4f6;
-  --foreground-intense: #ffffff;
-  --foreground-emphasis: #f3f4f6;
-  --foreground: #d0d5dd;
-  --foreground-muted: #99a1af;
-  /* D10：旧值 #6a7282 在暗底 4.16:1 / 卡面 4.01:1 / 副底 3.67:1，均不达 AA。
-     #7a8394 → 5.27 / 5.08 / 4.65，三处全过。 */
-  --foreground-soft: #7a8394;
-  --border-muted: #101828;
-  --border: #1e2939;
-  --border-strong: #7b8494;
-  --border-emphasis: #4a5565;
-  --border-intense: #6a7282;
-  --border-warm: #1e2939;
-  --hover-warm: #1a2232;
-  --scrollbar-thumb: #364153;
-  --scrollbar-thumb-hover: #4a5565;
-  --primary: #f3f4f6;
-  --primary-foreground: #101828;
-  --secondary: #1e2939;
-  --secondary-foreground: #f3f4f6;
-  --accent: #1e2939;
-  --accent-foreground: #f3f4f6;
+  --background: #090909;
+  --background-subtle: #0c0c0c;
+  --background-muted: #111111;
+  --background-strong: #1f1f1f;
+  --background-inverse: #fafafa;
+  --foreground-intense: #fafafa;
+  --foreground-emphasis: #eeeeee;
+  --foreground: #b4b4b4;
+  --foreground-muted: #8a8a8a;
+  /* 旧值 #7a8394 带蓝调；中性灰 #7b7b7b 对底 4.70 / 卡面 4.62 / 副底 4.62，全过 AA。 */
+  --foreground-soft: #7b7b7b;
+  --border-muted: #1f1f1f;
+  --border: #222222;
+  /* 可交互部件边界：必须 ≥3:1（WCAG 1.4.11）。#6e6e6e 对底 3.91 / 卡面 3.84。 */
+  --border-strong: #6e6e6e;
+  --border-emphasis: #4a4a4a;
+  --border-intense: #8a8a8a;
+  --border-warm: #222222;
+  --hover-warm: #141414;
+  --scrollbar-thumb: #222222;
+  --scrollbar-thumb-hover: #4a4a4a;
+  --primary: #fafafa;
+  --primary-foreground: #090909;
+  --secondary: #111111;
+  --secondary-foreground: #fafafa;
+  --accent: #111111;
+  --accent-foreground: #fafafa;
   --destructive: #ff8a80;
-  --destructive-foreground: #030712;
-  --ring: #99a1af;
-  /* D9：旧值 #364153 对暗卡 1.88:1，不达 3:1。#6a7282 → 4.01:1。 */
-  --input: #6a7282;
-  --card: #0a0d18;
-  --card-foreground: #f3f4f6;
-  --popover: #0a0d18;
-  --popover-foreground: #f3f4f6;
-  /* 状态 6 档（text 色对 #0a0d18 卡面 ≥4.5:1） */
+  --destructive-foreground: #090909;
+  /* 焦点环用品牌色的亮阶：对底 7.80:1，比旧值 #99a1af（5.4:1）更醒目且带品牌识别。 */
+  --ring: #7da2ea;
+  /* 旧值 #6a7282 对暗卡 4.01:1；#6e6e6e 与 --border-strong 同值，3.84:1，表单与按钮边界一致。 */
+  --input: #6e6e6e;
+  --card: #0c0c0c;
+  --card-foreground: #fafafa;
+  --popover: #111111;
+  --popover-foreground: #fafafa;
+  /* 状态 6 档（text 色对 #0c0c0c 卡面 7.73–10.85:1，全过 AA） */
   --success: #30cf9a;  --success-soft: #00bb7f2e;  --success-strong: #00bb7f;
   --error: #ff8a80;    --error-soft: #fb2c362e;    --error-strong: #ff6568;
   --info: #6ecbff;     --info-soft: #00a5ef2e;     --info-strong: #00bcfe;
   --warning: #ff9350;  --warning-soft: #fe6e002e;  --warning-strong: #ff8524;
-  --neutral: #99a1af;  --neutral-soft: #98a2b32e;  --neutral-strong: #99a1af;
+  --neutral: #b4b4b4;  --neutral-soft: #98a2b32e;  --neutral-strong: #7b7b7b;
   --violet: #a79bd6;   --violet-soft: #ada2da2e;   --violet-strong: #ada2da;
-  /* 品牌色跨主题单值（见 :root 注释）：暗色侧栏面上 4.07:1，已达 3:1。 */
+  /* 品牌色跨主题单值（见 :root 注释）：暗色底上 4.18:1，已达 3:1。
+     11 个候选里只有它同时满足：饱和 64% ≤80%（§2 禁令）、对底 ≥3:1、白字在其上 ≥4.5:1。
+     Semi 的 #54A9FF 与 Axiom 的 #0090ff 都是饱和 100%，白字在其上只有 2.5–3.3:1。 */
   --brand: #3b6fd4;
 }
 
