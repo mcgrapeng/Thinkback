@@ -4,7 +4,7 @@
 改完同步更新这里。实现在 `web/src/index.css`（token 与工具类）与
 `web/src/components/ui/*`（组件）。
 
-历史决策见 `docs/specs/2026-10-08-thinkback-editorial-premium-design.md`。
+历史决策见 `docs/archive/specs/2026-10-08-thinkback-editorial-premium-design.md`。
 那份 spec 已与实现漂移（`max-w`、`.section-label` 字距），**以本文为准**。
 
 ---

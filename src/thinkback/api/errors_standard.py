@@ -1,6 +1,6 @@
 """标准化错误响应模型 + FastAPI 异常处理器。
 
-协议详见 docs/specs/2026-10-08-thinkback-integration-protocol-v1.md
+协议详见 docs/archive/specs/2026-10-08-thinkback-integration-protocol-v1.md（已废弃的 v1 协议）
 
 错误码表:
 TB-1001 400 参数校验失败
