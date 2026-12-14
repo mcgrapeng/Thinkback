@@ -12,6 +12,8 @@ import {
   ListTodo,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScrollText,
   Settings,
   ShieldAlert,
@@ -20,6 +22,7 @@ import {
 import { cn } from "@/lib/utils";
 import { AppLink } from "@/components/app-link";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Sheet,
   SheetContent,
@@ -71,7 +74,24 @@ function useDarkMode() {
   return { dark, toggle: () => setDark((value) => !value) };
 }
 
-function BrandMark() {
+const SIDEBAR_KEY = "thinkback-sidebar-collapsed";
+
+/** 侧栏收放状态，默认收起。
+ *
+ * 固定 256px 宽时 7 个导航项只占到 y=530，下面整片是死的（实测）——运维台需要的是
+ * 导航，不是常驻的 256px 装饰。收起成 64px 图标栏（图标 + tooltip），展开 208px。
+ * 选择记进 localStorage。 */
+function useSidebarCollapsed() {
+  const [collapsed, setCollapsed] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem(SIDEBAR_KEY) !== "0" : true,
+  );
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+  }, [collapsed]);
+  return { collapsed, toggle: () => setCollapsed((value) => !value) };
+}
+
+function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
       <svg
@@ -95,12 +115,14 @@ function BrandMark() {
         <circle cx="12" cy="18" r="3.2" className="fill-brand" />
         <circle cx="12" cy="18" r="1.3" className="fill-background-subtle" />
       </svg>
-      <p
-        className="text-sm font-semibold text-foreground-intense"
-      >
-        Thinkback
-        <span className="font-normal text-foreground-muted"> · 治理台</span>
-      </p>
+      {/* 收起时只留 logo 图形（图标栏 64px 装不下「Thinkback · 治理台」）。
+          展开 208px 时也要 nowrap：实测不加会折成「Thinkback · 治理」+「台」两行。 */}
+      {collapsed ? null : (
+        <p className="whitespace-nowrap text-sm font-semibold text-foreground-intense">
+          Thinkback
+          <span className="font-normal text-foreground-muted"> · 治理台</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -110,6 +132,7 @@ function NavLink({
   label,
   icon: Icon,
   active,
+  collapsed,
   onNavigate,
 }: {
   // 路由白名单而不是 string：<Link to> 的类型是字面量联合，宽化成 string 会报错。
@@ -118,17 +141,25 @@ function NavLink({
   label: string;
   icon: typeof Activity;
   active: boolean;
+  /** 收起时只渲染图标（文字由 tooltip 承担），链接仍占满 48px 宽保 44px 触达。 */
+  collapsed?: boolean;
   onNavigate?: () => void;
 }) {
-  return (
+  const link = (
     <AppLink
       to={to}
       transition={false}
       aria-current={active ? "page" : undefined}
+      // 收起时文字不渲染，可访问名靠 aria-label（否则读屏只读到一个空链接）。
+      aria-label={collapsed ? label : undefined}
       onClick={onNavigate}
       className={cn(
-        "relative flex h-10 min-h-11 items-center gap-2.5 rounded-lg pl-4 pr-3 text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
-        active && "bg-background-muted pl-3 text-foreground-intense font-semibold",
+        // 激活态不改 padding（旧实现 pl-4 → pl-3，实测图标与文字跳 4px），也不叠
+        // bg-background-muted（那是 hover 态，叠上后激活与悬停长得一样）。
+        // 激活信号只留两件：左边 3px 指示条 + 字重/前景色。
+        "relative flex h-10 min-h-11 items-center gap-2.5 rounded-lg text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
+        collapsed ? "justify-center px-0" : "pl-2 pr-3",
+        active && "text-foreground-intense font-semibold",
       )}
     >
       {active ? (
@@ -137,9 +168,18 @@ function NavLink({
           className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-primary"
         />
       ) : null}
-      <Icon aria-hidden="true" className="size-4" />
-      {label}
+      <Icon aria-hidden="true" className="size-4 shrink-0" />
+      {collapsed ? null : label}
     </AppLink>
+  );
+
+  // 收起时图标旁没有文字，用 tooltip 补上（TooltipProvider 在 main.tsx 根部）。
+  if (!collapsed) return link;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -160,6 +200,7 @@ function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { dark, toggle } = useDarkMode();
+  const { collapsed, toggle: toggleSidebar } = useSidebarCollapsed();
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
   const isFetching = useIsFetching();
@@ -167,15 +208,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const active = (to: string) =>
     to === "/" ? location.pathname === "/" : location.pathname.startsWith(to);
 
-  const navList = (onNavigate?: () => void) => (
+  // 移动端 Sheet 里始终展开（抽屉是临时层，不值得再做一套图标态）。
+  const navList = (onNavigate?: () => void, isCollapsed = false) => (
     <>
       {NAV_GROUPS.map((group) => (
-        <div key={group.label} className="flex flex-col gap-0.5">
+        <div key={group.label} className="flex flex-col gap-1">
           {/* 分组标题是中文（「监控」/「治理」/「集成」）：不加 tracking-wider。
-              字距只对拉丁字母有效，汉字加字距会被拉散（实测 0.96px）。 */}
-          <p className="px-3 pb-1 text-xs font-medium text-foreground-soft">
-            {group.label}
-          </p>
+              字距只对拉丁字母有效，汉字加字距会被拉散（实测 0.96px）。
+              收起时隐藏（64px 装不下，且图标已靠 tooltip 说明）。 */}
+          {isCollapsed ? null : (
+            <p className="px-2 pb-1 text-xs font-medium text-foreground-soft">
+              {group.label}
+            </p>
+          )}
           {group.items.map(({ to, label, icon }) => (
             <NavLink
               key={to}
@@ -183,6 +228,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               label={label}
               icon={icon}
               active={active(to)}
+              collapsed={isCollapsed}
               onNavigate={onNavigate}
             />
           ))}
@@ -241,13 +287,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
           //
           // 用 100dvh 而非 h-screen：iOS Safari 地址栏伸缩时 vh 不变，sticky 侧栏
           // 高度与实际可见高度不符，底部主题按钮被推出屏幕。
-          className="hidden shrink-0 flex-col gap-6 border-r border-border bg-background-subtle p-5 md:flex md:sticky md:top-0 md:h-[100dvh] md:w-64 md:overflow-y-auto"
+          //
+          // 宽度：收起 64px（图标栏）/ 展开 208px。固定 256px 时 7 个导航项只占到
+          // y=530，下面整片是死的（实测）——窄屏下主区多回 192px。
+          className={cn(
+            "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto",
+            collapsed ? "px-2 md:w-16" : "px-4 md:w-52",
+          )}
         >
-          <div className="px-1 pb-1 pt-1">
-            <BrandMark />
+          <div className={cn("pb-1 pt-1", collapsed ? "flex justify-center" : "px-2")}>
+            <BrandMark collapsed={collapsed} />
           </div>
-          {navList()}
-          <div className="mt-auto flex items-center justify-between px-1">
+          {navList(undefined, collapsed)}
+          <div
+            className={cn(
+              "mt-auto flex items-center px-2",
+              collapsed ? "flex-col gap-1" : "justify-between",
+            )}
+          >
             <Button
               variant="ghost"
               size="icon"
@@ -258,6 +315,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <HelpCircle aria-hidden="true" />
             </Button>
             <ThemeButton dark={dark} toggle={toggle} />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 text-foreground-muted"
+              onClick={toggleSidebar}
+              aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
+              aria-expanded={!collapsed}
+            >
+              {collapsed ? (
+                <PanelLeftOpen aria-hidden="true" />
+              ) : (
+                <PanelLeftClose aria-hidden="true" />
+              )}
+            </Button>
           </div>
         </nav>
 
