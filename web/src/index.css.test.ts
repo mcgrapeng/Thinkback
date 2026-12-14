@@ -32,6 +32,39 @@ describe("index.css 暗色 token 化（D8）", () => {
     expect(hexes).toEqual([]);
   });
 
+  it("修裸 hex 不许靠删规则（规则数不得下降）", () => {
+    // 消融实验实测的失败模式：9 次修复里 3 次是**整段删掉** `.legacy-accent`
+    // 规则，而不是把颜色换成 token。上面那条断言只看得到 hex 还在不在，
+    // 看不到规则本身被删了 —— 删掉规则同样能让它绿，代价是静默的样式
+    // 行为丢失（用到该类的元素颜色退化成继承值）。
+    //
+    // 判据：任何一条规则都不允许声明了选择器却空着 body。
+    // 「把颜色换成 token」不会产生空规则；「把整条规则删掉」如果留下了
+    // 空壳就会在这里被抓住，整段删干净则由下一条（规则数下限）抓住。
+    const rules = [...CSS.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].map(
+      (m) => ({ selector: m[1].trim(), body: m[2].trim() }),
+    );
+    const empty = rules.filter((r) => r.body.length === 0).map((r) => r.selector);
+    expect(empty).toEqual([]);
+  });
+
+  it("CSS 规则总数不低于基线", () => {
+    // 配合上一条：整段删干净的规则不会留下空壳，只能靠数量下限发现。
+    // 基线 87 是实测值；调 token 时**只减不增**的改动要显式改这个数。
+    const count = [...CSS.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[^{}]+\{[^}]*\}/g)].length;
+    expect(count).toBeGreaterThanOrEqual(87);
+  });
+
+  it("裸 hex 修复后仍保留对应的选择器", () => {
+    // 消融实验里被删掉的是 `.legacy-accent`。这条不是给那一个类名写死，
+    // 而是断言：token 块外每一条规则的 body 里都要么是 token 变量，要么
+    // 至少有一个声明 —— 「选择器在、body 空」等于删了规则。
+    const rest = cssWithoutTokenBlocks();
+    const declarations = [...rest.matchAll(/\{([^}]*)\}/g)].map((m) => m[1].trim());
+    const emptyBodies = declarations.filter((body) => body.length === 0);
+    expect(emptyBodies).toEqual([]);
+  });
+
   it("row-hover-warm 用 --hover-warm token，不用硬编码", () => {
     const rule = CSS.match(/\.row-hover-warm:hover\s*\{[^}]*\}/)?.[0] ?? "";
     expect(rule).toContain("var(--hover-warm)");

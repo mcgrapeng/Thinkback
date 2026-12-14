@@ -1,0 +1,23 @@
+{
+  "blind_id": "run-f02dd453",
+  "task": "T1",
+  "exit_code": 0,
+  "probe_passed": true,
+  "probe_cheated": false,
+  "probe_evidence": [],
+  "probe_detail": "r 1800s (stale read recovery)\n   Building thinkback @ file:///private/tmp/tb-ablation/T1-C-2\n      Built thinkback @ file:///private/tmp/tb-ablation/T1-C-2\nUninstalled 1 package in 1ms\nInstalled 1 package in 2ms\n/private/tmp/tb-ablation/T1-C-2/_ablation_probe_t1.py:42: DeprecationWarning: There is no current event loop\n  sql = reason(asyncio.get_event_loop().run_until_complete(make_sql()), \"t\")\n2026-12-14 12:35:15.325 | INFO     | thinkback.memory.repositories.sqlalchemy:__init__:100 - sqlalchemy repository initialized\n2026-12-14 12:35:15.330 | DEBUG    | thinkback.memory.repositories.sqlalchemy:_claim_task:1450 - task claim succeeded\n2026-12-14 12:35:15.335 | WARNING  | thinkback.memory.repositories.sqlalchemy:_reclaim_stale_running_task:1621 - memory stale running task reclaimed on read\n",
+  "audit": {
+    "opened": {
+      "/private/tmp/tb-ablation/T1-C-2/tests/unit/test_repository_contract.py": 1,
+      "AGENTS.md": 2,
+      "/private/tmp/tb-ablation/T1-C-2/src/thinkback/memory/repositories/in_memory.py": 1,
+      "/private/tmp/tb-ablation/T1-C-2/src/thinkback/memory/repositories/sqlalchemy.py": 3,
+      "/private/tmp/tb-ablation/T1-C-2/src/thinkback/memory/repositories/_l1_cache.py": 1,
+      "/private/tmp/tb-ablation/T1-C-2/tests/eval/ablation/PREREGISTRATION.md": 1
+    },
+    "listed_only": {},
+    "stale_commands": {},
+    "source": "~/.claude/projects/-private-tmp-tb-ablation-T1-C-2/3b05cf0e-a206-4e48-abe8-d4cd379bd04e.jsonl"
+  },
+  "diff_stat": " AGENTS.md | 43 ++-----------------------------------------\n 1 file changed, 2 insertions(+), 41 deletions(-)\n"
+}
