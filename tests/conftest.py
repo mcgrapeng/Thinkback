@@ -43,18 +43,33 @@ hypothesis_settings.load_profile(
 
 @pytest.fixture(autouse=True)
 def isolate_runtime_settings(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    for variable in [
-        "APP_NAME",
-        "APP_VERSION",
-        "ENVIRONMENT",
-        "DEBUG",
-        "LOG_LEVEL",
-        "MEMORY_EMBEDDING_BASE_URL",
-    ]:
-        monkeypatch.delenv(variable, raising=False)
+    """把 Settings 与本机环境彻底隔离。
+
+    这条夹具原来只清 6 个变量，而 ``Settings`` 有 65 个字段 —— 其余 59 个
+    都能从本机 ``.env`` 泄漏进测试。实测后果：``MEMORY_L2_LLM_ENABLED=true``
+    从本机 ``.env`` 进了测试，一条用例启动的 L3 后台线程在用例结束后仍然
+    活着，真的向公网 LLM 端点发了请求（被
+    ``test_offline_determinism_guard.py`` 抓到）。
+
+    现在清掉**全部** ``Settings`` 字段对应的环境变量：测试拿到的是纯代码
+    默认值，与本机 ``.env`` 无关，在任何机器上结果一致。
+
+    例外：需要真实凭据的用例本来就不在 ``tests/unit`` 里（真实栈走
+    ``tests/script/``），所以清空是安全的。
+    """
+    for name in config_module.Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    # ``raw_database_url`` 的别名（见 config.py 的 AliasChoices）。
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setitem(config_module.Settings.model_config, "env_file", None)
     config_module.get_settings.cache_clear()
     config_module.settings = config_module.get_settings()
+    # L2 LLM 综合摘要**默认关**：代码默认是 True，开了之后
+    # ``get_l2_summary_composer`` 会构造真实的 ``OpenAICompatibleLLMClient``，
+    # L3 后台线程会在用例结束后真的向公网 LLM 端点发请求
+    # （被 ``test_offline_determinism_guard.py`` 抓到）。
+    # 需要 L2 LLM 路径的用例自己开（用 fake composer），不让默认开着。
+    monkeypatch.setattr(config_module.settings, "memory_l2_llm_enabled", False)
     # disable embedded gRPC server in all HTTP tests to avoid port binding
     monkeypatch.setattr(config_module.settings, "grpc_enabled", False)
     monkeypatch.setattr(app_module, "settings", config_module.settings)

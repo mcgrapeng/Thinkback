@@ -1,7 +1,7 @@
 """P0 short pressure suite for real thinkback -> Mem0 -> Milvus checks.
 
 V1 边界：本脚本 rebuild 子流程依赖 `POST /v2/memory/rebuild`，但 V1 不对外暴露该端点
-（取舍见 docs/memory/Thinkback记忆三层架构.md §0.2 / §5）。本脚本相关段落已临时跳过，
+（取舍见 docs/adr/0011-contract-replaces-in-place.md）。本脚本相关段落已临时跳过，
 完整 rebuild 真实链路验证作为 V2/V3 整体清理的一部分按 §0.2 推进。
 """
 
@@ -603,7 +603,7 @@ def _run_delete_rebuild_probe(
     )
     return {
         "skipped": True,
-        "reason": "rebuild endpoint not exposed in V1; see Thinkback记忆三层架构 §0.2 / §5",
+        "reason": "rebuild endpoint not exposed; see docs/adr/0011-contract-replaces-in-place.md",
         "passed": True,
         "failed_cases": [],
         "failed_metrics": {},

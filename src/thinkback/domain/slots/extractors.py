@@ -1,7 +1,7 @@
 """记忆/源文本侧的槽位抽取器。
 
 8 个 P0 槽位的正则抽取器，输入是记忆文本或对话源文本，输出槽位值。
-全部为纯函数；模式表与 `Thinkback记忆三层架构` §0 的槽位词表对应。
+全部为纯函数；模式表见 `_vocabulary.py`，槽位名与属性的映射见 `canonical.py`。
 """
 
 from __future__ import annotations
