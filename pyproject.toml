@@ -101,6 +101,12 @@ testpaths = ["tests/unit"]
 python_functions = ["test"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
+markers = [
+    # 审计层用例：需要把整份套件（或大块子集）重跑一遍，分钟级。
+    # 不进 make check —— check 里的 test 本身已经跑过一遍套件。
+    # 用 `-m "not slow"` 排除，或 `-m slow` 单独跑。
+    "slow: 分钟级的审计层用例，不进 make check",
+]
 
 [tool.coverage.run]
 # protoc 生成代码不计入覆盖率（其正确性由编译器与测试间接保证）

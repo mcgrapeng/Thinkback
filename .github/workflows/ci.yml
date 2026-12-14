@@ -85,6 +85,29 @@ jobs:
       - name: Audit dependencies
         run: uv run --group dev pip-audit
 
+  offline-determinism:
+    name: unit suite never touches the network
+    needs: lint-and-typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install uv
+      - name: Cache venv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Offline determinism guard
+        # 运行时拦 socket：任何非 loopback 的连接尝试都让这条红。
+        # 单独一个 job：它要把整份 tests/unit 重跑一遍，不该让 pytest job 翻倍。
+        run: uv run --group dev pytest tests/unit/test_offline_determinism_guard.py -m slow -q
+
   api-fuzz:
     name: schemathesis (contract fuzz)
     needs: lint-and-typecheck

@@ -152,7 +152,7 @@ def query_conflict_slots(query: str) -> list[str]:
 def query_conflict_slot(query: str) -> str | None:
     """识别 query 命中的 P0 冲突槽位；未命中返回 None。
 
-    槽位语义见 `Thinkback记忆三层架构` §0：昵称、宠物名、地点、生日、
+    槽位语义见 `canonical.py` 的 ATTRIBUTE_SLOTS：昵称、宠物名、地点、生日、
     工作状态、沟通偏好、饮食偏好、睡眠提醒等高频事实。复合提问请用
     :func:`query_conflict_slots`。
     """
