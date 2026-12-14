@@ -43,16 +43,26 @@ const SheetContent = React.forwardRef<
     <SheetPrimitive.Content
       ref={ref}
       aria-modal="true"
+      data-side={side}
       className={cn(
         "sheet-panel fixed z-50 flex flex-col gap-4 bg-background shadow-lg",
+        // F15：动画不再用 Tailwind 变体挂自定义类名。
+        // 旧写法 `data-[state=open]:sheet-panel-from-right` —— Tailwind v4 只为
+        // 它自己认识的工具类生成变体规则，`sheet-panel-from-right` 是 index.css
+        // 手写的类，框架不认，整条变体规则**根本没生成**：构建产物里有
+        // `.sheet-panel-from-right{...}`，却没有带 data-state 前缀的版本。
+        // 实测面板 animation-name=none（入场出场都是瞬切），而遮罩（走手写
+        // `.sheet-overlay[data-state="open"]`）正常有动画。
+        // 现在方向交给 data-side 属性，由 index.css 的
+        // `.sheet-panel[data-state=...][data-side=...]` 选择器接管。
         side === "right" &&
-          "inset-y-0 right-0 h-full w-full rounded-l-3xl border-l border-border bg-background p-8 sm:max-w-[480px] data-[state=open]:sheet-panel-from-right data-[state=closed]:sheet-panel-to-right",
+          "inset-y-0 right-0 h-full w-full rounded-l-3xl border-l border-border bg-background p-8 sm:max-w-[480px]",
         side === "left" &&
-          "inset-y-0 left-0 h-full w-full rounded-r-3xl border-r border-border bg-background p-8 sm:max-w-[480px] data-[state=open]:sheet-panel-from-left data-[state=closed]:sheet-panel-to-left",
+          "inset-y-0 left-0 h-full w-full rounded-r-3xl border-r border-border bg-background p-8 sm:max-w-[480px]",
         side === "top" &&
-          "inset-x-0 top-0 rounded-b-3xl border-b border-border bg-background p-8 data-[state=open]:sheet-panel-from-top data-[state=closed]:sheet-panel-to-top",
+          "inset-x-0 top-0 rounded-b-3xl border-b border-border bg-background p-8",
         side === "bottom" &&
-          "inset-x-0 bottom-0 rounded-t-3xl border-t border-border bg-background p-8 data-[state=open]:sheet-panel-from-bottom data-[state=closed]:sheet-panel-to-bottom",
+          "inset-x-0 bottom-0 rounded-t-3xl border-t border-border bg-background p-8",
         className,
       )}
       {...props}
