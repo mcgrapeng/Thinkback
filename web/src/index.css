@@ -452,28 +452,43 @@
       transform: translateY(100%);
     }
   }
-  .sheet-panel-from-right {
+  /* 面板的四向入场 / 出场。
+     F15：旧写法是 `.sheet-panel-from-right { ... }` 配类名
+     `data-[state=open]:sheet-panel-from-right` —— Tailwind v4 只为**它自己认识的**
+     工具类生成变体规则，`sheet-panel-from-right` 是这里手写的类，框架不认，于是
+     整条变体规则根本没生成。构建产物里有 `.sheet-panel-from-right{...}`，
+     却没有 `[data-state=open].sheet-panel-from-right{...}`。
+
+     实测（Playwright，mock dev server，抽屉打开后读 computed style）：
+       .sheet-panel   data-state=open  animation-name=none    duration=0s
+       .sheet-overlay data-state=open  animation-name=overlay-in duration=0.2s
+     面板的入场与出场都是瞬切（抽屉直接闪没），遮罩却有出场动画。
+
+     修法：与 overlay 同一套写法 —— 选择器直接带 [data-state=...]，
+     不再让 Tailwind 变体去解析自定义类名。类名只留 `sheet-panel`。
+  */
+  .sheet-panel[data-state="open"][data-side="right"] {
     animation: panel-in-right var(--duration-slow) var(--ease-out) both;
   }
-  .sheet-panel-to-right {
+  .sheet-panel[data-state="closed"][data-side="right"] {
     animation: panel-out-right var(--duration-base) var(--ease-in) both;
   }
-  .sheet-panel-from-left {
+  .sheet-panel[data-state="open"][data-side="left"] {
     animation: panel-in-left var(--duration-slow) var(--ease-out) both;
   }
-  .sheet-panel-to-left {
+  .sheet-panel[data-state="closed"][data-side="left"] {
     animation: panel-out-left var(--duration-base) var(--ease-in) both;
   }
-  .sheet-panel-from-top {
+  .sheet-panel[data-state="open"][data-side="top"] {
     animation: panel-in-top var(--duration-slow) var(--ease-out) both;
   }
-  .sheet-panel-to-top {
+  .sheet-panel[data-state="closed"][data-side="top"] {
     animation: panel-out-top var(--duration-base) var(--ease-in) both;
   }
-  .sheet-panel-from-bottom {
+  .sheet-panel[data-state="open"][data-side="bottom"] {
     animation: panel-in-bottom var(--duration-slow) var(--ease-out) both;
   }
-  .sheet-panel-to-bottom {
+  .sheet-panel[data-state="closed"][data-side="bottom"] {
     animation: panel-out-bottom var(--duration-base) var(--ease-in) both;
   }
 
@@ -496,8 +511,28 @@
       transform: scale(1);
     }
   }
+  /* F15：出场动画。旧实现只有 open 状态一条规则，关闭时弹层直接消失。
+     Radix Presence 会等 animationend 才卸载节点（@radix-ui/react-presence
+     的 usePresence 状态机：mounted → unmountSuspended → unmounted），
+     所以只要 closed 状态有独立的 animation-name，出场动画就会真的跑完。
+
+     出场比入场短（--duration-fast vs --duration-base）—— 离场不该抢戏。
+     keyframes 与入场共用 dialog-pop：缩放 + 淡出，方向对称。 */
+  @keyframes dialog-pop-out {
+    from {
+      opacity: 1;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
   .dialog-pop[data-state="open"] {
     animation: dialog-pop var(--duration-base) var(--ease-out) both;
+  }
+  .dialog-pop[data-state="closed"] {
+    animation: dialog-pop-out var(--duration-fast) var(--ease-in) both;
   }
   @keyframes tooltip-in {
     from {
@@ -665,6 +700,30 @@
   .animate-pulse-soft {
     animation: pulse-soft 1.2s ease-in-out infinite;
   }
+
+  /* 原生 <details> 展开：内容淡入（audit 页的「详情 (N 字段)」）。
+     F17：旧实现是瞬切 —— 审美报告（深度审美报告-记忆治理台-2026-09.md S5）
+     要求「150ms ease-out 高度动画」，一直没实现。
+
+     为什么不用 tasks 那套 grid-template-rows 0fr→1fr：<details> 的内容不
+     参与父级布局（展开时靠 UA 样式直接插入），没有可过渡的 grid 行高，
+     而且它的收起动画在各浏览器表现不一。这里只做**内容淡入** —— 不改布局，
+     不影响兄弟行位置（audit 的详情在 <li> 内部，展开不推开其他行）。
+
+     用 details[open] > * 而不是 details[open]：UA 样式把 summary 与内容
+     都放在 details 下，直接选 details[open] 会连 summary 一起动。
+     只动 opacity，不动 transform —— 内容块可能很长，位移会露出空白。 */
+  @keyframes details-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  details[open] > :not(summary) {
+    animation: details-fade-in var(--duration-fast) var(--ease-out) both;
+  }
   /* Radix TabsContent 切换淡入 */
   @keyframes tab-fade-in {
     from {
@@ -675,8 +734,7 @@
       opacity: 1;
       transform: translateY(0);
     }
-  }
-  [data-state="active"][role="tabpanel"] {
+  }  [data-state="active"][role="tabpanel"] {
     animation: tab-fade-in var(--duration-base) var(--ease-out) both;
   }
   /* 全局 fetch 进度条（layout 顶部） */
