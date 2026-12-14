@@ -10,7 +10,7 @@ Mem0 以 Library 方式运行在 `thinkback` 进程内，并通过 Milvus 承载
 
 thinkback 是 Thinkback 内部服务，进程内不做调用方鉴权；公网入口、流量准入由网关、mTLS、服务身份或内网 ACL 在上游解决。
 本服务调用 LLM、Embedding、Milvus、PostgreSQL 等外部依赖必须的凭据由 Secret 注入。
-认证边界以 [Thinkback记忆三层架构](../docs/memory/Thinkback记忆三层架构.md) 第 0.1 节为准，本文不重复定义。
+认证边界以 [API.md](../docs/API.md) 的 Authentication 一节为准，本文不重复定义。
 
 ## 网络边界（必读）
 

@@ -1,6 +1,6 @@
 """幂等保证 — Idempotency-Key 支持。
 
-协议详见 docs/specs/2026-10-08-thinkback-integration-protocol-v1.md
+协议详见 docs/archive/specs/2026-10-08-thinkback-integration-protocol-v1.md（已废弃的 v1 协议）
 
 写操作(POST/PUT/DELETE)携带 Idempotency-Key 头时:
 - 同 key + 同请求体 → 返回缓存响应(不重复执行)
