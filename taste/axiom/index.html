@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Axiom 暗色仪器</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+  /* The canvas around the pieces, never the pieces themselves. */
+  :root { --canvas: #141414; --canvas-ink: #8a8a8a; --canvas-ink-strong: #ededed; --canvas-panel: rgba(28,28,28,.92); --canvas-line: rgba(255,255,255,.1); }
+  /* The taste's values, named by role. Pieces use these, so they can be lifted in one go. */
+  :root {
+    --taste-ground: #090909;
+    --taste-panel: #0c0c0c;
+    --taste-raised: #111111;
+    --taste-ink: #fafafa;
+    --taste-ink-mid: #b4b4b4;
+    --taste-ink-soft: #7b7b7b;
+    --taste-line: #222222;
+    --taste-line-strong: #6e6e6e;
+    --taste-accent: #3b6fd4;
+    --taste-accent-ink: #7da2ea;
+    --taste-sans: "Geist", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --taste-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --taste-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · AXIOM 暗色仪器
+Source:   https://axiom.co/ 首页首屏 1440×900 · 2026-12-14 采集（taste/axiom/source.png）
+Feels:    近黑的仪器舱：一道冷光扫过，其余全是发丝线和等宽数字；安静，但那个巨型标题压得住场
+Rules:    - 近黑底 #090909 / 面板 #0c0c0c；墨色五档 #fafafa→#7b7b7b，最弱一级仍 4.7:1
+          - 层级线 1px #222222（1.25:1）；可点击边界必须 1px #6e6e6e（3.91:1）
+          - 巨型标题 Geist 500 64/64 字距 -0.025em；正文 15/24；数字一律 Geist Mono tabular-nums
+          - 圆角 3px 控件 / 6px 菜单 / 12px 容器；不用投影，靠 1px 线与底色差分层
+          - 强调色只有 #3b6fd4（饱和 64%，白字在其上 4.76:1）；暗底上的品牌文字用 #7da2ea（7.8:1）
+          - 动效 150ms 状态 / 280ms 入场，cubic-bezier(0.16,1,0.3,1)；只动 transform 与 opacity
+Swaps:    Berkeley Mono → Geist Mono（Berkeley Mono 商业授权）；光束色 #ff7037 → #3b6fd4（否决琥珀色，只换颜色不换结构）
+Avoid:    霓虹外发光、饱和度 >80% 的强调色、暖奶油底配衬线标题、弹簧物理、每张卡片都悬停上浮
+-->
+
+<!-- 1 · 源：完整首屏，仅此一处出现他人的图 -->
+<template id="source" data-name="Source · Axiom 首页首屏，1440×900" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); }
+    img { display: block; width: 100%; height: auto; }
+  </style>
+  <img src="source.png" alt="Axiom 首页首屏参考图：近黑底上的白色巨型标题，右侧一道斜向光束，下方是查询编辑器界面">
+</template>
+
+<!-- 2 · 色板 -->
+<template id="palette" data-name="Palette · 近黑底、五档墨、两档线、一个冷蓝" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 120px; border-radius: 6px; overflow: hidden; outline: 1px solid var(--taste-line); }
+    .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 14px 16px; margin-top: 20px; }
+    .keys i { display: block; width: 14px; height: 14px; border-radius: 3px; margin-bottom: 8px; outline: 1px solid var(--taste-line-strong); }
+    .role { color: var(--taste-ink-soft); }
+    .hex { font-family: var(--taste-mono); font-size: 12px; color: var(--taste-ink-mid); }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:46;background:#090909"></div>
+      <div style="flex:41;background:#0c0c0c"></div>
+      <div style="flex:8;background:#111111"></div>
+      <div style="flex:4;background:#222222"></div>
+      <div style="flex:1;background:#3b6fd4"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#090909"></i><span class="hex">#090909</span><div class="role">底 · 46% 面积</div></div>
+      <div><i style="background:#0c0c0c"></i><span class="hex">#0c0c0c</span><div class="role">面板 · 41%</div></div>
+      <div><i style="background:#111111"></i><span class="hex">#111111</span><div class="role">浮层 · 8%</div></div>
+      <div><i style="background:#fafafa"></i><span class="hex">#fafafa</span><div class="role">墨 · 标题与关键数字</div></div>
+      <div><i style="background:#b4b4b4"></i><span class="hex">#b4b4b4</span><div class="role">墨 · 强调正文</div></div>
+      <div><i style="background:#7b7b7b"></i><span class="hex">#7b7b7b</span><div class="role">墨 · 元数据 4.7:1</div></div>
+      <div><i style="background:#222222"></i><span class="hex">#222222</span><div class="role">线 · 层级分隔</div></div>
+      <div><i style="background:#6e6e6e"></i><span class="hex">#6e6e6e</span><div class="role">线 · 可点击边界 3.9:1</div></div>
+      <div><i style="background:#3b6fd4"></i><span class="hex">#3b6fd4</span><div class="role">强调 · 主操作填充</div></div>
+      <div><i style="background:#7da2ea"></i><span class="hex">#7da2ea</span><div class="role">强调 · 暗底上的文字</div></div>
+    </div>
+  </div>
+</template>
+
+<!-- 3 · 字体 -->
+<template id="fonts" data-name="Fonts · Geist Sans 与 Geist Mono" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; grid-template-columns: auto 1fr; gap: 6px 28px; align-items: end; }
+    .aa { font-size: 120px; line-height: .8; letter-spacing: -0.04em; font-weight: 500; }
+    .set { font-size: 15px; line-height: 22px; color: var(--taste-ink-soft); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 22px; border-top: 1px solid var(--taste-line); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--taste-line); font-size: 20px; }
+    .weights span { font-size: 12px; font-weight: 400; color: var(--taste-ink-soft); white-space: nowrap; }
+    .name { grid-column: 1 / -1; margin-top: 14px; font-size: 13px; color: var(--taste-ink-soft); }
+    .mono { font-family: var(--taste-mono); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="weights">
+      <div style="font-weight:500">The stack remembers<span>Geist Sans 500 · 标题</span></div>
+      <div style="font-weight:400">The stack remembers<span>Geist Sans 400 · 正文</span></div>
+      <div class="mono" style="font-weight:400">0123456789 · 1,204<span>Geist Mono 400 · 数字与 ID</span></div>
+      <div class="mono" style="font-weight:500;font-variant-numeric:tabular-nums">0/256 · 98.4%<span>Geist Mono 500 · tabular-nums</span></div>
+    </div>
+    <div class="name">两个家族，一组配对；不使用第三个字体。数字不用第三个等宽字体，正文字体开 tabular-nums 即可。</div>
+  </div>
+</template>
+
+<!-- 4 · 字号阶梯 -->
+<template id="type-scale" data-name="Type scale · 64px 标题到 12px 元数据" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 230px; align-items: baseline; gap: 24px; padding: 14px 28px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border-top: 0; padding-top: 28px; }
+    .row:last-child { padding-bottom: 28px; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+    .m { font-family: var(--taste-mono); }
+    .soft { color: var(--taste-ink-mid); }
+  </style>
+  <div class="row"><span style="font:500 64px/64px var(--taste-sans);letter-spacing:-0.025em">What the stack remembers</span><span class="label">hero · 500 · 64/64 · −0.025em</span></div>
+  <div class="row"><span style="font:500 40px/44px var(--taste-sans);letter-spacing:-0.025em">Every source, one query</span><span class="label">section · 500 · 40/44 · −0.025em</span></div>
+  <div class="row"><span style="font:400 18px/28px var(--taste-sans)" class="soft">Keep every byte without running the store yourself.</span><span class="label">lead · 400 · 18/28 · 0</span></div>
+  <div class="row"><span style="font:400 15px/24px var(--taste-sans)" class="soft">当前已索引 6 条有效记忆，覆盖 0 条普通记忆与 6 条个人偏好。</span><span class="label">body · 400 · 15/24 · 0</span></div>
+  <div class="row"><span style="font:400 13px/18px var(--taste-sans)" class="soft">Dataset library · Query results</span><span class="label">label · 400 · 13/18 · 0</span></div>
+  <div class="row"><span class="m" style="font:400 13px/21px var(--taste-mono);letter-spacing:-0.025em">09/02/26 15:41:07.412 · otel-collector</span><span class="label">mono · 400 · 13/21 · −0.025em</span></div>
+  <div class="row"><span class="m" style="font:500 96px/96px var(--taste-mono);letter-spacing:-0.04em;font-variant-numeric:tabular-nums">0/256</span><span class="label">anchor · 500 · 96/96 · −0.04em</span></div>
+</template>
+
+<!-- 5 · 签名瞬间 -->
+<template id="signature" data-name="Signature · 巨型标题与一道斜光" data-w="960">
+  <style>
+    :host { display: block; position: relative; overflow: hidden; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .beam { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .copy { position: relative; padding: 72px 64px 80px; max-width: 74%; }
+    h2 { margin: 0; font: 500 64px/64px var(--taste-sans); letter-spacing: -0.025em; }
+    h2 span { display: block; }
+    p { margin: 28px 0 0; max-width: 46ch; font: 400 18px/28px var(--taste-sans); color: var(--taste-ink-mid); }
+    .acts { display: flex; gap: 12px; margin-top: 32px; }
+    button { font: 500 15px/1 var(--taste-sans); border: 0; border-radius: 3px; padding: 12px 18px; cursor: pointer; min-height: 44px;
+             transition: background-color 150ms var(--taste-ease), border-color 150ms var(--taste-ease), transform 150ms var(--taste-ease); }
+    .primary { color: #fff; background: var(--taste-accent); }
+    .primary:hover { background: #4a7de0; }
+    .primary:active { transform: scale(0.98); }
+    .ghost { color: var(--taste-ink); background: transparent; box-shadow: inset 0 0 0 1px var(--taste-line-strong); }
+    .ghost:hover { border-color: var(--taste-accent-ink); background: rgb(125 162 234 / 0.08); }
+    .ghost:active { transform: scale(0.98); }
+    button:focus-visible { outline: 2px solid var(--taste-accent-ink); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <svg class="beam" viewBox="0 0 960 420" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="sig-fade" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#3b6fd4" stop-opacity="0"/>
+        <stop offset=".5" stop-color="#3b6fd4" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#3b6fd4" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="sig-hot" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#7da2ea" stop-opacity="0"/>
+        <stop offset=".45" stop-color="#c8d8f6" stop-opacity=".95"/>
+        <stop offset="1" stop-color="#7da2ea" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <!-- 源里的光束是从左下往右上（/），与标题的字势同向 -->
+    <g stroke="#3b6fd4" stroke-width="1.5" fill="none" opacity=".5">
+      <line x1="440" y1="440" x2="840" y2="40"/>
+      <line x1="560" y1="440" x2="960" y2="40"/>
+      <line x1="680" y1="440" x2="1080" y2="40"/>
+      <line x1="820" y1="440" x2="1220" y2="40"/>
+    </g>
+    <line x1="620" y1="440" x2="1020" y2="40" stroke="url(#sig-fade)" stroke-width="1.5"/>
+    <line x1="742" y1="318" x2="980" y2="80" stroke="url(#sig-hot)" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+  <div class="copy">
+    <h2><span>Nothing is lost</span><span>in the dark.</span></h2>
+    <p>每一字节都留得下来，而且你不必自己运维那套存储。</p>
+    <div class="acts">
+      <button class="primary" type="button">开始采集</button>
+      <button class="ghost" type="button">查看架构</button>
+    </div>
+  </div>
+</template>
+
+<!-- 6 · 按钮全状态 -->
+<template id="button" data-name="Button · 主操作与次操作，全状态" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 14px 18px; padding: 28px; align-items: center; }
+    .label { font-size: 12px; color: var(--taste-ink-soft); }
+    button { font: 500 15px/1 var(--taste-sans); border: 0; border-radius: 3px; padding: 12px 18px; cursor: pointer; min-height: 44px;
+             transition: background-color 150ms var(--taste-ease), transform 150ms var(--taste-ease); }
+    .primary { color: #fff; background: var(--taste-accent); }
+    .primary:hover, .primary.is-hover { background: #4a7de0; }
+    .ghost { color: var(--taste-ink); background: transparent; box-shadow: inset 0 0 0 1px var(--taste-line-strong); }
+    .ghost:hover, .ghost.is-hover { background: rgb(125 162 234 / 0.08); box-shadow: inset 0 0 0 1px var(--taste-accent-ink); }
+    button:active, button.is-press { transform: scale(0.98); }
+    button:focus-visible, button.is-focus { outline: 2px solid var(--taste-accent-ink); outline-offset: 2px; }
+    .dis { opacity: .35; cursor: not-allowed; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="grid">
+    <span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span>
+    <button class="primary" type="button">重建索引</button><button class="primary is-hover" type="button">重建索引</button><button class="primary is-press" type="button">重建索引</button><button class="primary is-focus" type="button">重建索引</button>
+    <button class="ghost" type="button">取消</button><button class="ghost is-hover" type="button">取消</button><button class="ghost is-press" type="button">取消</button><button class="ghost is-focus" type="button">取消</button>
+    <button class="ghost dis" type="button" disabled>取消</button><button class="ghost dis" type="button" disabled>取消</button><button class="ghost dis" type="button" disabled>取消</button><button class="ghost dis" type="button" disabled>取消</button>
+  </div>
+</template>
+
+<!-- 7 · 两种线，两种职责 -->
+<template id="hairline" data-name="Hairline · 分隔线与可点击边界" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 15px/24px var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 20px; }
+    .card { background: var(--taste-panel); border: 1px solid var(--taste-line); border-radius: 12px; padding: 18px 20px; }
+    .card h3 { margin: 0 0 4px; font: 500 15px/24px var(--taste-sans); }
+    .card p { margin: 0; color: var(--taste-ink-soft); font-size: 13px; line-height: 18px; }
+    .divide { border-top: 1px solid var(--taste-line); }
+    .ctl { display: flex; gap: 10px; padding-top: 18px; }
+    button, input { font: 400 15px/1 var(--taste-sans); color: var(--taste-ink); background: var(--taste-raised);
+                    border: 1px solid var(--taste-line-strong); border-radius: 3px; padding: 12px 14px; min-height: 44px; box-sizing: border-box; }
+    button { cursor: pointer; font-weight: 500; transition: background-color 150ms var(--taste-ease), border-color 150ms var(--taste-ease); }
+    button:hover { background: #171717; border-color: var(--taste-accent-ink); }
+    input { flex: 1; min-width: 0; }
+    input::placeholder { color: var(--taste-ink-soft); }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--taste-accent-ink); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="card">
+      <h3>服务身份</h3>
+      <p>卡片边界是层级线：浅，只管分区，不管能不能点。</p>
+      <div class="divide" style="margin-top:14px;padding-top:14px">
+        <p>卡片内部的分隔线用同一个值，所以它可以很轻。</p>
+      </div>
+      <div class="ctl">
+        <button type="button">回收孤儿</button>
+        <input type="text" placeholder="按别名搜索" aria-label="按别名搜索">
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- 8 · 等宽数字锚点 -->
+<template id="metric-row" data-name="Metric row · 等宽数字锚点" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 24px; }
+    .hero { display: grid; gap: 10px; }
+    .hero .k { font: 400 13px/18px var(--taste-sans); color: var(--taste-ink-soft); }
+    .hero .v { font: 500 96px/96px var(--taste-mono); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+    .hero .n { font: 400 13px/18px var(--taste-sans); color: var(--taste-ink-mid); }
+    .bars { display: grid; gap: 12px; border-top: 1px solid var(--taste-line); padding-top: 20px; }
+    .bar { display: grid; grid-template-columns: 64px 1fr 92px; align-items: center; gap: 12px; font: 400 13px/18px var(--taste-sans); }
+    .bar .name { color: var(--taste-ink-mid); }
+    .bar .track { display: block; height: 6px; background: var(--taste-raised); border-radius: 3px; overflow: hidden; }
+    .bar .fill { display: block; height: 100%; border-radius: 3px; }
+    .bar .num { text-align: right; font-family: var(--taste-mono); font-variant-numeric: tabular-nums; color: var(--taste-ink); }
+    .zero { color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="hero">
+      <div class="k">有效记忆 · 实时索引</div>
+      <div class="v">1,204</div>
+      <div class="n">较上一次刷新 +18</div>
+    </div>
+    <div class="bars">
+      <div class="bar"><span class="name">对话抽取</span><span class="track"><span class="fill" style="width:72%;background:var(--taste-accent)"></span></span><span class="num">867 (72%)</span></div>
+      <div class="bar"><span class="name">人工修正</span><span class="track"><span class="fill" style="width:19%;background:var(--taste-accent)"></span></span><span class="num">229 (19%)</span></div>
+      <div class="bar"><span class="name">会话重建</span><span class="track"><span class="fill" style="width:9%;background:var(--taste-accent)"></span></span><span class="num">108 (9%)</span></div>
+      <div class="bar"><span class="name">系统迁移</span><span class="track"><span class="fill" style="width:0"></span></span><span class="num zero">0 (0%)</span></div>
+    </div>
+  </div>
+</template>
+
+<!-- 9 · 线型切换 -->
+<template id="tabs" data-name="Tabs · 线型切换与选中指示" data-w="480">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--taste-line); }
+    button { position: relative; font: 400 15px/1 var(--taste-sans); color: var(--taste-ink-soft); background: none; border: 0;
+             padding: 0 0 12px; min-height: 44px; cursor: pointer; display: inline-flex; align-items: center;
+             transition: color 150ms var(--taste-ease); }
+    button:hover { color: var(--taste-ink-mid); }
+    button[aria-selected="true"] { color: var(--taste-ink); font-weight: 500; }
+    button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--taste-accent); }
+    button:focus-visible { outline: 2px solid var(--taste-accent-ink); outline-offset: 4px; border-radius: 3px; }
+    .panel { padding-top: 20px; font: 400 15px/24px var(--taste-sans); color: var(--taste-ink-mid); }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="tabs" role="tablist">
+      <button role="tab" type="button" aria-selected="true">总览</button>
+      <button role="tab" type="button" aria-selected="false">任务监控</button>
+      <button role="tab" type="button" aria-selected="false">审计日志</button>
+      <button role="tab" type="button" aria-selected="false">系统配置</button>
+    </div>
+    <div class="panel" role="tabpanel">一条 2px 的强调色线标出当前页；选中态不加底色，靠字重和前景色区分。</div>
+  </div>
+</template>
+
+<!-- 10 · 动效 -->
+<template id="motion" data-name="Motion · 标题逐行入场，280ms" data-w="520" data-h="260">
+  <style>
+    :host { display: block; position: relative; height: 100%; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .stage { padding: 44px 40px; display: grid; gap: 14px; }
+    .ln { font: 500 40px/44px var(--taste-sans); letter-spacing: -0.025em; opacity: 0; transform: translateY(10px);
+          transition: opacity 280ms var(--taste-ease), transform 280ms var(--taste-ease); }
+    .ln:nth-child(2) { transition-delay: 80ms; }
+    .ln:nth-child(3) { transition-delay: 160ms; color: var(--taste-ink-mid); font-size: 18px; line-height: 28px; letter-spacing: 0; font-weight: 400; }
+    .on .ln { opacity: 1; transform: none; }
+    @media (prefers-reduced-motion: reduce) { .ln { transition: none; opacity: 1; transform: none; } }
+    .pause { position: absolute; right: 12px; bottom: 12px; font: 400 12px/1 var(--taste-sans); background: none; border: 0; color: var(--taste-ink-soft); cursor: pointer; padding: 8px; min-height: 44px; min-width: 44px; }
+    .pause:focus-visible { outline: 2px solid var(--taste-accent-ink); outline-offset: 2px; border-radius: 3px; }
+  </style>
+  <div class="stage">
+    <div class="ln">Every byte,</div>
+    <div class="ln">still there.</div>
+    <div class="ln">一行入场 280ms，行间错开 80ms；静止时必须可读。</div>
+  </div>
+  <button class="pause" type="button">暂停</button>
+</template>
+<script>
+  taste.setup('motion', (root) => {
+    const stage = root.querySelector('.stage'), btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { stage.classList.add('on'); btn.hidden = true; return }
+    let on = false, paused = false
+    const tick = () => { if (paused) return; on = !on; stage.classList.toggle('on', on) }
+    tick()
+    const id = setInterval(tick, 2400)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? '播放' : '暂停' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<!-- 11 · 应用：源里没有的东西 -->
+<template id="application" data-name="Application · 记忆治理台的空状态" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 32px; }
+    .panel { background: var(--taste-panel); border: 1px solid var(--taste-line); border-radius: 12px; padding: 40px 36px; text-align: left; }
+    .mark { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--taste-line-strong); display: grid; place-items: center; margin-bottom: 24px; }
+    h3 { margin: 0; font: 500 40px/44px var(--taste-sans); letter-spacing: -0.025em; }
+    p { margin: 16px 0 0; max-width: 44ch; font: 400 15px/24px var(--taste-sans); color: var(--taste-ink-mid); }
+    dl { margin: 28px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; border-top: 1px solid var(--taste-line); padding-top: 20px; font: 400 13px/18px var(--taste-sans); }
+    dt { color: var(--taste-ink-soft); }
+    dd { margin: 0; font-family: var(--taste-mono); font-variant-numeric: tabular-nums; color: var(--taste-ink); }
+    .acts { margin-top: 28px; display: flex; gap: 12px; }
+    button { font: 500 15px/1 var(--taste-sans); border: 0; border-radius: 3px; padding: 12px 18px; min-height: 44px; cursor: pointer;
+             transition: background-color 150ms var(--taste-ease), transform 150ms var(--taste-ease); }
+    .primary { color: #fff; background: var(--taste-accent); }
+    .primary:hover { background: #4a7de0; }
+    .primary:active { transform: scale(0.98); }
+    .ghost { color: var(--taste-ink); background: transparent; box-shadow: inset 0 0 0 1px var(--taste-line-strong); }
+    .ghost:hover { background: rgb(125 162 234 / 0.08); }
+    button:focus-visible { outline: 2px solid var(--taste-accent-ink); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="panel">
+      <div class="mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#7da2ea" stroke-width="1.5" stroke-linecap="round">
+          <path d="M3 5h14M3 10h9M3 15h5"/>
+        </svg>
+      </div>
+      <h3>还没有记忆</h3>
+      <p>Thinkback 会在对话结束后自动抽取记忆。接入第一个数据源后，这里会列出每一条及其来源。</p>
+      <dl>
+        <dt>写入模式</dt><dd>worker</dd>
+        <dt>队列</dt><dd>0/256</dd>
+        <dt>上次刷新</dt><dd>刚刚</dd>
+      </dl>
+      <div class="acts">
+        <button class="primary" type="button">接入数据源</button>
+        <button class="ghost" type="button">查看接入协议</button>
+      </div>
+    </div>
+  </div>
+</template>
+</body>
+</html>
