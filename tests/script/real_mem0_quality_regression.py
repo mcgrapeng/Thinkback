@@ -1,8 +1,8 @@
 """Focused real-quality regression checks for thinkback -> Mem0 -> Milvus.
 
 V1 边界：本脚本 rebuild 子流程依赖 `POST /v2/memory/rebuild`，但 V1 不对外暴露该端点
-（取舍见 docs/memory/Thinkback记忆三层架构.md §0.2 / §5）。本脚本相关段落已临时跳过，
-完整 rebuild 真实链路验证作为 V2/V3 整体清理的一部分按 §0.2 推进。
+（取舍见 docs/adr/0011-contract-replaces-in-place.md）。本脚本相关段落已临时跳过，
+完整 rebuild 真实链路验证留待 rebuild 端点重新暴露后补。
 
 集合隔离：本脚本驱动的是**运行中的服务**（THINKBACK_MEMORY_API_URL），集合由服务
 进程的配置决定，本脚本改不动。要让评测数据不落生产集合，被驱动的服务必须用

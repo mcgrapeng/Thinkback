@@ -4,7 +4,7 @@ Python 3.12 记忆服务（FastAPI + gRPC + SQLAlchemy）与 React 管理台。�
 
 ## 测试纪律
 
-完成定义：`make check` 全绿（format-check + lint + typecheck + mutation-audit + eval）。
+完成定义：`make check` 全绿（format-check + lint + typecheck + test + test-baseline + test-order + mutation-audit + eval）。
 **覆盖率不是完成标准**，只是观测指标——行覆盖率证明不了行为正确。
 
 - 行为变更随附测试：先写失败的测试再改实现；新 API 端点至少覆盖 happy path 与一条错误路径。
@@ -23,10 +23,10 @@ Python 3.12 记忆服务（FastAPI + gRPC + SQLAlchemy）与 React 管理台。�
 
 | 分支 | Skill |
 | --- | --- |
-| e2e（tests/e2e、Playwright） | `playwright-best-practices` |
+| e2e（tests/e2e、Playwright） | `webapp-testing` |
 | 前端组件测试（web/、vitest） | `vitest` |
 | pytest 用例/fixture/mocking | `python-testing-patterns` |
-| 补覆盖率缺口、--cov-fail-under | `pytest-coverage` |
+| 补覆盖率缺口、--cov-fail-under | `ai-testing-system` |
 
 ## 常用命令
 

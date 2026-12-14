@@ -77,7 +77,7 @@ Manifests are in `k8s/`:
 - **A CNI that enforces NetworkPolicy** (Calico / Cilium / Antrea / …). Without it
   `networkpolicy.yaml` is inert and the service stays reachable from every pod.
 - **A labelled caller namespace.** The business API has no caller authentication by
-  design (see [the architecture note](memory/Thinkback记忆三层架构.md) §0.1), so the
+  design (see [API.md](API.md#authentication)), so the
   network boundary is the only thing keeping other workloads out of `/v2/memory/*`:
 
   ```bash

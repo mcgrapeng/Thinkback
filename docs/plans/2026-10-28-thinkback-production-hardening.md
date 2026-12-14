@@ -16,7 +16,7 @@
 - 模型范围固定：`<chat-model>`（对话）、`<embedding-model>`（1024 维）、`bge-reranker-v2-m3`（Xinference 重排）。密钥只作运行时秘密，不进代码与报告。
 - 兼容口径：破坏性契约变更不需要兼容期（服务未上线）；但数据库迁移必须可回滚。
 - 命名空间字符集 `^[A-Za-z0-9_.-]{1,64}$`（不含 `:`），因此 `namespace::session_id` 拼接无歧义。
-- `round_id` 保持全局唯一（现行契约，见 `docs/memory/Thinkback记忆服务数据库迁移指南.md:18`），本轮不改主键结构。
+- `round_id` 保持全局唯一（现行契约，见 `docs/adr/0005-global-round-id.md`），本轮不改主键结构。
 - 完成定义：`make check` 全绿 + `make test-ui` + `make test-e2e` + `make test-fuzz` + Python/npm 供应链扫描 + 真实栈（PG + Milvus + Mem0）验证记录。
 - 每个任务结束提交一次，提交信息用中文正文说明「问题 / 做法 / 证据」。
 
