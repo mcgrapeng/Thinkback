@@ -5,6 +5,27 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-14
+
+### Changed
+
+- Make the sidebar collapsible, defaulting to a 64px icon rail (208px when expanded),
+  with the choice persisted in `localStorage`. A fixed 256px sidebar left the seven
+  navigation items ending at y=530 with the rest of the column dead space; collapsing
+  returns 168px to the main area (its left edge moves from 256px to 88px). Collapsed:
+  icons only, with `aria-label` plus a hover tooltip, brand name and group headings
+  hidden, links still 47×44px so the 44px touch target holds.
+- Drop the active item's background fill. It used `bg-background-muted`, which is the
+  hover fill, so "current page" and "pointer hover" looked identical. The active state
+  is now only the 3px left indicator plus weight/foreground colour.
+- Stop the active item shifting its label by 4px. It switched `pl-4` to `pl-3`; padding
+  is now uniform.
+
+### Fixed
+
+- Keep the brand name on one line when the sidebar is expanded. At 208px
+  "Thinkback · 治理台" wrapped into "Thinkback · 治理" plus a stray "台".
+
 ## [0.1.3] - 2026-12-11
 
 ### Fixed

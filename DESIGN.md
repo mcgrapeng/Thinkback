@@ -288,9 +288,18 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 
 ## 5. Layout Principles
 
-- 骨架：桌面 `sticky` 侧栏 256px + 主区 `max-w-[1400px]`；移动端 sticky 顶栏 57px
-  + Sheet 抽屉。视口高度一律用 `100dvh`，**不用 `h-screen` / `min-h-screen`**
-  （iOS Safari 地址栏伸缩时 vh 不变，侧栏底部控件被推出屏幕）。
+- 骨架：桌面 `sticky` 侧栏 **默认收起 64px（图标栏）/ 展开 208px** + 主区
+  `max-w-[1400px]`；移动端 sticky 顶栏 57px + Sheet 抽屉。视口高度一律用 `100dvh`，
+  **不用 `h-screen` / `min-h-screen`**（iOS Safari 地址栏伸缩时 vh 不变，侧栏底部
+  控件被推出屏幕）。
+- **侧栏默认收起**，选择记进 `localStorage.thinkback-sidebar-collapsed`。固定 256px
+  宽时 7 个导航项只占到 y=530，下面整片是死的（实测）；收起后主区左边距从 256px
+  回到 88px。收起态：只渲染图标 + `aria-label` + hover tooltip，品牌名与分组标题
+  隐藏，链接仍 47×44px（≥44px 触达）。展开态 208px 时品牌名要 `whitespace-nowrap`
+  （不加会折成「Thinkback · 治理」+「台」两行，实测）。
+- **激活态不叠底色**：`bg-background-muted` 是 hover 的底色，叠上后「当前页」与
+  「鼠标悬停」长得一样。激活只留左边 3px 指示条 + 字重/前景色，且不改 padding
+  （旧实现 `pl-4`→`pl-3` 实测文字跳 4px）。
 - 页面内边距 `p-4 md:p-6 lg:p-8`，页面根容器 `space-y-6`，区块间距 `space-y-6`，
   editorial 分隔线 `.editorial-rule`。
 - CSS Grid 优先，不用 `calc()` 百分比凑宽度。
