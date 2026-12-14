@@ -354,9 +354,29 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
   `-translate-x-1/2 -translate-y-1/2` 承担（Tailwind v4 走 `translate` 属性）。
   `translate` 与 `transform` 是两个独立属性、互不覆盖——两处都写会位移两次
   （实测命令面板 1440px x=160、应居中 440；390px 可见宽只有 195/390）。
+- **弹层动画用手写 CSS 选择器挂，不用 Tailwind 变体**：Tailwind v4 只为**它自己
+  认识的工具类**生成变体规则。`data-[state=open]:sheet-panel-from-right` 里的
+  `sheet-panel-from-right` 是 index.css 手写的类，框架不认 → 整条变体规则**根本没
+  生成**。实测抽屉面板 `animation-name=none`（入场出场都是瞬切），而遮罩（走手写
+  `.sheet-overlay[data-state="open"]`）正常有动画。方向由 `data-side` 属性传给
+  index.css 的 `.sheet-panel[data-state=…][data-side=…]`。回归见
+  `web/src/overlay-motion.test.ts`。
+- **弹层出场**：Radix Presence 会等 `animationend` 才卸载节点，所以 closed 状态
+  有独立的 animation-name 就能跑出场动画。入场 200ms（`dialog-pop`），出场
+  150ms（`dialog-pop-out`，反向缩放 + 淡出）—— exits 比 entrances 短。
 - **入场 cascade**：`animate-editorial-fade-up`（640ms），区块 delay 递增
   80 / 200 / 250 / 550 / 600 / 650ms。**长列表不做逐行 stagger**——50 行时底部空白
   近 0.8s。入场只留给路由切换。
+- **行展开（tasks）**：详情区高度用 `grid-template-rows: 0fr → 1fr` 过渡
+  （不测高，不需要 JS），被推开的行用 FLIP 平滑滑到新位置（`lib/use-flip-list.ts`，
+  只动 `transform`）。实测展开后后续行 y 从 539 渐进到 706（约 150ms），旧实现是
+  瞬跳（中间无过渡帧）。收起态详情区保留在 DOM 里（不然看不到收缩过程），用
+  `aria-hidden` + `visibility` 让辅助技术跳过。
+  **FLIP 只处理「之前就存在」的元素**——新出现的行属于入场，项目已明确移除。
+- **audit 的 `<details>` 展开**：只做内容淡入（`details-fade-in`），不改布局。
+  它的内容在 `<li>` 内部，展开不推开兄弟行，不需要 FLIP；原生 `<details>` 也没有
+  可过渡的 grid 行高（收起动画各浏览器表现不一）。
+
 - **路由过渡**：View Transitions API，old 180ms / new 280ms 淡入淡出。**只给内容区的
   低频导航**（如进入详情），**侧栏导航不开**（`AppLink transition={false}`）。实测点一次
   侧栏链接触发 1 次 `startViewTransition`，动画持续约 420ms，且
@@ -445,6 +465,8 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 | `web/src/command-palette-selection.test.ts` | 键盘选中项有视觉反馈 |
 | `web/src/data-viz-contrast.test.ts` | chip 边框 ≥3:1、热力图 0/1 次可分辨、分布条对轨道 ≥3:1 |
 | `web/src/motion-touch-consistency.test.ts` | 无冗余 `pointer-coarse`、动效 token 真的被用、无触屏复位块 |
+| `web/src/overlay-motion.test.ts` | 弹层动画类用 `[data-state=…]` 选择器挂（不用 Tailwind 变体）、四向出入场齐 |
+| `web/src/flip-motion.test.ts` | FLIP 只动 transform、走 token、尊重 reduced-motion；行上无入场动画 |
 | `web/src/semantics-consistency.test.ts` | 可访问名不吞正文、移动卡带 user_id、中文旁白、填充与描边同源 |
 
 改完跑 `cd web && npx vitest run`。
