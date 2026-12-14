@@ -541,24 +541,24 @@ def test_real_quality_runner_default_report_dir_is_memory_report() -> None:
     assert DEFAULT_DOCS_DIR.as_posix() == "docs/memory/report"
 
 
-def test_quality_report_entrypoints_use_memory_report_directory_and_current_docs() -> None:
+def test_quality_report_entrypoints_use_memory_report_directory() -> None:
+    """真实质量脚本的报告目录统一为 ``docs/memory/report``。
+
+    原本这条还断言了「部署文档里列了这些脚本」—— 那是拿文档当被测对象。
+    文档已删除（它描述的是一个已不存在的 Poetry/Redis/Celery 系统），
+    而文档有没有列某个脚本**不影响任何行为**。这里只留可执行的那一半：
+    脚本的默认目录。
+    """
     runner = Path("tests/script/run_real_mem0_quality_evaluation.py").read_text(encoding="utf-8")
-    operations = Path("docs/memory/Thinkback记忆服务部署与运维交付文档.md").read_text(
-        encoding="utf-8"
-    )
 
     assert 'DEFAULT_DOCS_DIR = Path("docs/memory/report")' in runner
-    assert "tests/script/run_real_mem0_quality_evaluation.py" in operations
-    assert "tests/script/real_mem0_quality_regression.py" in operations
-    assert "由 CI、发布流程或人工归档提供，路径写入发布准入记录" in operations
-    assert "默认写入 `docs/`" not in operations
-    assert "默认目录是 `docs/`" not in operations
     assert "--docs-dir docs" not in runner
     assert "--docs-dir docs/reports" not in runner
     assert "docs/thinkback首版主链路质量评测报告" not in runner
 
 
-def test_p0_pressure_defaults_and_docs_use_memory_report_directory() -> None:
+def test_p0_pressure_defaults_use_memory_report_directory() -> None:
+    """P0 压力脚本的报告目录统一为 ``docs/memory/report``。"""
     scripts = "\n".join(
         Path(path).read_text(encoding="utf-8")
         for path in [
@@ -568,13 +568,9 @@ def test_p0_pressure_defaults_and_docs_use_memory_report_directory() -> None:
             "tests/script/real_mem0_p0_representative_replay.py",
         ]
     )
-    operations = Path("docs/memory/Thinkback记忆服务部署与运维交付文档.md").read_text(
-        encoding="utf-8"
-    )
 
     assert 'default="docs/memory/report"' in scripts
     assert 'default="docs/reports"' not in scripts
-    assert "tests/script/real_mem0_stability_preprod.py" in operations
 
 
 def test_stability_preprod_compat_entrypoint_runs_as_script_help() -> None:

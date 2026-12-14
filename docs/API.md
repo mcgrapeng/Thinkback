@@ -6,7 +6,7 @@ Thinkback exposes three API surfaces: **Memory core** (for application code), **
 
 Thinkback is deployed on an internal network and no surface is exposed publicly — the network is the trust boundary, not a token. There is no API key, no scope, no tenant header, and no bearer token, on the business surface (`/v2/memory/*`) or on the admin surface (`/admin/api/*`).
 
-Rate limiting still applies: `/v2/memory/*` is throttled per client IP (600 requests/minute, burst 50). The v1 public integration protocol (API key + scope + tenant) was removed; see the [historical spec](specs/2026-10-08-thinkback-integration-protocol-v1.md).
+Rate limiting still applies: `/v2/memory/*` is throttled per client IP (600 requests/minute, burst 50). The v1 public integration protocol (API key + scope + tenant) was removed; see the [historical spec](archive/specs/2026-10-08-thinkback-integration-protocol-v1.md).
 
 The admin surface can delete every memory of a user and trigger rebuilds, so it must be kept off the public network by the deployment's network policy — the same boundary that protects the business surface.
 

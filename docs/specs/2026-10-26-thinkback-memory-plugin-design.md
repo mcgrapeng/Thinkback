@@ -4,8 +4,8 @@
 
 关联文档：
 
-- `docs/plans/2026-10-19-thinkback-memory-architecture-rewrite.md`（记忆模型重构）
-- `docs/plans/2026-10-21-thinkback-hardening-pass.md`（加固批次）
+- `docs/archive/plans/2026-10-19-thinkback-memory-architecture-rewrite.md`（记忆模型重构，已归档）
+- `docs/archive/plans/2026-10-21-thinkback-hardening-pass.md`（加固批次，已归档）
 - `docs/report/2026-10-26-mainstream-memory-landscape.md`（主流项目对照）
 - `.planning/2026-10-26-thinkback-memory-audit/findings.md`（审计证据）
 
