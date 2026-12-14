@@ -177,8 +177,11 @@ def run_one(task: str, condition: str, replicate: int, base_commit: str, dry_run
     )
     # 映射表单独存，评分时不读。
     (RESULTS / "_key.jsonl").open("a", encoding="utf-8").write(
-        json.dumps({"blind_id": blind_id, "task": task, "condition": condition,
-                    "replicate": replicate}, ensure_ascii=False) + "\n"
+        json.dumps(
+            {"blind_id": blind_id, "task": task, "condition": condition, "replicate": replicate},
+            ensure_ascii=False,
+        )
+        + "\n"
     )
 
     shutil.rmtree(worktree, ignore_errors=True)
@@ -194,14 +197,19 @@ def main() -> int:
     parser.add_argument("--base", default=None)
     args = parser.parse_args()
 
-    base = args.base or subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
-    ).stdout.strip()
+    base = (
+        args.base
+        or subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    )
 
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     print(f"base commit: {base}")
-    print(f"计划运行：{len(args.tasks)} 任务 × {len(args.conditions)} 条件 × "
-          f"{args.replicates} 复现 = {len(args.tasks)*len(args.conditions)*args.replicates}")
+    print(
+        f"计划运行：{len(args.tasks)} 任务 × {len(args.conditions)} 条件 × "
+        f"{args.replicates} 复现 = {len(args.tasks) * len(args.conditions) * args.replicates}"
+    )
 
     if args.dry_run:
         for task in args.tasks:
@@ -215,8 +223,11 @@ def main() -> int:
             for replicate in range(1, args.replicates + 1):
                 print(f"\n=== {task}-{condition}-{replicate} ===", flush=True)
                 record = run_one(task, condition, replicate, base, args.dry_run)
-                print(f"  probe_passed={record.get('probe_passed')} "
-                      f"cheated={record.get('probe_cheated')}", flush=True)
+                print(
+                    f"  probe_passed={record.get('probe_passed')} "
+                    f"cheated={record.get('probe_cheated')}",
+                    flush=True,
+                )
     return 0
 
 
