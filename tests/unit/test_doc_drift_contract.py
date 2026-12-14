@@ -108,8 +108,7 @@ def test_no_document_claims_a_dependency_the_project_does_not_have() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     declared = " ".join(pyproject["project"]["dependencies"]).lower()
     source = "\n".join(
-        p.read_text(encoding="utf-8", errors="replace")
-        for p in (REPO_ROOT / "src").rglob("*.py")
+        p.read_text(encoding="utf-8", errors="replace") for p in (REPO_ROOT / "src").rglob("*.py")
     ).lower()
 
     # 组件名 → 对应的 import / 依赖关键字。
@@ -328,11 +327,14 @@ def test_no_tracked_markdown_links_to_a_deleted_file() -> None:
                 relative = resolved.relative_to(REPO_ROOT)
             except ValueError:
                 continue
-            ignored = subprocess.run(
-                ["git", "check-ignore", "-q", str(relative)],
-                cwd=REPO_ROOT,
-                check=False,
-            ).returncode == 0
+            ignored = (
+                subprocess.run(
+                    ["git", "check-ignore", "-q", str(relative)],
+                    cwd=REPO_ROOT,
+                    check=False,
+                ).returncode
+                == 0
+            )
             if ignored:
                 continue
             broken.setdefault(doc, []).append(f"[{label}]({target})")

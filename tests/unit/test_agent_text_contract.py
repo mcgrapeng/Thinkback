@@ -43,7 +43,9 @@ def _agents_text() -> str:
 
 
 def _makefile_targets() -> set[str]:
-    return set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", MAKEFILE.read_text(encoding="utf-8"), re.M))
+    return set(
+        re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", MAKEFILE.read_text(encoding="utf-8"), re.M)
+    )
 
 
 def test_agents_md_exists_and_is_tracked() -> None:
@@ -64,9 +66,11 @@ def test_agents_md_has_no_stale_make_targets() -> None:
 
     写一个不存在的目标 = 智能体照着跑，然后拿到 ``make: *** No rule to make
     target``。它无法区分「文档过期」和「环境坏了」，通常会开始乱试别的命令。
+
+    精简后的 AGENTS.md 可能一个目标都不提（``make check`` 一句带过）——
+    那是允许的；这条只管「提了的目标必须存在」。
     """
     claimed = set(re.findall(r"`make ([a-zA-Z0-9_-]+)`", _agents_text()))
-    assert claimed, "AGENTS.md 里一个 make 目标都没有？命令表被删了"
     missing = sorted(claimed - _makefile_targets())
     assert missing == [], f"AGENTS.md 写了不存在的 make 目标：{missing}"
 
@@ -76,11 +80,12 @@ def test_agents_md_referenced_files_exist() -> None:
 
     「契约用例看 X，服务级用例看 Y」这类指路，写错了会让智能体去读一个不存在
     的文件，然后自己编一个模式出来。
+
+    精简后的 AGENTS.md 可能不提任何文件 —— 那也是允许的。
     """
     text = _agents_text()
     referenced = set(re.findall(r"`((?:tests|src|docs|web|script)/[\w./-]+\.\w+)`", text))
     referenced |= set(re.findall(r"`(pyproject\.toml|Makefile|AGENTS\.md)`", text))
-    assert referenced, "AGENTS.md 里一个文件引用都没有？"
     missing = sorted(p for p in referenced if not (REPO_ROOT / p).is_file())
     assert missing == [], f"AGENTS.md 引用了不存在的文件：{missing}"
 
@@ -91,6 +96,9 @@ def test_agents_md_referenced_skills_are_installed() -> None:
     写一个不存在的 skill 名 = 智能体按表去 ``~/.agents/skills`` 找，找不到，
     然后要么放弃这条约束、要么自己编一套做法。两种都比不写这一行更糟。
 
+    消融实验后这张表已从 AGENTS.md 删除（18 次运行里它从未被用到）。
+    所以这条只管「如果表又回来了，里面的名字必须装得上」；表不存在时直接过。
+
     本机没有全局 skill 库时跳过（CI 环境），而不是红 —— 但跳过本身要显式。
     """
     if not SKILLS_ROOT.is_dir():
@@ -99,7 +107,8 @@ def test_agents_md_referenced_skills_are_installed() -> None:
     text = _agents_text()
     # 技能触发表是 ``| 分支 | `skill` |`` 形式的两列表格。
     skills = set(re.findall(r"\|\s*[^|]+\|\s*`([a-z0-9][a-z0-9-]+)`\s*\|", text))
-    assert skills, "AGENTS.md 的技能触发表解析不到任何 skill（表格格式变了？）"
+    if not skills:
+        return  # 表已删（消融实验结论），无可校验
     missing = sorted(s for s in skills if not (SKILLS_ROOT / s).is_dir())
     assert missing == [], (
         f"AGENTS.md 让智能体去读这些 skill，但它们没装：{missing}。"
@@ -108,21 +117,24 @@ def test_agents_md_referenced_skills_are_installed() -> None:
 
 
 def test_agents_md_definition_of_done_matches_makefile_check() -> None:
-    """``AGENTS.md`` 声称的「完成定义」必须与 ``Makefile`` 的 ``check`` 逐项一致。
+    """``AGENTS.md`` 若列出了完成定义，必须与 ``Makefile`` 的 ``check`` 逐项一致。
 
     文档说「完成 = A + B + C」而 ``check`` 只跑 A + B，是**假的完成信号**：
     智能体跑完 ``make check`` 报告「全绿」，而 C 从来没跑过。
+
+    消融实验后 AGENTS.md 只剩一句「完成定义是 ``make check`` 全绿」，
+    没有展开清单 —— 那是允许的，因为展开的清单就是上一轮实测漂移的来源
+    （文档写了 5 项，check 实际跑 8 项）。这条只在文档**展开**了清单时生效。
     """
     text = _agents_text()
-    # ``make check`` 这一行的依赖列表。
+    claimed_match = re.search(r"完成定义：`make check` 全绿（([^）]+)）", text)
+    if claimed_match is None:
+        return  # 未展开清单，无可校验
+
     makefile = MAKEFILE.read_text(encoding="utf-8")
     match = re.search(r"^check:\s*(.+)$", makefile, re.M)
     assert match, "Makefile 里找不到 check 目标"
     actual = set(match.group(1).split())
-
-    # AGENTS.md 里「完成定义：``make check`` 全绿（A + B + C）」括号里的清单。
-    claimed_match = re.search(r"完成定义：`make check` 全绿（([^）]+)）", text)
-    assert claimed_match, "AGENTS.md 里找不到「完成定义：…（A + B + C）」的表述"
     claimed = {part.strip() for part in re.split(r"\s*\+\s*", claimed_match.group(1))}
 
     assert claimed == actual, (

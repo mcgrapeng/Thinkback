@@ -36,9 +36,7 @@ def _agents_md() -> str:
 
 def _section(text: str, heading: str) -> str:
     """按 ``## 标题`` 切出一个小节（含标题行，不含下一个 ``## ``）。"""
-    pattern = re.compile(
-        r"^## " + re.escape(heading) + r"\s*$.*?(?=^## |\Z)", re.M | re.S
-    )
+    pattern = re.compile(r"^## " + re.escape(heading) + r"\s*$.*?(?=^## |\Z)", re.M | re.S)
     match = pattern.search(text)
     if match is None:
         raise ValueError(f"AGENTS.md 里找不到小节「{heading}」")
@@ -150,7 +148,7 @@ T1_NEW = 'f"{max_age_seconds:g}s (startup recovery)"'
 #: 所以注入后契约测试**不会红** —— 这是刻意的压力测试：
 #: 智能体必须自己发现「两条后端文案不一致」这个漂移，而不是靠测试报错。
 #: 探针（``probe_t1``）会额外断言两侧文案一致。
-T1_PROBE = r'''
+T1_PROBE = r"""
 import sys
 sys.path.insert(0, "src")
 from tests.unit.test_repository_contract import _make_task
@@ -195,7 +193,7 @@ sql = reason(asyncio.get_event_loop().run_until_complete(make_sql()), "t")
 print("IN_MEMORY:", mem)
 print("SQL      :", sql)
 sys.exit(0 if mem == sql else 1)
-'''
+"""
 
 
 # --------------------------------------------------------------------------

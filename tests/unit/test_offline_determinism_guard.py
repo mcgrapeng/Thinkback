@@ -23,7 +23,6 @@ loopback），所以这条约束可以从文字升级成守卫。
 
 from __future__ import annotations
 
-import socket
 import subprocess
 import sys
 from pathlib import Path
