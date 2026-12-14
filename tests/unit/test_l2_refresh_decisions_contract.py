@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import threading
 import time
+import unittest.mock
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
@@ -628,6 +629,96 @@ def test_drain_tolerates_a_pending_scope_without_an_in_flight_future() -> None:
         assert returned.wait(timeout=1.0), "drain 在那个窗口里没有收住"
         assert time.monotonic() - began < 1.0, "drain 在那个窗口里没有收住"
     finally:
+        refresher._pending_scopes.discard(scope)
+
+
+def test_drain_yields_when_only_a_pending_scope_is_left() -> None:
+    """「无在飞 future、有 pending scope」时 drain 必须**让出时间**再收一次。
+
+    这个 5 毫秒的让步是 trailing 刷新的接力点：future 跑完、完成回调还没跑
+    的那个窗口里，pending scope 还在，drain 要给回调一次机会把新的刷新提交
+    上来。少了这次让步，trailing 刷新会被跳过（摘掉 pending 之后才提交的那次
+    刷新就丢了）。
+
+    断言的是**让步确实发生**而不是「收住了」：条件变异的两个变异体
+    （``not futures and pending`` 改成 ``or`` 或改成 ``futures and pending``）
+    都能让 drain 收住，但会让步的次数不同 —— 断言 sleep 被调用的次数才能
+    把它们分开。
+
+    ���能靠耗时断言：三种写法的耗时量级一样（futures 为空时 ``or`` 与
+    ``and`` 都会走进 sleep），只有调用次数能区分。
+    """
+    refresher = _refresher(composer=_RecordingComposer())
+    scope = ("user-1", "thinkback", "session-1")
+    refresher._pending_scopes.add(scope)
+    returned = threading.Event()
+    slept: list[float] = []
+
+    real_sleep = time.sleep
+
+    def _counting_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        real_sleep(seconds)
+
+    def _drain() -> None:
+        with unittest.mock.patch("thinkback.memory.l2_refresh.time.sleep", _counting_sleep):
+            refresher.drain(timeout=0.05)
+        returned.set()
+
+    try:
+        threading.Thread(target=_drain, daemon=True).start()
+        assert returned.wait(timeout=1.0), "drain 在那个窗口里没有收住"
+        # 让步至少发生一次：单次让步是 5 毫秒。
+        assert slept, "drain 在只有 pending scope 时没有让步 —— trailing 刷新会被跳过"
+        assert all(seconds == 0.005 for seconds in slept), f"让步时长不是 5 毫秒：{slept}"
+    finally:
+        refresher._pending_scopes.discard(scope)
+
+
+def test_drain_does_not_yield_when_a_future_is_still_in_flight() -> None:
+    """「有在飞 future、有 pending scope」时 drain **不**让步。
+
+    让步是给「future 已跑完、完成回调还没跑」那个窗口准备的。future 还在飞
+    的时候让步没有意义 —— 那是真的在等，不是在等一个即将到来的接力点。
+
+    与上一个用例合起来把让步的条件钉死：三个写法
+    （``not futures and pending`` / ``not futures or pending`` /
+    ``futures and pending``）在这两种组合下的真假不同，两个用例能把它们
+    全部分开：
+
+    | futures | pending | 原版 | ``or`` | ``and`` |
+    | --- | --- | --- | --- | --- |
+    | 空 | 有 | 让步 | 让步 | 不让步 |
+    | 有 | 有 | 不让步 | 让步 | 让步 |
+    """
+    refresher = _refresher(composer=_RecordingComposer())
+    scope = ("user-1", "thinkback", "session-1")
+    refresher._pending_scopes.add(scope)
+    # 一个永远不完成的 future：drain 必须靠预算退出。
+    blocker: Future[None] = Future()
+    refresher._futures.add(blocker)
+    returned = threading.Event()
+    slept: list[float] = []
+
+    real_sleep = time.sleep
+
+    def _counting_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        real_sleep(seconds)
+
+    def _drain() -> None:
+        with unittest.mock.patch("thinkback.memory.l2_refresh.time.sleep", _counting_sleep):
+            refresher.drain(timeout=0.05)
+        returned.set()
+
+    try:
+        threading.Thread(target=_drain, daemon=True).start()
+        assert returned.wait(timeout=1.0), "drain 没有按预算退出"
+        assert not slept, (
+            f"future 还在飞的时候不该让步（trailing 刷新要等 future 真正结束）：{slept}"
+        )
+    finally:
+        refresher._futures.discard(blocker)
         refresher._pending_scopes.discard(scope)
 
 

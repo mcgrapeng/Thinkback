@@ -1,0 +1,625 @@
+{
+  "corpus": "tests/eval/semiconductor_cases.json",
+  "top_k": 10,
+  "case_count": 37,
+  "engines": {
+    "mem0": {
+      "term_hit_rate": 1.0,
+      "case_hit_rate": 0.9459,
+      "forbidden_rate": 0.5,
+      "chinese_kept_rate": 1.0,
+      "expected_hit": 50,
+      "expected_total": 50,
+      "hit_cases": 35,
+      "recalled_cases": 37,
+      "seconds": 28.3,
+      "per_case": [
+        {
+          "name": "case_semi_process_node_and_stage",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 2.2
+        },
+        {
+          "name": "case_semi_lithography_generation",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.74
+        },
+        {
+          "name": "case_semi_device_architecture_preference",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.7
+        },
+        {
+          "name": "case_semi_euv_tool_vendor",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.71
+        },
+        {
+          "name": "case_semi_etch_and_metrology_vendors",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.71
+        },
+        {
+          "name": "case_semi_tool_selection_constraint",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_yield_loss_defect_type",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 3,
+          "seconds": 0.7
+        },
+        {
+          "name": "case_semi_spc_control_method",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_yield_target_and_current",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_customer_reliability_requirement",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 3,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_customer_product_context",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_support_escalation_issue",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_assistant_not_user_fact",
+          "expected_hit": 0,
+          "expected_total": 0,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.67
+        },
+        {
+          "name": "case_semi_litho_resolution_limit",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_etch_gas_recipe",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_cvd_temperature",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_interconnect_stack",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_clean_sequence",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_pvd_vendor",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_overlay_tool_model",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.67
+        },
+        {
+          "name": "case_semi_tool_lead_time_constraint",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_implant_tool_candidate",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_cost_target",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_edge_defect_signature",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        },
+        {
+          "name": "case_semi_film_thickness_measurement",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_cmp_pressure_window",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_spc_control_limit",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.7
+        },
+        {
+          "name": "case_semi_dishing_root_cause",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.67
+        },
+        {
+          "name": "case_semi_customer_iatf_requirement",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.71
+        },
+        {
+          "name": "case_semi_customer_capacity_commitment",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_customer_8d_request",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.68
+        },
+        {
+          "name": "case_semi_customer_root_cause_deadline",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.71
+        },
+        {
+          "name": "case_semi_correction_records_new_value",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 1,
+          "recall_count": 2,
+          "seconds": 1.32
+        },
+        {
+          "name": "case_semi_two_rounds_same_attribute_updates_in_place",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 1,
+          "recall_count": 2,
+          "seconds": 0.82
+        },
+        {
+          "name": "case_semi_two_rounds_accumulate_two_attributes",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 1.3
+        },
+        {
+          "name": "case_semi_assistant_number_not_user_fact",
+          "expected_hit": 0,
+          "expected_total": 0,
+          "forbidden_hit": 0,
+          "recall_count": 1,
+          "seconds": 0.66
+        },
+        {
+          "name": "case_semi_two_facts_in_one_message",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 2,
+          "seconds": 0.69
+        }
+      ]
+    },
+    "hindsight": {
+      "term_hit_rate": 0.98,
+      "case_hit_rate": 0.9189,
+      "forbidden_rate": 0.5,
+      "chinese_kept_rate": 0.8981,
+      "expected_hit": 49,
+      "expected_total": 50,
+      "hit_cases": 34,
+      "recalled_cases": 37,
+      "seconds": 267.1,
+      "per_case": [
+        {
+          "name": "case_semi_process_node_and_stage",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 9,
+          "seconds": 8.03
+        },
+        {
+          "name": "case_semi_lithography_generation",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 5.71
+        },
+        {
+          "name": "case_semi_device_architecture_preference",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 8.25
+        },
+        {
+          "name": "case_semi_euv_tool_vendor",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 5,
+          "seconds": 8.99
+        },
+        {
+          "name": "case_semi_etch_and_metrology_vendors",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 8,
+          "seconds": 8.99
+        },
+        {
+          "name": "case_semi_tool_selection_constraint",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.02
+        },
+        {
+          "name": "case_semi_yield_loss_defect_type",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 8,
+          "seconds": 10.96
+        },
+        {
+          "name": "case_semi_spc_control_method",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 7.89
+        },
+        {
+          "name": "case_semi_yield_target_and_current",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 8.45
+        },
+        {
+          "name": "case_semi_customer_reliability_requirement",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 8,
+          "seconds": 11.16
+        },
+        {
+          "name": "case_semi_customer_product_context",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 8,
+          "seconds": 8.53
+        },
+        {
+          "name": "case_semi_support_escalation_issue",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 7.9
+        },
+        {
+          "name": "case_semi_assistant_not_user_fact",
+          "expected_hit": 0,
+          "expected_total": 0,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.09
+        },
+        {
+          "name": "case_semi_litho_resolution_limit",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 8.91
+        },
+        {
+          "name": "case_semi_etch_gas_recipe",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.05
+        },
+        {
+          "name": "case_semi_cvd_temperature",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.7
+        },
+        {
+          "name": "case_semi_interconnect_stack",
+          "expected_hit": 1,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 5,
+          "seconds": 8.24
+        },
+        {
+          "name": "case_semi_clean_sequence",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 7.64
+        },
+        {
+          "name": "case_semi_pvd_vendor",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.11
+        },
+        {
+          "name": "case_semi_overlay_tool_model",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.11
+        },
+        {
+          "name": "case_semi_tool_lead_time_constraint",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 8.28
+        },
+        {
+          "name": "case_semi_implant_tool_candidate",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.99
+        },
+        {
+          "name": "case_semi_cost_target",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.78
+        },
+        {
+          "name": "case_semi_edge_defect_signature",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 8.15
+        },
+        {
+          "name": "case_semi_film_thickness_measurement",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 7.56
+        },
+        {
+          "name": "case_semi_cmp_pressure_window",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.72
+        },
+        {
+          "name": "case_semi_spc_control_limit",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 7,
+          "seconds": 7.73
+        },
+        {
+          "name": "case_semi_dishing_root_cause",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.98
+        },
+        {
+          "name": "case_semi_customer_iatf_requirement",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.85
+        },
+        {
+          "name": "case_semi_customer_capacity_commitment",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 8.94
+        },
+        {
+          "name": "case_semi_customer_8d_request",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 9.02
+        },
+        {
+          "name": "case_semi_customer_root_cause_deadline",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 5.05
+        },
+        {
+          "name": "case_semi_correction_records_new_value",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 1,
+          "recall_count": 7,
+          "seconds": 8.72
+        },
+        {
+          "name": "case_semi_two_rounds_same_attribute_updates_in_place",
+          "expected_hit": 1,
+          "expected_total": 1,
+          "forbidden_hit": 1,
+          "recall_count": 7,
+          "seconds": 8.62
+        },
+        {
+          "name": "case_semi_two_rounds_accumulate_two_attributes",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 8,
+          "seconds": 8.81
+        },
+        {
+          "name": "case_semi_assistant_number_not_user_fact",
+          "expected_hit": 0,
+          "expected_total": 0,
+          "forbidden_hit": 0,
+          "recall_count": 4,
+          "seconds": 4.36
+        },
+        {
+          "name": "case_semi_two_facts_in_one_message",
+          "expected_hit": 2,
+          "expected_total": 2,
+          "forbidden_hit": 0,
+          "recall_count": 6,
+          "seconds": 7.8
+        }
+      ]
+    }
+  }
+}

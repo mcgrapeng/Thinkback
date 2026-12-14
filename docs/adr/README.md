@@ -20,6 +20,7 @@
 | [0012](0012-extraction-prompt-as-versioned-file.md) | 抽取指令随 profile 存放，文件名带版本 | — |
 | [0014](0014-merge-extraction-prompts-service-side.md) | 抽取指令在服务侧拼接后传给引擎 | — |
 | [0015](0015-engine-silent-failure-and-attribution.md) | 引擎静默失败必须可见，事实归属需校验（P0） | — |
+| [0016](0016-engine-pluggable-and-capability-declaration.md) | 引擎可插拔：能力声明 + 引擎中立端口，擦除档位由服务层判定 | 约 900–1350 行改动；引擎从 1 个变 2 个后擦除降级有两套路径要测 |
 | [0009](0009-policy-version-on-every-memory.md) | 每条记忆记录产生它的策略版本 | — |
 
 ## 检索与分类
@@ -30,6 +31,13 @@
 | [0003](0003-engine-score-is-relative.md) | 引擎分数只在同一次查询内可比 | — |
 | [0004](0004-chinese-bm25-before-filter-removal.md) | 中文词命中先于硬过滤下线 | — |
 | [0013](0013-context-view-is-structured.md) | 上下文视图是分段结构化的，不是自由文本 | — |
+
+## 引擎与接入
+
+| # | 决定 | 代价 |
+| --- | --- | --- |
+| [0016](0016-engine-pluggable-and-capability-declaration.md) | 引擎可插拔：能力声明 + 引擎中立端口，擦除档位由服务层判定 | 约 900–1350 行改动；引擎从 1 个变 2 个后擦除降级有两套路径要测 |
+| [0017](0017-hindsight-deployment-baseline.md) | Hindsight 接入的部署基线（原文不留引擎侧、抽取失败显性、必须鉴权） | 丢失部分 LLM 可观测性；`DELETE_WITH_DOCUMENT` 有 0.5s 竞态，靠 trace 保留期兜底 |
 
 ## 契约与存储
 
