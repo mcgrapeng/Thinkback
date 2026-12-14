@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { copyText, copyFailureMessage } from "@/lib/clipboard";
 import { useDocumentTitle } from "@/lib/document-title";
+import { useFlipList } from "@/lib/use-flip-list";
 
 const TABS = [
   { value: "all", label: "全部", statuses: undefined },
@@ -97,8 +98,11 @@ function TaskCard({
   const tone = retryTone(retry);
   return (
     <li
+      data-flip-key={task.task_id}
       // 不逐条 stagger：实测翻页 / 切换筛选后每行重放入场动画（30ms 步进、640ms
       // 时长），末行有近 0.8s 不可见。入场动画只留给路由切换。
+      // 重排（展开一行把下面的行推开）由 useFlipList 的 FLIP 动画处理 ——
+      // 那是位置滑动，不是入场。
       className="group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 transition-colors border-transparent"
     >
       <div className="flex items-start gap-3">
@@ -182,11 +186,31 @@ function TaskCard({
           </div>
         </div>
       </div>
-      {expanded ? (
-        <div className="mt-3 ml-10 rounded-xl bg-background-muted/50">
-          <TaskDetail task={task} />
+      {/* 详情区高度动画：用 grid-template-rows 0fr → 1fr，不测高。
+          审美报告（docs/report/深度审美报告-记忆治理台-2026-09.md S5）要求
+          「150ms ease-out 高度动画」，此处一直没实现 —— 展开是瞬切。
+
+          grid 技巧：外层 grid 的行高从 0fr 过渡到 1fr，内层 overflow-hidden
+          包裹内容。行高是 grid 布局值，可以过渡；内容高度不需要 JS 测量。
+
+          收起时不能直接卸载 —— 那样看不到收缩过程。改为保留 DOM 并用
+          grid-template-rows: 0fr 收起（内层 overflow-hidden 裁掉）。
+          代价是详情内容留在 DOM 里（读屏会读到），所以收起态加 hidden 让
+          辅助技术跳过它，但 hidden 与 grid 动画冲突 —— 用 visibility 而不是
+          display：visibility 可过渡，且对辅助技术立即生效（不可见即不读）。 */}
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows] duration-[var(--duration-base)] ease-[var(--ease-out)]",
+          expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+        aria-hidden={!expanded}
+      >
+        <div className="overflow-hidden">
+          <div className={cn("mt-3 ml-10 rounded-xl bg-background-muted/50", !expanded && "invisible")}>
+            <TaskDetail task={task} />
+          </div>
         </div>
-      ) : null}
+      </div>
     </li>
   );
 }
@@ -251,6 +275,16 @@ export function TasksPage() {
   // 出来的行裁掉不渲染。代价是每页多传 1 行，换来的是不再出现假页。
   const hasMore = pageRows > TASKS_PAGE_SIZE;
   const rows = useMemo(() => (data ?? []).slice(0, TASKS_PAGE_SIZE), [data]);
+
+  // 重排动画：展开一行会把下面的行推开。旧实现是瞬跳（实测后续行 y 从 539
+  // 直接变 706，中间没有一帧过渡；CDP Animation 事件 0 个）。
+  // FLIP 让被推开的行平滑滑到新位置。
+  //
+  // 依赖 expanded：只有展开 / 收起会改变行位置。翻页 / 切 tab 会整批替换
+  // 列表，那些行的 key 全变了 —— FLIP 对「上次没出现过的 key」不处理
+  // （那属于入场，项目已明确移除）。
+  const listRef = useRef<HTMLUListElement>(null);
+  useFlipList(listRef, [expanded]);
 
   return (
     <div className="space-y-6">
@@ -381,6 +415,7 @@ export function TasksPage() {
             {hasMore ? " · 还有更多" : " · 已到底"}
           </p>
           <ul
+            ref={listRef}
             className={cn(
               "divide-y divide-border-muted border-t border-b border-border-muted transition-opacity",
               // placeholderData 期间保留上一页内容并变淡，替代「列表消失 → 骨架」
