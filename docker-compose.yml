@@ -6,6 +6,10 @@ services:
   postgres:
     image: postgres:18.3
     container_name: thinkback-postgres
+    # 机器重启 / Docker Desktop 重启后自动拉起：默认的 restart=no 会让
+    # 依赖栈留在「容器存在但已退出」的状态，要手动 docker compose up -d
+    # 才能恢复 —— 本地开发机重启一次就断一次。
+    restart: unless-stopped
     ports:
       - "5432:5432"
     environment:

@@ -144,6 +144,47 @@ async def test_check_mem0_library_does_not_write_probe_memory(monkeypatch) -> No
 
 
 @pytest.mark.asyncio
+async def test_check_mem0_library_probe_ignores_environment_proxy(monkeypatch) -> None:
+    """就绪探针的 LLM 客户端不得读环境代理。
+
+    裸 ``OpenAI()`` 会让 httpx 读 ``http_proxy`` / ``all_proxy``：机器上配了
+    SOCKS 代理又没装 ``socksio`` 时，客户端在**构造阶段**就抛 ImportError，
+    readiness 直接 503 —— 而 mem0 后端本身走 ``trust_env=False`` 能正常读写，
+    两者对不上，排查方向被带偏（这个坑在 mem0 库 / embedder / 应用层 LLM
+    客户端上各修过一次，这里是同一类问题的最后一处漏网）。
+    """
+
+    captured: dict[str, object] = {}
+
+    class FakeOpenAIClient:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        class _Models:
+            @staticmethod
+            def list() -> list[str]:
+                return ["model-a"]
+
+        models = _Models()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(readiness, "settings", Settings(memory_llm_key="openai-secret"))
+
+    import openai as _openai_module
+
+    monkeypatch.setattr(_openai_module, "OpenAI", FakeOpenAIClient)
+
+    payload = await readiness.check_mem0_library()
+
+    assert payload == {"status": "ready", "detail": "configured"}
+    http_client = captured.get("http_client")
+    assert http_client is not None, "probe must pass an explicit http_client"
+    assert getattr(http_client, "trust_env", None) is False
+
+
+@pytest.mark.asyncio
 async def test_l3_dependencies_skipped_when_memory_llm_key_missing(monkeypatch) -> None:
     """本地最小依赖闭环：未配 MEMORY_LLM_KEY 时 mem0 / milvus 自动跳过，readiness 仍 ready。"""
     monkeypatch.setattr(readiness, "settings", Settings(memory_llm_key=""))

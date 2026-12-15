@@ -23,6 +23,7 @@ from pathlib import Path
 from thinkback.infra.net_env import PROXY_ENV_KEYS, disable_env_proxy
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "script"
+SERVICE_DIR = Path(__file__).resolve().parents[2] / "src" / "thinkback"
 
 #: 直接发网络请求的脚本（urlopen / httpx 客户端 / requests / grpc 通道）。
 _DIRECT_NETWORK_RE = re.compile(
@@ -40,6 +41,49 @@ _CLIENT_LEVEL_ISOLATION = ("trust_env=False", "grpc.enable_http_proxy")
 
 def _scripts() -> list[Path]:
     return sorted(p for p in SCRIPT_DIR.rglob("*.py") if p.name != "__init__.py")
+
+
+def _service_modules() -> list[Path]:
+    """服务源码目录（``src/thinkback``）。
+
+    客户端层：服务里自建的 HTTP 客户端（httpx.Client / OpenAI）必须
+    ``trust_env=False``，否则机器上的 SOCKS 代理会让它在**构造阶段**抛
+    ImportError（缺 socksio）。
+    """
+    return sorted(p for p in SERVICE_DIR.rglob("*.py") if p.name != "__init__.py")
+
+
+def _code_without_comments(source: str) -> str:
+    """去掉注释与文档字符串，只留真实代码。
+
+    契约要在**代码**上生效：docstring 里会写「mem0 固定 OpenAI(api_key=...)」
+    这类描述（解释别人的行为，不是自己的调用），按原文匹配会误报。
+    """
+    tree = ast.parse(source)
+    docstring_line_ranges: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = getattr(node, "body", [])
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            expr = body[0]
+            docstring_line_ranges.append((expr.lineno, expr.end_lineno or expr.lineno))
+
+    lines = source.splitlines()
+    kept: list[str] = []
+    for index, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if any(start <= index <= end for start, end in docstring_line_ranges):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def test_disable_env_proxy_removes_the_proxy_variables() -> None:
@@ -97,6 +141,58 @@ def test_the_fake_only_evaluation_scripts_stay_untouched() -> None:
     source = (SCRIPT_DIR / "run_self_contained_evaluation.py").read_text(encoding="utf-8")
 
     assert "disable_env_proxy" not in source
+
+
+def test_every_service_http_client_disables_the_env_proxy() -> None:
+    """服务源码里自建的 httpx 客户端必须 ``trust_env=False``。
+
+    这条契约的存在理由：代理隔离修过四轮（mem0 库 / embedder / 应用层
+    LLM 客户端 / 就绪探针），每一轮都是「发现一处漏网 → 修一处」。就绪探针
+    的那次症状最误导人：mem0 后端能正常读写（它有隔离），就绪探针却 503，
+    两边对不上，排查方向被带偏到「服务坏了」。
+
+    原因都是同一个：裸 ``httpx.Client()`` / ``OpenAI()`` 会让 httpx 读
+    ``http_proxy`` / ``all_proxy``，机器上配了 SOCKS 代理又没装 socksio 时，
+    客户端在**构造阶段**就抛 ImportError —— 报错发生在构造点，跟真正的
+    失败原因（代理）隔了十万八千里。
+
+    所以这里扫全部服务源码：服务里自建的 HTTP 客户端一律要显式
+    ``trust_env=False``。不许「这个客户端不会碰内网endpoint所以没关系」。
+    """
+    offenders: list[str] = []
+    for path in _service_modules():
+        source = _code_without_comments(path.read_text(encoding="utf-8"))
+        for match in re.finditer(r"httpx\.Client\(", source):
+            # 往后看一眼这一行调用：trust_env 可能写在下一行的参数里。
+            snippet = source[match.start() : match.start() + 200]
+            if "trust_env=False" not in snippet:
+                line = source[: match.start()].count("\n") + 1
+                offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line}")
+
+    assert offenders == [], (
+        "服务源码里的 httpx.Client 缺少 trust_env=False（会读环境代理）：\n" + "\n".join(offenders)
+    )
+
+
+def test_every_service_openai_client_disables_the_env_proxy() -> None:
+    """服务源码里自建的 OpenAI 客户端必须带 ``http_client=...trust_env=False``。
+
+    与上一条同源：``OpenAI()`` 自己会建 httpx 客户端，传
+    ``http_client=httpx.Client(trust_env=False)`` 才是完整的隔离声明。
+    """
+    offenders: list[str] = []
+    for path in _service_modules():
+        source = _code_without_comments(path.read_text(encoding="utf-8"))
+        for match in re.finditer(r"OpenAI\(", source):
+            snippet = source[match.start() : match.start() + 400]
+            if "trust_env=False" not in snippet:
+                line_no = source[: match.start()].count("\n") + 1
+                offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line_no}")
+
+    assert offenders == [], (
+        "服务源码里的 OpenAI() 缺少 trust_env=False 的 http_client（会读环境代理）：\n"
+        + "\n".join(offenders)
+    )
 
 
 def _module_level_call_lines(source: str) -> list[int]:

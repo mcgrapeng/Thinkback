@@ -111,8 +111,8 @@ async def test_check_mem0_library_reports_not_ready_when_the_llm_probe_raises(
     """LLM 探不通 → not_ready：抽取不可用的服务不该接流量。"""
 
     class FailingOpenAI:
-        def __init__(self, *, api_key: str, base_url: str | None) -> None:
-            _ = (api_key, base_url)
+        def __init__(self, *, api_key: str, base_url: str | None, **kwargs: Any) -> None:
+            _ = (api_key, base_url, kwargs)
 
         @property
         def models(self) -> Any:
