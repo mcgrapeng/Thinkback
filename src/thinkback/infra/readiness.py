@@ -15,6 +15,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 from loguru import logger
 
 from thinkback.infra.config import settings
@@ -115,9 +116,16 @@ async def check_mem0_library() -> dict[str, str]:
         from openai import OpenAI
 
         def _probe_llm() -> None:
+            # trust_env=False：内部 LLM 网关不该被环境里的 HTTP/SOCKS 代理
+            # 劫持。裸 OpenAI() 会让 httpx 读环境代理，机器上配了 SOCKS 代理
+            # 又没装 socksio 时，客户端在**构造阶段**就抛 ImportError ——
+            # readiness 直接 503，而 mem0 后端本身能正常读写（它走
+            # trust_env=False），两者对不上，排查方向被带偏。
+            # 与 thinkback/memory/embeddings.py 的 embedder 保持同一套做法。
             client = OpenAI(
                 api_key=settings.llm_api_key or "not-required",
                 base_url=settings.memory_llm_base_url or None,
+                http_client=httpx.Client(trust_env=False),
             )
             try:
                 client.models.list()

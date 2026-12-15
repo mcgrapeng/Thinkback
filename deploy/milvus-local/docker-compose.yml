@@ -19,6 +19,8 @@ services:
   milvus:
     image: milvusdb/milvus:v2.6.15
     container_name: thinkback-milvus
+    # 同 docker-compose.yml：机器重启后自动拉起，否则向量库会停在已退出状态。
+    restart: unless-stopped
     command: ["milvus", "run", "standalone"]
     ports:
       - "${MILVUS_HOST_PORT:-19540}:19530"
