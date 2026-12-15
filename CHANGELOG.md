@@ -5,6 +5,48 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-15
+
+### Added
+
+- **擦除四档对外落地**（ADR-0020）：删除响应新增 `erase_tier`，声明擦除到了哪一档
+  （`unreachable` / `logical` / `physical` / `backup_expiry`），并列出**已知仍可能留有
+  原文的位置**（`residual_locations`）。此前实现只有 `purge_state` 三值
+  （`unsupported` / `complete` / `partial`），ADR-0001 承诺的四档从未兑现，审计字段
+  还写死 mem0 措辞（`mem0_history_purged`）。现在档位由服务层判定而非引擎自报，
+  审计字段改为 `erase_tier` / `residual_locations` / `engine_rows_deleted`。
+- **定位重塑为「记忆的可证明契约层」**（ADR-0020）：基于对 mem0 / memU / Hindsight /
+  OpenViking / claude-mem 的一手源码审计（`docs/research/`，十份文档）—— Thinkback 的
+  能力清单 90% 与市面产品重叠，独有的全是治理，而治理不可见、说不清、不会主动被买。
+  定位从「治理控制平面」改为「让『记忆被正确管理』可被第三方验证」：治理能力从内部
+  机制变成对外可见的产物（擦除回执带档位、记忆带可查谱系、合规导出）。
+- 引擎能力声明落地（ADR-0016 第 2 步）：`EngineCapabilities` 显式列出
+  RETAIN / RECALL / SCOPED_ERASE 等能力，替代原先 `getattr(backend, "get", None)`
+  式的隐式探测；启动期强制校验能力集，缺能力直接阻断启动而不是运行期静默降级。
+- 多语言三轴与向量库可插拔（ADR-0018 / ADR-0019）：语言按「输出语言 / 输入语言 /
+  存储语言」三轴独立声明；向量库访问收敛到端口层，运行时不再直接依赖具体实现。
+
+### Changed
+
+- Hindsight 部署契约的防线加固：`tests/unit/test_hindsight_deployment_contract.py`
+  固化上游变量名清单（`docs/research/upstream/hindsight-v1.3.2-env-vars.txt`，616 个变量），
+  不再依赖开发机上的临时目录 —— 那个目录被系统清理后，整条「配置名写错但静默失效」
+  的核对会静默 skip，防线形同虚设。上游源码在场时仍会再核对一次。
+
+### Fixed
+
+- **就绪探针读环境代理导致 readiness 503**：`check_mem0_library` 用裸 `OpenAI()`
+  构造客户端，httpx 会去读机器上的 `http_proxy` / `all_proxy`。机器配了 SOCKS 代理
+  又没装 socksio 时，客户端在**构造阶段**就抛 ImportError。症状最误导人的地方：mem0
+  后端本身能正常读写（它走 `trust_env=False`），就绪探针却报 503，两边对不上，排查
+  方向被带偏到「服务坏了」。现在显式传 `http_client=httpx.Client(trust_env=False)`。
+- 代理隔离的防线从「逐处修」改成「契约拦住」：新增扫描全部服务源码的契约测试，
+  任何 `httpx.Client(` / `OpenAI(` 缺 `trust_env=False` 直接失败。这个坑已修过四轮
+  （mem0 库 / embedder / 应用层 LLM 客户端 / 就绪探针），每一轮都是漏一处修一处。
+- 依赖容器的重启策略：postgres 与 milvus 的 restart policy 从默认的 `no` 改为
+  `unless-stopped` —— 机器重启后容器原先会停在「存在但已退出」的状态，需手动
+  `docker compose up -d` 才能恢复。
+
 ## [0.1.5] - 2026-12-15
 
 ### Added
