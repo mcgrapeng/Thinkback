@@ -620,6 +620,46 @@ class RecallMemoryResponse(BaseModel):
     items: list[MemoryItem] = Field(default_factory=list, description="召回到的记忆条目。")
 
 
+class EraseProofDetail(BaseModel):
+    """擦除证明的对外形态（ADR-0020）。
+
+    这份东西的用途是**给第三方核验**，所以形态按「核对者需要什么」组织：
+
+    - ``content_digests``：被擦内容的带盐 SHA-256。核对者手上若有原文，
+      可以自己重算对照。
+    - ``scans``：每个存储位置的扫描结论，**三态**（未找到 / 找到 / 扫不了）。
+      「扫不了」必须说出来 —— 把「没找到」与「没看」混成一个状态，
+      证明就失去了意义。
+    - ``residual_locations``：仍可能留有原文的位置。**这是最重要的一栏**，
+      它决定这份证明能不能用来回应「删干净了吗」。
+
+    证明**不含原文**，也不含可反推原文的信息。
+    """
+
+    version: str = Field(default="1", description="证明格式版本。")
+    operation_id: str = Field(description="擦除操作 ID，可回溯到任务与审计行。")
+    operator: str = Field(description="操作人。")
+    scope: str = Field(description="擦除范围：MEMORY / SESSION / ALL。")
+    generated_at: str = Field(description="生成时刻（UTC，ISO 8601）。")
+    affected_memories: int = Field(default=0, description="被擦除的记忆条数。")
+    memory_ids: list[str] = Field(default_factory=list, description="被擦除的后端记录 ID。")
+    content_digests: list[str] = Field(
+        default_factory=list, description="被擦原文的带盐散列（格式 salt:hexdigest）。"
+    )
+    scans: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="各存储位置的扫描结论（location / outcome / residual_count / detail）。",
+    )
+    residual_locations: list[str] = Field(
+        default_factory=list, description="仍可能留有原文的存储位置。"
+    )
+    tier: str = Field(
+        description="达成的擦除档位（unreachable / logical / physical / backup_expiry）。"
+    )
+    engine_rows_purged: int = Field(default=0, description="引擎侧实际清除的行数。")
+    notes: list[str] = Field(default_factory=list, description="补充说明。")
+
+
 class EraseTierDetail(BaseModel):
     """擦除档位的对外声明（ADR-0020）。
 
@@ -668,6 +708,10 @@ class DeleteMemoryResponse(BaseModel):
     erase_tier: EraseTierDetail | None = Field(
         default=None,
         description="擦除档位的对外声明（ADR-0020）。抑制操作不涉及物理擦除，故为 None。",
+    )
+    erase_proof: EraseProofDetail | None = Field(
+        default=None,
+        description="擦除证明（ADR-0020）：可被第三方独立核验的证据。",
     )
 
 
