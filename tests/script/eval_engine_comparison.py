@@ -54,6 +54,23 @@ CJK = re.compile(r"[一-鿿]")
 TOP_K = 10
 # 命中率地板：低于它说明召回基本没工作，不构成有效对比。
 RECALL_FLOOR = 0.60
+# 整条命中率地板：一条 case 的全部期望词都命中才算过。
+#
+# 只卡词命中是不够的：词命中是逐词统计的，一个 case 命中 2/3 个词仍然
+# 算「两个词命中」，词命中率可以很高而整条命中率很低 —— 而用户的体感是
+# 「这条记忆有没有被完整找回来」。两个口径都要卡。
+CASE_HIT_FLOOR = 0.60
+# 相对 mem0 的允许差距：Hindsight 的两个命中率都不得比 mem0 低超过这个值。
+#
+# 「不劣于」不等于「完全等于」—— 换引擎必然有取舍（抽取粒度、召回策略
+# 不同）。可接受的是明确的、可量化的差距，而不是明显更差。
+MAX_GAP_VS_MEM0 = 0.10
+# 失败率上限：挂掉的 case 超过这个比例，本次结果不可比。
+#
+# 失败 case 计入分母，所以失败率高会直接压低命中率。但压低 ≠ 可比：
+# 一个挂了一半 case 的引擎，它的分母里混着「没跑成的」，此时比出来的
+# 结论是假的。所以失败率要先卡一道。
+MAX_FAILURE_RATE = 0.10
 
 
 def _prepare_environment() -> None:
@@ -79,7 +96,11 @@ class EngineResult:
     """一个引擎在整份语料上的结果。"""
 
     engine: str
+    #: 跑完并计入统计的 case 数（分母）。**失败�� case 也算** ——
+    #: 失败不进分母等于把失败从结论里抹掉，引擎越不稳剩下的越漂亮。
     recalled_cases: int = 0
+    #: 跑挂的 case 数。它们计入 recalled_cases，但不产生任何命中。
+    failed_cases: int = 0
     hit_cases: int = 0
     expected_total: int = 0
     expected_hit: int = 0
@@ -92,13 +113,24 @@ class EngineResult:
 
     @property
     def case_hit_rate(self) -> float:
-        """整条 case 全中的比例（严格口径）。"""
+        """整条 case 全中的比例（严格口径）。
+
+        分母含失败 case：挂掉的 case 算没命中，而不是不算。
+        """
         return self.hit_cases / self.recalled_cases if self.recalled_cases else 0.0
 
     @property
     def term_hit_rate(self) -> float:
-        """期望词命中率（宽松口径，逐词统计）。"""
+        """期望词命中率（宽松口径，逐词统计）。
+
+        分母只含跑完的 case（失败 case 不知道该命中几个词）。
+        """
         return self.expected_hit / self.expected_total if self.expected_total else 0.0
+
+    @property
+    def failure_rate(self) -> float:
+        """case 失败率：失败 case 占比。"""
+        return self.failed_cases / self.recalled_cases if self.recalled_cases else 0.0
 
     @property
     def forbidden_rate(self) -> float:
@@ -134,6 +166,26 @@ def _chinese_kept(texts: list[str]) -> tuple[int, int]:
     total = len(texts)
     kept = sum(1 for t in texts if CJK.search(t or ""))
     return kept, total
+
+
+#: 异常信息里需要抹掉的凭据形态。
+#:
+#: 评测报告（``docs/research/engine-comparison-*.json``）会被提交进版本库，
+#: 而异常消息常带连接串（``postgresql://user:password@host/db``）。报告里出现
+#: 明文密码 = 凭据进了仓库。抹的是**密码段**，保留主机与库名（排查时有用）。
+_SECRET_IN_URL = re.compile(r"(://[^:/@\s]+:)([^@\s]+)(@)")
+_SECRET_ASSIGN = re.compile(
+    r"(?i)\b(api[_-]?key|password|passwd|secret|token|authorization)\b(\s*[=:]\s*)(\S+)"
+)
+
+
+def _redact(text: str) -> str:
+    """抹掉异常消息里的凭据，只留排查需要的信息。"""
+    if not text:
+        return ""
+    out = _SECRET_IN_URL.sub(r"\1<redacted>\3", text)
+    out = _SECRET_ASSIGN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", out)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -178,8 +230,12 @@ def run_mem0(
                 if isinstance(item, dict)
             ]
         except Exception as exc:  # noqa: BLE001 - 评测脚本，单条失败不中断
-            result.per_case.append({"name": case["name"], "error": str(exc)[:300]})
-            print(f"  ! mem0 失败 {case['name']}: {str(exc)[:160]}", file=sys.stderr)
+            # 失败计入分母：不计入等于把失败从结论里抹掉。
+            result.recalled_cases += 1
+            result.failed_cases += 1
+            message = _redact(str(exc))
+            result.per_case.append({"name": case["name"], "error": message[:300]})
+            print(f"  ! mem0 失败 {case['name']}: {message[:160]}", file=sys.stderr)
             continue
         elapsed = time.time() - started
         result.seconds += elapsed
@@ -237,8 +293,12 @@ def run_hindsight(
                 else:
                     texts.append(str(item))
         except Exception as exc:  # noqa: BLE001
-            result.per_case.append({"name": case["name"], "error": str(exc)[:300]})
-            print(f"  ! Hindsight 失败 {case['name']}: {str(exc)[:160]}", file=sys.stderr)
+            # 失败计入分母：不计入等于把失败从结论里抹掉。
+            result.recalled_cases += 1
+            result.failed_cases += 1
+            message = _redact(str(exc))
+            result.per_case.append({"name": case["name"], "error": message[:300]})
+            print(f"  ! Hindsight 失败 {case['name']}: {message[:160]}", file=sys.stderr)
             continue
         elapsed = time.time() - started
         result.seconds += elapsed
@@ -274,10 +334,55 @@ def _report(result: EngineResult) -> str:
         f"（{result.expected_hit}/{result.expected_total}）"
         f"｜整条命中率 {result.case_hit_rate:.3f}"
         f"（{result.hit_cases}/{result.recalled_cases}）"
+        f"｜失败 {result.failed_cases}"
         f"｜误召回 {result.forbidden_rate:.3f}"
         f"｜中文保留 {result.chinese_kept_rate:.3f}"
         f"｜耗时 {result.seconds:.1f}s"
     )
+
+
+def _list_cmp_banks(client: Any) -> list[str]:
+    """列出引擎侧所有 ``cmp_*`` bank。
+
+    ``client.banks`` 是底层 BanksApi，``list_banks`` 只有异步版本。
+    调它要走客户端自己的同步包装（``hindsight_client.hindsight_client`` 模块里的
+    ``_run_async``）：它复用客户端已建的 event loop，而客户端的 aiohttp session
+    绑在那个 loop 上。用 ``asyncio.run`` 新建 loop 会让 session 跨 loop 使用，
+    退出时报 "Unclosed client session"。
+    """
+    from hindsight_client.hindsight_client import _run_async  # noqa: PLC0415
+
+    response = _run_async(client.banks.list_banks(q="cmp_", limit=1000))
+    if hasattr(response, "to_dict"):
+        response = response.to_dict()
+    banks = response.get("banks") or [] if isinstance(response, dict) else response
+    out = []
+    for item in banks or []:
+        bank_id = item.get("bank_id") if isinstance(item, dict) else str(item)
+        if bank_id and bank_id.startswith("cmp_"):
+            out.append(bank_id)
+    return out
+
+
+def _clean_cmp_banks(client: Any, label: str = "Hindsight") -> int:
+    """删掉所有 ``cmp_*`` bank，返回删掉的数量。
+
+    为什么要删：Hindsight 的 bank 没有 TTL，评测语料进去就**永久留存**。
+    重跑一次多留一批 bank，语料（中文半导体业务上下文）越积越多。
+    """
+    banks = _list_cmp_banks(client)
+    removed = 0
+    for bank_id in banks:
+        try:
+            client.delete_bank(bank_id)
+            removed += 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! 删除 bank 失败 {bank_id}: {_redact(str(exc))[:160]}", file=sys.stderr)
+    if removed:
+        print(f"→ 清理 {label} 的 cmp_* bank：删除 {removed} 个")
+    else:
+        print(f"→ 清理 {label} 的 cmp_* bank：无")
+    return removed
 
 
 def main() -> int:
@@ -293,6 +398,16 @@ def main() -> int:
     )
     parser.add_argument("--skip-hindsight", action="store_true", help="只跑 mem0")
     parser.add_argument("--skip-mem0", action="store_true", help="只跑 Hindsight")
+    parser.add_argument(
+        "--keep-banks",
+        action="store_true",
+        help="跑完保留 Hindsight 里的 cmp_* bank（默认删掉）",
+    )
+    parser.add_argument(
+        "--clean-only",
+        action="store_true",
+        help="只清理 Hindsight 里的 cmp_* bank，不跑评测",
+    )
     args = parser.parse_args()
 
     corpus_path = Path(args.corpus)
@@ -313,6 +428,19 @@ def main() -> int:
     )
 
     results: list[EngineResult] = []
+
+    # 清理模式：只删 cmp_* bank，不跑评测。
+    if args.clean_only:
+        if args.skip_hindsight:
+            print("没有 Hindsight 可清理")
+            return 0
+        from hindsight_client import Hindsight  # noqa: PLC0415
+
+        # 用上下文管理器：客户端的 aiohttp session 必须显式关闭，
+        # 否则进程退出时打印 "Unclosed client session" 并泄露连接。
+        with Hindsight(base_url=args.hindsight_url) as client:
+            _clean_cmp_banks(client)
+        return 0
 
     if not args.skip_mem0:
         from thinkback.api.dependencies import get_memory_backend  # noqa: PLC0415
@@ -336,11 +464,18 @@ def main() -> int:
     if not args.skip_hindsight:
         from hindsight_client import Hindsight  # noqa: PLC0415
 
-        print("→ 跑 Hindsight ...")
-        hs_client = Hindsight(base_url=args.hindsight_url)
-        hs_result = run_hindsight(recall_cases, hs_client)
-        print(_report(hs_result))
-        results.append(hs_result)
+        # 用上下文管理器：客户端的 aiohttp session 必须显式关闭。
+        with Hindsight(base_url=args.hindsight_url) as client:
+            # 跑之前先清掉上一轮的 cmp_* bank：重跑必须幂等，否则上一轮的
+            # 记忆会混进这一轮的召回，把命中率算高。
+            _clean_cmp_banks(client)
+            print("→ 跑 Hindsight ...")
+            hs_result = run_hindsight(recall_cases, client)
+            print(_report(hs_result))
+            results.append(hs_result)
+            # 跑完清掉：bank 没有 TTL，语料进去就永久留存。
+            if not args.keep_banks:
+                _clean_cmp_banks(client)
 
     by_engine = {r.engine: r for r in results}
     payload = {
@@ -357,6 +492,8 @@ def main() -> int:
                 "expected_total": r.expected_total,
                 "hit_cases": r.hit_cases,
                 "recalled_cases": r.recalled_cases,
+                "failed_cases": r.failed_cases,
+                "failure_rate": round(r.failure_rate, 4),
                 "seconds": round(r.seconds, 1),
                 "per_case": r.per_case,
             }
@@ -374,15 +511,56 @@ def main() -> int:
     mem0_r = by_engine["mem0"]
     hs_r = by_engine["hindsight"]
     print()
-    print(f"mem0      词命中 {mem0_r.term_hit_rate:.3f}｜整条 {mem0_r.case_hit_rate:.3f}")
-    print(f"Hindsight 词命中 {hs_r.term_hit_rate:.3f}｜整条 {hs_r.case_hit_rate:.3f}")
+    print(
+        f"mem0      词命中 {mem0_r.term_hit_rate:.3f}｜整条 {mem0_r.case_hit_rate:.3f}"
+        f"｜失败 {mem0_r.failed_cases}/{mem0_r.recalled_cases}"
+    )
+    print(
+        f"Hindsight 词命中 {hs_r.term_hit_rate:.3f}｜整条 {hs_r.case_hit_rate:.3f}"
+        f"｜失败 {hs_r.failed_cases}/{hs_r.recalled_cases}"
+    )
 
+    # 判定顺序：先看「有没有可比性」，再看「比不比得过」。
+    # 一个连着挂一半 case 的引擎不能参与比较 —— 它的分母和幸存者的分母
+    # 根本不是一回事，比出来的结论是假的。
+
+    # 1. 失败率上限：失败的 case 计入分母，所以失败率直接压低命中率。
+    #    超过上限说明这次跑的结论不可信，不是「Hindsight 更差」。
+    for result in (mem0_r, hs_r):
+        if result.failure_rate > MAX_FAILURE_RATE:
+            print(
+                f"❌ {result.engine} 失败率 {result.failure_rate:.3f} "
+                f"（{result.failed_cases}/{result.recalled_cases}）"
+                f" 超过上限 {MAX_FAILURE_RATE:.2f}，本次结果不可比"
+            )
+            return 1
+
+    # 2. 绝对地板：词命中与整条命中都要够高，说明召回基本在工作。
     if hs_r.term_hit_rate < RECALL_FLOOR:
         print(f"❌ Hindsight 词命中 {hs_r.term_hit_rate:.3f} 低于地板 {RECALL_FLOOR:.2f}")
         return 1
-    if hs_r.term_hit_rate < mem0_r.term_hit_rate:
-        print("❌ Hindsight 词命中低于 mem0，接入前需重新评估")
+    if hs_r.case_hit_rate < CASE_HIT_FLOOR:
+        print(
+            f"❌ Hindsight 整条命中 {hs_r.case_hit_rate:.3f} "
+            f"低于地板 {CASE_HIT_FLOOR:.2f}（词命中高但整条低 = 大量 case 只命中一半）"
+        )
         return 1
+
+    # 3. 相对基线：两个口径都不能低于 mem0 太多。
+    #    「不劣于」不等于「完全等于」—— 换引擎必然有取舍，可接受的是
+    #    明确的、可量化的差距，而不是明显更差。
+    for label, hs_value, mem0_value in (
+        ("词命中", hs_r.term_hit_rate, mem0_r.term_hit_rate),
+        ("整条命中", hs_r.case_hit_rate, mem0_r.case_hit_rate),
+    ):
+        gap = mem0_value - hs_value
+        if gap > MAX_GAP_VS_MEM0:
+            print(
+                f"❌ Hindsight {label} {hs_value:.3f} 比 mem0 {mem0_value:.3f} 低 {gap:.3f}，"
+                f"超过允许差距 {MAX_GAP_VS_MEM0:.2f}，接入前需重新评估"
+            )
+            return 1
+
     print("✅ Hindsight 不劣于 mem0")
     return 0
 

@@ -118,7 +118,7 @@ priority: TaskPriorityLevel | None = None,
 **[INF]** 这是 MemOS 对 Thinkback **最有价值的借鉴点**，但获取方式应该是「Thinkback 引入 Redis Streams 作为 L3 任务队列」，而不是 Fork MemOS。理由：
 - Thinkback 已经有任务状态机（`memory/task_state.py`，39 行）+ PG 任务表 + 幂等锚点，缺的是**跨副本的队列**；
 - MemOS 的调度代码与它的 `MemCube` / `MemReader` / 数据模型耦合，搬过来要拆；
-- Thinkback 已有 Redis 依赖评估（`replica_guard.py` 提到「引擎侧历史靠共享卷」），引入 Redis Streams 是自然演进。
+- Thinkback 已有单副本的任务执行模型（`memory/l3.py` 的进程内线程池 + `infra/replica_guard.py` 的五项前置），缺的是**跨副本的队列**；
 
 ---
 

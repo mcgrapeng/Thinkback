@@ -79,3 +79,58 @@ spec:
           port: 8000
         - protocol: TCP
           port: 50051
+---
+# Hindsight 引擎服务的入站策略（ADR-0017 第五条）。
+#
+# 上游默认监听 0.0.0.0：Hindsight 服务自己的 NetworkPolicy 若缺失，
+# 集群里**任何** Pod 都能读写它的任何 bank（默认无鉴权）。
+#
+# 这份策略只管「谁能连 Hindsight」：只放行 Thinkback API 所在的 namespace。
+# podSelector 用组件标签 app=thinkback, component=api —— 与
+# k8s/deployment-api.yaml 的 Pod 模板标签一致。
+#
+# 部署方要改的一处：Hindsight 服务若不在同一 namespace，把
+# ``kubernetes.io/metadata.name`` 换成它真实的 namespace。
+#
+# 前提同样是集群 CNI 必须实现 NetworkPolicy。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: thinkback-hindsight-allow-api-namespace
+  labels:
+    app: thinkback
+    component: hindsight
+spec:
+  podSelector:
+    matchLabels:
+      app: hindsight
+      component: engine
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
+      ports:
+        # 8888 = Hindsight API，与 k8s/configmap.yaml 的
+        # HINDSIGHT_API_PORT 保持一致。
+        - protocol: TCP
+          port: 8888
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: thinkback-hindsight-default-deny-ingress
+  labels:
+    app: thinkback
+    component: hindsight
+spec:
+  podSelector:
+    matchLabels:
+      app: hindsight
+      component: engine
+  policyTypes:
+    - Ingress
+  # 空规则列表 = 不允许任何入站流量；上面的 allow 策略是唯一例外。
+  ingress: []

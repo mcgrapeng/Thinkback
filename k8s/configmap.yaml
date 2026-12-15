@@ -88,3 +88,42 @@ data:
   # 就绪检查配置
   # 单个依赖 readiness 检查超时时间，单位秒。
   READINESS_TIMEOUT_SECONDS: "3"
+
+  # ── Hindsight 引擎（ADR-0017 部署基线）─────────────────────────────────
+  #
+  # 这些是 **Hindsight 服务端** 的配置，不是 Thinkback 的 Settings 字段。
+  # 放在同一个 ConfigMap 里是刻意的：ADR-0017 要求「部署基线由 Thinkback 侧
+  # 统一管理，不能散落在两处」——散开就会有一份基线只改了一半。
+  #
+  # 变量名必须与上游 hindsight-api 的 ENV_* 定义逐字一致。写错的后果是
+  # **静默失效**（上游用 os.getenv 读未知名字不会报错），服务照默认起，
+  # 而配置看起来生效了。契约测试 test_hindsight_deployment_contract.py
+  # 会拿上游源码核对这份清单。
+  #
+  # 监听地址：上游默认 0.0.0.0 = 全网卡。不配就是暴露面问题。
+  HINDSIGHT_API_HOST: "127.0.0.1"
+  # 端口。上游默认 8888，显式写出来是为了让 NetworkPolicy 能引用同一个值。
+  HINDSIGHT_API_PORT: "8888"
+
+  # 原文不得留在引擎侧（ADR-0017 第一条）。
+  # EXCLUDE_SCOPES 排除的是**确认含原文**的 scope；列全名，不靠前缀通配
+  # —— decision_recall_rerank / decision_recall_dedup / decision_consolidation_triage
+  # 没有公共前缀，写 decision* 一个都匹配不到。
+  HINDSIGHT_API_LLM_TRACE_ENABLED: "false"
+  HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES: "retain_extract_facts,reflect*,memory_think,final_rewrite,consolidation_dedup,decision_recall_rerank,decision_recall_dedup,decision_consolidation_triage,mental_model_delta_ops,mental_model_retraction_ops"
+  # trace 保留期必须小：调大 = 延长原文存活期（上游默认 1 天）。
+  HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS: "1"
+  # 删文档时连带清 trace。注意：只对 delete_document 生效，单条删除不靠它。
+  HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true"
+
+  # 审计日志默认永久留存原文（上游默认 retention=-1），必须显式关掉并给上界。
+  HINDSIGHT_API_AUDIT_LOG_ENABLED: "false"
+  HINDSIGHT_API_AUDIT_LOG_RETENTION_DAYS: "1"
+
+  # 抽取失败必须显性（上游默认 False = 静默当成功）。
+  HINDSIGHT_API_FAIL_ON_EXTRACTION_ERRORS: "true"
+
+  # 鉴权扩展（ADR-0017 第五条）。不配就用上游 DefaultTenantExtension，
+  # 它的 docstring 写明「No authentication required (passes all requests)」。
+  # 格式是「模块路径:类名」，上游按这个格式动态导入。
+  HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension"
