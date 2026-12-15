@@ -61,6 +61,24 @@ _TOOLCHAIN_VARS = frozenset(
         "THINKBACK_MEMORY_API_URL",
         # 引擎对比评测（tests/script/eval_engine_comparison.py）指向 Hindsight 服务
         "THINKBACK_EVAL_HINDSIGHT_URL",
+        # Hindsight 引擎服务端的配置（ADR-0017 部署基线）。
+        #
+        # 这些不是 Thinkback 的 Settings 字段 —— 它们是 **Hindsight 服务** 的
+        # 配置，放在同一个 ConfigMap 里是刻意的：ADR-0017 要求部署基线由
+        # Thinkback 侧统一管理，不能散落在两处。
+        #
+        # 变量名必须与上游 hindsight-api 的定义逐字一致，写错 = 静默失效。
+        # 变量名对照上游由 test_hindsight_deployment_contract.py 负责。
+        "HINDSIGHT_API_HOST",
+        "HINDSIGHT_API_PORT",
+        "HINDSIGHT_API_LLM_TRACE_ENABLED",
+        "HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES",
+        "HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS",
+        "HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT",
+        "HINDSIGHT_API_AUDIT_LOG_ENABLED",
+        "HINDSIGHT_API_AUDIT_LOG_RETENTION_DAYS",
+        "HINDSIGHT_API_FAIL_ON_EXTRACTION_ERRORS",
+        "HINDSIGHT_API_TENANT_EXTENSION",
     }
 )
 

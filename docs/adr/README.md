@@ -20,7 +20,6 @@
 | [0012](0012-extraction-prompt-as-versioned-file.md) | 抽取指令随 profile 存放，文件名带版本 | — |
 | [0014](0014-merge-extraction-prompts-service-side.md) | 抽取指令在服务侧拼接后传给引擎 | — |
 | [0015](0015-engine-silent-failure-and-attribution.md) | 引擎静默失败必须可见，事实归属需校验（P0） | — |
-| [0016](0016-engine-pluggable-and-capability-declaration.md) | 引擎可插拔：能力声明 + 引擎中立端口，擦除档位由服务层判定 | 约 900–1350 行改动；引擎从 1 个变 2 个后擦除降级有两套路径要测 |
 | [0009](0009-policy-version-on-every-memory.md) | 每条记忆记录产生它的策略版本 | — |
 
 ## 检索与分类
