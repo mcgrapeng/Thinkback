@@ -166,7 +166,7 @@ def test_erase_all_audit_reports_the_actual_history_row_count(tmp_path: Path) ->
     )
 
     audit = repository.admin_audit[-1]
-    assert audit.detail["mem0_history_rows_deleted"] == 4, audit.detail
+    assert audit.detail["engine_history_rows_deleted"] == 4, audit.detail
 
 
 def test_erase_after_suppress_still_purges_the_engine_side_raw_message(
