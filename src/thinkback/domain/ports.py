@@ -7,6 +7,14 @@
 
 实现位于 ``thinkback.infra`` 与 ``thinkback.memory.backends``；
 测试用 ``InMemoryMemoryRepository`` / ``FakeMemoryBackend`` 替换。
+
+**``MemoryBackend`` 已被取代**（ADR-0016）。它是 mem0 形状的：``add`` 返回
+``{"id","memory","event"}`` 字典、``search`` 的 ``explain`` 拿的是 mem0 的
+三路分数分解、``purge_history`` 直接操作 mem0 的 SQLite 内部表。引擎中立
+的端口在 ``thinkback.domain.engine``（``MemoryEngine`` + 能力声明）。
+
+服务层切换是 ADR-0016 第 3 步的事；在那之前本协议仍是服务层实际依赖的
+契约 —— 所以它保留完整实现，**不要**在切换前删掉。
 """
 
 from __future__ import annotations
@@ -397,7 +405,23 @@ class MemoryRepository(Protocol):
 
 
 class MemoryBackend(Protocol):
-    """L3 长期记忆后端统一接口协议
+    r"""L3 长期记忆后端统一接口协议（**已取代**，见 ADR-0016）
+
+    **新端口是 ``thinkback.domain.engine.MemoryEngine``** —— 引擎中立、带
+    能力声明、擦除档位由服务层判定。本协议是 mem0 形状的过渡形态：服务层
+    在 ADR-0016 第 3 步之前仍依赖它，所以实现保留完整。
+
+    新旧映射：
+
+    | 旧 | 新 |
+    | --- | --- |
+    | ``add`` → ``list[dict]`` | ``retain`` → ``list[WriteEvent]`` |
+    | ``search`` → ``list[dict]`` | ``recall`` → ``list[RecallHit]`` |
+    | ``get`` → ``dict \| None`` | ``point_lookup`` → ``WriteEvent \| None`` |
+    | ``get_all`` → ``list[dict]`` | ``bulk_list`` → ``list[WriteEvent]`` |
+    | ``delete`` / ``delete_many`` / ``delete_all`` | ``erase`` → ``EraseReceipt`` |
+    | ``purge_history`` → ``dict`` | ``purge_residue`` → ``EraseReceipt`` |
+    | — | ``capabilities`` / ``native``（新增） |
 
     定义 ``MemoryService`` 与后端实现之间的契约。所有实现必须：
     - 在 add/search/delete/update/delete_all 等入口保证 user_id + memory_scope_id
