@@ -28,7 +28,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from enum import Flag, auto
+from enum import Flag, StrEnum, auto
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 #: 写入事件的中立类型。
@@ -89,6 +89,13 @@ class EngineCapabilities(Flag):
     #: ADR-0003 定了「引擎分数只在同一次查询内可比」，但仍要在能拿到
     #: 分解时拿（否则 BM25 与 entity 的贡献在服务侧不可观测）。
     SCORE_BREAKDOWN = auto()
+    #: 检索含 **BM25 / 关键词分路**（不是纯向量）。
+    #:
+    #: 与 ``SCORE_BREAKDOWN`` 分开：后者是「能不能看到分解」，这一位是
+    #: 「有没有第二路信号」。向量库分档的一部分（ADR-0019）：mem0 只在
+    #: Milvus / Qdrant / Weaviate 实现 BM25，pgvector 没有 —— 选它时中文
+    #: 垂类召回会退化成纯语义（ADR-0004 的历史教训）。
+    HYBRID_KEYWORD_SEARCH = auto()
     #: 原生反思能力（Hindsight 的 ``reflect``）。
     NATIVE_REFLECT = auto()
     #: 原生时间关系查询（Graphiti 的时序图谱）。
@@ -103,6 +110,49 @@ class EngineCapabilities(Flag):
 REQUIRED_CAPABILITIES: EngineCapabilities = (
     EngineCapabilities.RETAIN | EngineCapabilities.RECALL | EngineCapabilities.SCOPED_ERASE
 )
+
+
+class Language(StrEnum):
+    """Thinkback 支持的语言。
+
+    这里的枚举是**产品承诺的语言集**，不是「碰巧能用」的语言：每一种都要
+    在抽取 / 分词 / 判定三条轴上各有明确的支持状态（ADR-0018）。
+
+    简体与繁体**分列** —— 抽取侧要保持源字形（不归一化），归一化会丢掉
+    「用户当时怎么写的」，且需要维护一张必然滞后的字形映射表。
+    """
+
+    SIMPLIFIED_CHINESE = "zh-Hans"
+    TRADITIONAL_CHINESE = "zh-Hant"
+    ENGLISH = "en"
+    JAPANESE = "ja"
+
+
+#: 语言能力矩阵：``语言 → (抽取支持, 分词支持, 判定支持)``。
+#:
+#: 三列**独立**，因为它们是三条不同的轴（ADR-0018）：
+#:
+#: - **抽取支持**：引擎的抽取指令能否保持该语言的源语言与源字形；
+#: - **分词支持**：该语言的关键词检索分路能否真正命中（分词器 + BM25
+#:   实现位置，见 ADR-0019 的向量库分档）；
+#: - **判定支持**：槽位抽取与来源校验能否按该语言的策略工作。
+#:
+#: 缺哪一列就是缺哪一列，不含糊。**判定不支持的语言不会被错误地按中文
+#: 规则判** —— 那样会大量误杀；判定会跳过，但归属校验的 ASCII 兜底仍生效。
+LanguageSupport = tuple[bool, bool, bool]
+
+LANGUAGE_CAPABILITY_MATRIX: Mapping[Language, LanguageSupport] = {
+    # 抽取 / 分词 / 判定
+    Language.SIMPLIFIED_CHINESE: (True, True, True),
+    Language.TRADITIONAL_CHINESE: (True, True, True),
+    Language.ENGLISH: (True, True, False),
+    Language.JAPANESE: (True, True, False),
+}
+
+
+def language_support(language: Language) -> LanguageSupport:
+    """该语言的三轴支持状态；未知语言返回全不支持。"""
+    return LANGUAGE_CAPABILITY_MATRIX.get(language, (False, False, False))
 
 
 class MissingCapabilityError(RuntimeError):

@@ -58,7 +58,7 @@ Now writing the report.]<]minimax[>[<invoke name="bash">]<]minimax[>[<command>ca
 
 **【源码事实】** `openviking/server/mcp_endpoint.py:2944-2956`（MCP `forget` 工具）：
 
-```python
+```text
 async def forget(uri: str, recursive: bool = False) -> str:
     """Permanently delete a viking:// URI from OpenViking. Irreversible — confirm with user before calling.
 
@@ -101,7 +101,7 @@ async def forget(uri: str, recursive: bool = False) -> str:
 **（b）向量索引：逻辑删除，不是物理擦除。**
 **【源码事实】** `openviking/storage/vectordb/index/index.py:70-88`：
 
-```python
+```text
 def delete_data(self, delta_list: List[DeltaRecord]):
     """Delete data records from the index.
     ...
@@ -132,7 +132,7 @@ gateway 数据（`:355`）→ watches（`:359`）→ 取消任务（`:361`）→
 **（d）OVPack 备份：保留原文，且擦除流程不碰它。**
 **【源码事实】** `openviking/server/routers/pack.py:121` 与 `:127`：
 
-```python
+```text
 "OVPack backup and restore are not supported for multi-user accounts"
 ```
 
@@ -155,7 +155,7 @@ gateway 数据（`:355`）→ watches（`:359`）→ 取消任务（`:361`）→
 **但是覆盖范围极窄。**
 **【源码事实】** `openviking/config/ttl.py:15-27`：
 
-```python
+```text
 class TTLIndexType(str, Enum):
     USER_EVENTS = "user_events"
     PEER_EVENTS = "peer_events"
@@ -189,7 +189,7 @@ class TTLIndexType(str, Enum):
 
 **【源码事实】** 记忆文件落盘时的元数据由 `openviking/session/memory/utils/memory_file_utils.py:75-131` `_serialize_with_metadata()` 生成，内容是 `MEMORY_FIELDS` 注释里的 JSON。字段来源是 `MemoryFile.to_metadata()`（`openviking/session/memory/dataclass.py:381-396`）：
 
-```python
+```text
 metadata = {key: value for key, value in dict(self.extra_fields).items() if key not in {"user_id", "user_ids", "_uri"}}
 metadata.setdefault("version", 1)
 metadata["content"] = self.content
@@ -238,7 +238,7 @@ Studio 侧也有对应的管理页：`web-studio/src/features/admin/extraction-r
 **（b）但 account 级可编辑的类型是白名单，只有 4 个。**
 **【源码事实】** `openviking/session/memory/account_templates.py:60-65`：
 
-```python
+```text
 EDITABLE_MEMORY_TEMPLATE_FIELDS = {
     "profile": ("content",),
     "events": ("event_name", "summary"),
@@ -250,7 +250,7 @@ EDITABLE_MEMORY_TEMPLATE_FIELDS = {
 **（c）关键缺陷：类型与策略没有绑定。**
 **【源码事实】** `openviking/session/memory/dataclass.py:245-279` `class MemoryTypeSchema(BaseModel)` 的**全部**字段：
 
-```python
+```text
 memory_type, description, fields, filename_template, content_template,
 embedding_template, directory, enabled, operation_mode, stage,
 peer_enabled, overview_template, abstract_template, directory_maintenance
@@ -260,7 +260,7 @@ peer_enabled, overview_template, abstract_template, directory_maintenance
 
 **【源码事实】** 唯一的「策略」载体 `MemoryPolicy`（`openviking/session/memory_policy.py:84-90`）只有 4 个字段：
 
-```python
+```text
 @dataclass
 class MemoryPolicy:
     self_enabled: bool = True
@@ -296,7 +296,7 @@ class MemoryPolicy:
 
 **【源码事实】** 唯一接近幂等的东西是**目录级 identity 字段**：`openviking/session/memory/dataclass.py:298-304`
 
-```python
+```text
 def identity_fields(self, *, include_peer_id: bool = True) -> tuple[str, ...]:
     """Return fields whose values determine the memory object's URI identity."""
     identity = ["peer_id"] if include_peer_id and self.peer_enabled else []
@@ -317,7 +317,7 @@ def identity_fields(self, *, include_peer_id: bool = True) -> tuple[str, ...]:
 **（a）有的部分 —— 逐 URI 错误追踪做得不错。**
 **【源码事实】** `openviking/session/memory/memory_updater.py:850-873`：
 
-```python
+```text
 class MemoryUpdateResult:
     def __init__(self):
         self.written_uris: List[str] = []
@@ -339,7 +339,7 @@ class MemoryUpdateResult:
 **（c）写路径没有「写后回读校验」。**
 **【源码事实】** `openviking/storage/viking_fs/_ops.py:243-261` `write()`：
 
-```python
+```text
 async def write(self, uri, data, ctx=None) -> str:
     await self._ensure_access(uri, ctx, action=AclAction.WRITE)
     path = self._uri_to_path(uri, ctx=ctx)
@@ -357,7 +357,7 @@ async def write(self, uri, data, ctx=None) -> str:
 **（d）最要命的一处：隐私净化失败时「保留原文」，即失败开放。**
 **【源码事实】** `openviking/privacy/sanitizer.py:337-371`：
 
-```python
+```text
 async def sanitize_for_write(self, content, *, ctx, uri, settings=None) -> str:
     """Apply automatic matching, keeping input on overflow or structure failure."""
     ...
@@ -377,7 +377,7 @@ async def sanitize_for_write(self, content, *, ctx, uri, settings=None) -> str:
 
 **匹配数超限或结构变化时，把未脱敏的原文写进存储**，只记一条 error 日志。对比 `openviking/privacy/seal.py:60-63`（seal 路径是**失败关闭**的）：
 
-```python
+```text
 if privacy is None:
     # Callers fail closed on errors; never report unsealed text as sealed.
     raise FailedPreconditionError("Privacy configuration service is unavailable")
@@ -410,7 +410,7 @@ if privacy is None:
 **关键：写时净化确实挂在记忆写入路径上。**
 **【源码事实】** `openviking/storage/content_write.py:271-280`：
 
-```python
+```text
 async def _sanitize_text(self, content: str, *, uri: str, ctx: RequestContext) -> str:
     if self._privacy_sanitizer is None:
         return content
@@ -421,7 +421,7 @@ async def _sanitize_text(self, content: str, *, uri: str, ctx: RequestContext) -
 
 **【源码事实】** 「什么内容不进记忆」的统一服务端判定确实存在：`openviking/privacy/service.py:54-59` 定义了类别常量：
 
-```python
+```text
 AUTO_CATEGORY = "auto"
 AUTO_ENROLL_RULE_LABEL = "ov.rule"
 SEALED_CATEGORIES = ("credential", AUTO_CATEGORY)
@@ -497,7 +497,7 @@ effective(node) = direct(node) + (acl_mode(node) == "restricted" ? empty : inher
 **（a）路径级租户隔离（物理隔离，不是过滤）**
 **【源码事实】** `openviking/storage/viking_fs/_access.py:943-958`：
 
-```python
+```text
 def _uri_to_path(self, uri: str, ctx: Optional[RequestContext] = None) -> str:
     """Map virtual URI to account-isolated AGFS path.
     Pure prefix replacement: viking://{remainder} -> /local/{account_id}/{remainder}.
@@ -633,7 +633,7 @@ def _uri_to_path(self, uri: str, ctx: Optional[RequestContext] = None) -> str:
 
 **【源码事实】** 版权持有者是真实实体：`openviking/server/mcp_endpoint.py:1`、`openviking/storage/acl.py:1`、`openviking/ttl/adapter.py:1` 等文件头均为：
 
-```python
+```text
 # Copyright (c) 2026 Beijing Volcano Engine Technology Co., Ltd.
 # SPDX-License-Identifier: AGPL-3.0
 ```
@@ -716,7 +716,7 @@ dependencies = ["httpx>=0.25.0"]
 
 **【源码事实】** `benchmark/memory_organization/models.py`（**仅 67 行**，我全读了）：
 
-```python
+```text
 _FACT_RE = re.compile(r"\[(F\d{2})\]")
 
 @dataclass(frozen=True, slots=True)
@@ -734,7 +734,7 @@ class OrganizationCase:
 
 **评测什么**（`benchmark/memory_organization/grader.py:12-28` 的 `Grade`）：
 
-```python
+```text
 content_organization_success: bool
 organization_success: bool
 file_tree_accuracy: float

@@ -159,9 +159,31 @@ def test_mem0_boundary_uses_library_adapter_without_direct_vector_client() -> No
 
 
 def test_runtime_sources_do_not_use_qdrant_configuration() -> None:
+    """运行时源码不得**硬编码** Qdrant 配置。
+
+    ADR-0019 把向量库改为可插拔（Milvus / Qdrant / pgvector / Weaviate 分档
+    支持），所以「源码里不许出现 qdrant 这个名字」这条约束过时了 —— 各后端
+    的 BM25 支持差异必须写在能力声明与文档里。
+
+    但原约束的本意仍然成立：**引擎边界内不得出现向量库专有客户端**。
+    mem0 库适配器只该经 ``Memory.from_config`` 走 mem0 自己的抽象，不该
+    自己 new 一个向量库客户端（那会绕过 mem0 的 filter/scope 语义）。
+
+    因此这条断言查的是**代码形状**（import / 实例化），不是字面出现。
+    """
+    import re
+
+    forbidden = re.compile(
+        r"(?:^|\n)\s*(?:from\s+qdrant|import\s+qdrant)"
+        r"|QdrantClient\s*\("
+        r"|qdrant_client\s*\.",
+        re.IGNORECASE,
+    )
     for path in Path("src/thinkback").rglob("*.py"):
         source = path.read_text(encoding="utf-8")
-        assert "qdrant" not in source.lower(), str(path)
+        assert not forbidden.search(source), (
+            f"{path}: 运行时源码不得直接使用 Qdrant 客户端 —— 向量库访问要走引擎"
+        )
 
 
 def test_runtime_sources_do_not_use_character_id() -> None:
