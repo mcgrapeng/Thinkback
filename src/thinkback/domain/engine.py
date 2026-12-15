@@ -1,0 +1,273 @@
+"""引擎中立的 L3 记忆引擎端口（ADR-0016）。
+
+这个模块定义 Thinkback 与「记忆引擎」之间的契约。引擎负责事实抽取与
+语义检索，不负责写入的完成语义、删除与保留、身份与策略、上下文装配
+（``CONTEXT.md`` 的边界）。
+
+为什么需要它：``domain/ports.py`` 的 ``MemoryBackend`` 是 mem0 形状的 ——
+``add`` 返回 ``{"id","memory","event"}`` 字典、``search`` 的 ``explain``
+拿的是 mem0 的三路分数分解、``purge_history`` 直接操作 mem0 的 SQLite
+内部表。换引擎不是「加个 Adapter」，那三个耦合点都要拆。
+
+本模块只做**加层**：类型化契约 + 能力声明。服务层的切换是后续步骤，
+本步骤不改变任何既有行为。
+
+三件事在这里定死：
+
+1. **能力声明**（``EngineCapabilities``）：引擎说自己支持什么，服务层按
+   能力决定行为。缺可选能力走诚实降级，缺强制能力启动期 fail-visible。
+2. **擦除档位由服务层判定**（``EraseReceipt``）：引擎自报「我删干净了」
+   不采信。档位由「引擎能力 + 服务层复核结果」共同决定 —— MemOS 的
+   ``tree.py:410`` 把删除失败吞成 ``logger.warning``，这证明了为什么。
+3. **原生能力不被抹平**（``native``）：Hindsight 的 ``reflect``、Graphiti
+   的时间关系查询通过逃生舱调用，不被统一接口吃掉。
+
+本模块是纯领域层：只依赖标准库。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from enum import Flag, auto
+from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
+
+#: 写入事件的中立类型。
+#:
+#: 不用 mem0 的 ``ADD``/``UPDATE``/``DELETE`` —— 那是 mem0 的事件词汇。
+#: Hindsight 的 retain 只返回 id 列表，没有事件类型；Graphiti 的语义又是
+#: 另一套（episode 覆盖重抽）。中立词汇让适配器去做翻译。
+WriteKind = Literal["created", "updated", "removed"]
+
+#: 记忆单元的生效状态。
+#:
+#: ``invalidated`` 是「记录还在但不可召回」（Hindsight 的
+#: ``invalidated_memory_units`` 语义）。它与「不存在」是两回事：点查
+#: miss 时会 fall back 到归档表，所以「查得到」不等于「可召回」。
+MemoryState = Literal["active", "invalidated"]
+
+#: 擦除档位（ADR-0001 的对外四档声明）。
+#:
+#: ``backup_expiry`` 在 Thinkback 里**没有机制**，不宣称（ADR-0001）。
+#: 保留这个取值是为了让「引擎侧残留只能等过期」这件事有地方说，
+#: 而不是被笼统地算成「逻辑删除」。
+EraseTier = Literal["unreachable", "logical", "physical", "backup_expiry"]
+
+
+class EngineCapabilities(Flag):
+    """引擎能力声明。
+
+    强制能力（缺了启动期硬失败）：``RETAIN`` / ``RECALL`` / ``SCOPED_ERASE``。
+    判据是「没有它，Thinkback 对外声明的契约里有任何一项无法兑现」。
+
+    可选能力（缺了走诚实降级）：其余全部。降级方式逐项写在
+    ``docs/adr/0016-engine-pluggable-and-capability-declaration.md``。
+    """
+
+    #: 写入并抽取事实。
+    RETAIN = auto()
+    #: 语义检索。
+    RECALL = auto()
+    #: 按 ID 点查。回读校验（ADR-0015）的前提。
+    #:
+    #: 缺它则回读校验跳过，且擦除**不得**声明「物理擦除」—— 没有点查
+    #: 就无法复核「真的删掉了」。
+    POINT_LOOKUP = auto()
+    #: 范围列举。重试对账用。
+    BULK_LIST = auto()
+    #: 单条与范围删除。
+    SCOPED_ERASE = auto()
+    #: 引擎侧历史（抽取历史 / 原始消息 / trace）的物理清理。
+    #:
+    #: 缺它则擦除档位封顶为 ``logical``，且必须声明残留位置与期限。
+    HISTORY_PURGE = auto()
+    #: 调用方接管抽取（自己给事实，不让引擎的 LLM 抽）。
+    #:
+    #: Thinkback 的归属校验与 ``extraction_mode=own`` 逃生舱依赖它。
+    CALLER_EXTRACTION = auto()
+    #: 分数分解可观测。
+    #:
+    #: ADR-0003 定了「引擎分数只在同一次查询内可比」，但仍要在能拿到
+    #: 分解时拿（否则 BM25 与 entity 的贡献在服务侧不可观测）。
+    SCORE_BREAKDOWN = auto()
+    #: 原生反思能力（Hindsight 的 ``reflect``）。
+    NATIVE_REFLECT = auto()
+    #: 原生时间关系查询（Graphiti 的时序图谱）。
+    TEMPORAL_QUERY = auto()
+
+    def missing(self, required: EngineCapabilities) -> EngineCapabilities:
+        """返回 ``required`` 里本引擎缺的那部分。"""
+        return required & ~self
+
+
+#: 启动期必须校验的能力。缺任何一项即 fail-visible。
+REQUIRED_CAPABILITIES: EngineCapabilities = (
+    EngineCapabilities.RETAIN | EngineCapabilities.RECALL | EngineCapabilities.SCOPED_ERASE
+)
+
+
+class EngineScope(NamedTuple):
+    """引擎侧的隔离范围。
+
+    对应 Thinkback 的 ``user_id`` + ``memory_scope_id``。``namespace``
+    是引擎侧的历史分区（mem0 按它存原始消息，**没有 session 维度**）。
+    """
+
+    user_id: str
+    memory_scope_id: str
+    namespace: str = ""
+
+
+class WriteEvent(NamedTuple):
+    """一次写入的结果。
+
+    取代 mem0 的 ``{"id": ..., "memory": ..., "event": "ADD"}`` 字典 ——
+    那个字典没有任何类型约束，形状靠 docstring 约定。
+    """
+
+    #: 引擎侧的记录 ID。空串表示引擎没有给 ID（合成记录）。
+    memory_id: str
+    #: 事实正文。
+    text: str
+    #: 这次写入对这条记录做了什么。
+    kind: WriteKind = "created"
+    #: 记录的生效状态。
+    state: MemoryState = "active"
+    #: 溯源引用（引擎给出的原始事件标识），没有就是空元组。
+    source_refs: tuple[str, ...] = ()
+
+
+class RecallHit(NamedTuple):
+    """一条召回结果。
+
+    ``score`` 允许是 ``None``：ADR-0003 定了引擎分只在同一次查询内可比，
+    引擎不给绝对分时不能伪造一个 —— 服务层可以叠加有业务含义的信号重排
+    （当前事实优先、信任等级、数据分类、类型预算），但不改写引擎分数的
+    量纲。
+    """
+
+    #: 引擎侧的记录 ID。
+    memory_id: str
+    #: 事实正文。
+    text: str
+    #: 引擎给的分数；引擎不给绝对分时为 None。
+    score: float | None = None
+    #: 分数分解（semantic / bm25 / graph / temporal 各路贡献）。
+    #: 引擎不提供时为 None —— 不是空字典，空字典会掩盖「没有分解」。
+    breakdown: Mapping[str, float] | None = None
+    #: 溯源引用。
+    source_refs: tuple[str, ...] = ()
+
+
+class EraseReceipt(NamedTuple):
+    """一次擦除的回执。
+
+    档位（``tier_achieved``）**由服务层判定并填入**，不是引擎自报。
+    引擎返回的是「我删了哪些 ID、清了多少行」，档位是「这件事对用户
+    意味着什么」—— 那是治理层的判断。
+    """
+
+    #: 擦除范围。
+    scope: Literal["MEMORY", "SESSION", "ALL"]
+    #: 被擦除的记录 ID。
+    memory_ids: tuple[str, ...]
+    #: 引擎侧实际清理的历史行数（fact 抽取历史 / 原始消息 / trace）。
+    engine_rows_purged: int
+    #: 服务层复核的结果：目标记录确实查不到了。
+    #:
+    #: None = 没复核（引擎没有 POINT_LOOKUP 能力，或调用方没要求复核）。
+    #: False = 复核发现还在 —— 谎报已擦除是合规事故，档位必须下调。
+    residual_verified: bool | None
+    #: 实际达成的擦除档位。由服务层按「能力 + 复核」填入。
+    tier_achieved: EraseTier = "logical"
+
+
+@runtime_checkable
+class MemoryEngine(Protocol):
+    """引擎中立端口。
+
+    与旧的 ``MemoryBackend`` 的关系：本协议是**目标形态**，
+    ``Mem0LibraryMemoryBackend`` 通过 ``Mem0EngineAdapter`` 适配到它。
+    服务层切过来是后续步骤（ADR-0016 第 3 步）。
+    """
+
+    @property
+    def engine_id(self) -> str:
+        """引擎标识（``"mem0"`` / ``"hindsight"`` / …），用于日志与审计。"""
+        ...
+
+    @property
+    def capabilities(self) -> EngineCapabilities:
+        """本引擎支持哪些能力。"""
+        ...
+
+    def retain(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        *,
+        scope: EngineScope,
+        metadata: Mapping[str, Any] | None = None,
+        instructions: str | None = None,
+    ) -> list[WriteEvent]:
+        """写入若干条消息，返回引擎侧的写入结果。
+
+        ``instructions`` 是本次写入的抽取指令（Thinkback 在服务侧拼好，
+        ADR-0014）。引擎每次写入只能带一份指令，且是覆盖配置级默认值，
+        所以全局默认与类型指令由 Thinkback 拼好再传。
+
+        ``infer=False`` 语义（跳过引擎的 LLM 抽取）由
+        ``CALLER_EXTRACTION`` 能力表达：调用方自己抽好了事实，
+        引擎只负责 embed + 存储 + 建索引。
+        """
+        ...
+
+    def recall(
+        self,
+        query: str,
+        *,
+        scope: EngineScope,
+        limit: int,
+    ) -> list[RecallHit]:
+        """语义检索：按 query 在 scope 内找最相关的 limit 条记忆。"""
+        ...
+
+    def point_lookup(self, memory_id: str, *, scope: EngineScope) -> WriteEvent | None:
+        """按 ID 点查一条记录；不存在返回 ``None``。
+
+        回读校验（ADR-0015）与擦除复核都靠它。
+        """
+        ...
+
+    def bulk_list(self, *, scope: EngineScope, limit: int) -> list[WriteEvent]:
+        """列出 scope 内的记录。重试对账用。"""
+        ...
+
+    def erase(self, memory_ids: Sequence[str], *, scope: EngineScope) -> EraseReceipt:
+        """删除指定记录。
+
+        返回的回执里的 ``tier_achieved`` **不采信** —— 服务层按能力与
+        复核结果重新判定。
+        """
+        ...
+
+    def purge_residue(
+        self,
+        *,
+        scope: EngineScope,
+        memory_ids: Sequence[str],
+        message_texts: Sequence[str],
+        purge_all_messages: bool,
+    ) -> EraseReceipt:
+        """物理清理引擎侧残留：事实抽取历史 + 原始消息。
+
+        引擎不支持时返回 ``engine_rows_purged=0`` 的回执 —— 服务层据此
+        把档位封顶为 ``logical``。
+        """
+        ...
+
+    def native(self, capability: EngineCapabilities, **kwargs: Any) -> Any:
+        """调用引擎的原生能力，不被统一接口抹平。
+
+        Hindsight 的 ``reflect``、Graphiti 的时间关系查询走这里。
+        引擎没有该能力时抛 ``NotImplementedError``。
+        """
+        ...
