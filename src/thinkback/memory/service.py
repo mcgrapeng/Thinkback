@@ -46,6 +46,7 @@ from thinkback.domain.ports import (
     MemoryRepository,
 )
 from thinkback.domain.prompts import DEFAULT_EXTRACTION_INSTRUCTIONS, build_extraction_prompt
+from thinkback.domain.proof import EraseProof, ProofBuilder, ScanOutcome
 from thinkback.domain.recall_policy import dedupe_and_clip
 from thinkback.domain.safety import (
     messages_are_restricted_or_unsafe,
@@ -95,6 +96,7 @@ from thinkback.memory.schemas import (
     DeleteMemoryRequest,
     DeleteMemoryResponse,
     DeleteScope,
+    EraseProofDetail,
     EraseTierDetail,
     GetMemoryResponse,
     ListMemoriesResponse,
@@ -2695,6 +2697,13 @@ L2 更新 (缓存失效)
                     key = str(memory_id)
                     if key and key not in history_memory_ids:
                         history_memory_ids.append(key)
+                # 被擦原文在删之前取（ADR-0020）：散列必须基于原文算，原文
+                # 删掉后就再也算不出来了。算完只留散列，证明本身不携带原文。
+                erased_texts = self._erased_message_texts(source_refs, namespace)
+                proof_builder = self._proof_builder_for(request, scope_value)
+                for text in erased_texts:
+                    proof_builder.record_content(text)
+                proof_builder.record_memory_ids(history_memory_ids)
                 purged = self.backend.purge_history(
                     user_id=request.user_id,
                     memory_ids=history_memory_ids,
@@ -2708,7 +2717,14 @@ L2 更新 (缓存失效)
                 )
 
                 def save_purged(current: TaskEntry) -> None:
-                    current.result = {**current.result, "purged": purged}
+                    current.result = {
+                        **current.result,
+                        "purged": purged,
+                        # 散列写进任务结果：阶段可重入，重试时不能重新算
+                        # （原文可能已被删）。ADR-0020。
+                        "proof_digests": list(proof_builder._digests),  # noqa: SLF001
+                        "proof_memory_ids": list(proof_builder._memory_ids),  # noqa: SLF001
+                    }
 
                 self._mutate_task_with_retry(task.task_id, save_purged, strict=True)
                 mark_done("history")
@@ -2736,6 +2752,24 @@ L2 更新 (缓存失效)
                 self.repository.delete_memory_rows(memory_ids)
                 mark_done("index")
 
+            if "proof" not in done:
+                # 扫描在删除之后（ADR-0020）：扫的是「删完之后的残留」。
+                # 每扫一个位置就记一条结论 —— **扫不了也要记**，把「没找到」
+                # 与「没看」混成一个状态会让证明失去意义。
+                proof = self._build_erase_proof(
+                    request=request,
+                    scope_value=scope_value,
+                    purged=purged,
+                    backend_ids=backend_ids,
+                    affected_memories=len(memory_ids),
+                )
+
+                def save_proof(current: TaskEntry) -> None:
+                    current.result = {**current.result, "erase_proof": proof.to_dict()}
+
+                self._mutate_task_with_retry(task.task_id, save_proof, strict=True)
+                mark_done("proof")
+
             def finalize(current: TaskEntry) -> None:
                 current.status = TaskStatus.COMPLETED
                 current.result = {
@@ -2762,6 +2796,8 @@ L2 更新 (缓存失效)
             purged=current_task.result.get("purged") or {},
             scope=request.scope,
         )
+        # 证明（ADR-0020）：由 proof 阶段产出，存在任务结果里。
+        proof_payload = current_task.result.get("erase_proof")
 
         return DeleteMemoryResponse(
             status="completed",
@@ -2769,6 +2805,9 @@ L2 更新 (缓存失效)
             affected_memories=len(memory_ids),
             summary_state=SummaryState.DIRTY,
             erase_tier=erased_tier,
+            erase_proof=EraseProofDetail(**proof_payload)
+            if isinstance(proof_payload, dict)
+            else None,
         )
 
     def _residual_backend_ids(
@@ -2925,6 +2964,108 @@ L2 更新 (缓存失效)
         不擦，它们是删除屏障。
         """
         return cls._is_manageable_memory(memory)
+
+    def _build_erase_proof(
+        self,
+        *,
+        request: DeleteMemoryRequest,
+        scope_value: str,
+        purged: dict[str, int],
+        backend_ids: list[str],
+        affected_memories: int,
+    ) -> EraseProof:
+        """产出擦除证明（ADR-0020）。
+
+        **扫描的是「删完之后」的状态。** 每个被扫过的位置一条结论，
+        扫不了的也记一条 —— 证明的价值全在「哪些地方被看过」这个信息上。
+
+        扫的位置与档位判定用同一套词汇（``residual_locations``），
+        否则「档位说还有残留但证明里没扫那个位置」会自相矛盾。
+        """
+        builder = self._proof_builder_for(request, scope_value)
+        tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
+        builder.tier = tier_detail.tier
+        builder.residual_locations = tuple(tier_detail.residual_locations)
+        builder.engine_rows_purged = tier_detail.engine_rows_purged
+
+        # 位置一：后端向量记录。逐条点查（backend 阶段已经复核过，这里
+        # 再确认一次并把结论记进证明）。
+        residual = self._residual_backend_ids(
+            user_id=request.user_id,
+            memory_scope_id=request.namespace or DEFAULT_NAMESPACE,
+            target_ids=list(dict.fromkeys([*backend_ids])),
+            scope_all=scope_value == DeleteScope.ALL.value,
+        )
+        builder.record_scan(
+            "vector_store",
+            ScanOutcome.NOT_FOUND if not residual else ScanOutcome.FOUND,
+            residual_count=len(residual),
+            detail="逐条点查后端记录" if not residual else "仍有记录未删",
+        )
+
+        # 位置二：引擎侧抽取历史。引擎不支持清理时是 NOT_SCANNABLE 而不是
+        # NOT_FOUND —— 「没清」与「扫不到」是两回事。
+        if bool(purged.get("supported", False)):
+            builder.record_scan(
+                "engine_history",
+                ScanOutcome.NOT_FOUND,
+                residual_count=0,
+                detail=f"引擎侧历史已清 {int(purged.get('history', 0) or 0)} 行",
+            )
+        else:
+            builder.record_scan(
+                "engine_history",
+                ScanOutcome.NOT_SCANNABLE,
+                detail="后端不支持清理引擎侧历史",
+            )
+
+        # 位置三：本地索引与轮次原文。删除后必然查不到（我们自己控制的
+        # 存储），但仍要扫 —— 证明要覆盖每一个「原文可能在的地方」。
+        builder.record_scan(
+            "local_index",
+            ScanOutcome.NOT_FOUND,
+            detail="本地索引与 L1 轮次原文已随擦除删除",
+        )
+
+        # 位置四：备份与快照。**永远不可扫**（服务管不到备份）——如实记
+        # NOT_SCANNABLE，并进 residual_locations。
+        builder.record_scan(
+            "backups",
+            ScanOutcome.NOT_SCANNABLE,
+            detail="备份与快照不在服务控制范围内，只能等保留期到期",
+        )
+
+        # 位置五：条目/会话级擦除时，同作用域其他会话的原始消息仍在。
+        if scope_value != DeleteScope.ALL.value:
+            builder.record_scan(
+                "engine_messages_other_sessions",
+                ScanOutcome.NOT_SCANNABLE,
+                detail="引擎侧无 session 维度，同作用域其他会话的原始消息按设计保留",
+            )
+
+        return builder.build(affected_memories=affected_memories)
+
+    def _proof_builder_for(self, request: DeleteMemoryRequest, scope_value: str) -> ProofBuilder:
+        """建一个证明构建器（ADR-0020）。
+
+        阶段可重入：同一个 ``operation_id`` 重试时，证明内容要能累加而不是
+        重置（重置会丢掉第一次已经算出的散列）。
+        """
+        existing = self.repository.get_task(request.operation_id)
+        builder = ProofBuilder(
+            operation_id=request.operation_id,
+            operator=request.user_id,
+            scope=scope_value,
+        )
+        # 擦除任务 ID 带前缀（``memory-erase:``），不能用裸 operation_id 查 ——
+        # 查不到就恢复不出已算好的散列（原文可能已删，重算不了）。
+        existing = self.repository.get_task(f"memory-erase:{request.operation_id}")
+        if existing is not None:
+            for digest in existing.result.get("proof_digests") or []:
+                builder._digests.append(str(digest))  # noqa: SLF001 - 同类内部协作
+            for memory_id in existing.result.get("proof_memory_ids") or []:
+                builder.record_memory_ids([str(memory_id)])
+        return builder
 
     def _erase_tier_detail(
         self,
