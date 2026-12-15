@@ -26,6 +26,7 @@ from thinkback.domain.classification import (
     resolve_classification,
     strictest_classification,
 )
+from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.entities import memory_is_expired
 from thinkback.domain.errors import (
     L3WriteUnverifiedError,
@@ -191,6 +192,30 @@ class _BackendUpdate:
         self.backend.update(self.memory_id, self.data)
 
 
+def _backend_capabilities(backend: Any) -> EngineCapabilities:
+    """读后端的能力声明；没声明就是「无强制能力」。
+
+    保守方向很重要：老式后端与测试替身不声明能力，服务层必须按「缺能力」
+    处理（跳过回读校验、擦除档位封顶为「逻辑删除」），而不是因为「它有
+    get 方法」就当它什么都会。
+
+    属性缺失、类型不对、读取抛错 —— 三种情况都归到「无能力」。
+    """
+    try:
+        getter = getattr(backend, "engine_capabilities", None)
+    except Exception:  # noqa: BLE001 - 属性读取抛错就当没声明
+        return EngineCapabilities(0)
+    if getter is None:
+        return EngineCapabilities(0)
+    try:
+        declared = getter() if callable(getter) else getter
+    except Exception:  # noqa: BLE001 - 能力声明读不出来就当没声明
+        return EngineCapabilities(0)
+    if not isinstance(declared, EngineCapabilities):
+        return EngineCapabilities(0)
+    return declared
+
+
 def _memory_valid_sort_key(memory: Any) -> float:
     """``valid_at`` 排序键：None（遗留行）视为最老，退化为 epoch 0。"""
 
@@ -345,6 +370,9 @@ class MemoryService:
         self.repository = repository
         self.backend = backend
         self.history_source = history_source
+        # 引擎能力声明（ADR-0016）。后端不声明时是「无强制能力」——
+        # 保守：服务层按「缺能力」处理，而不是假设它什么都会。
+        self.engine_capabilities = _backend_capabilities(backend)
         # 记忆类型注册表：按 namespace 生效；未注入时用内置默认注册表。
         self._registry_provider = registry_provider or (lambda _namespace: default_registry())
         # V2.1 瘦身：删除 ttl 读缓存（_active_memory_cache / _summary_cache）。
@@ -4766,9 +4794,14 @@ L2 更新 (缓存失效)
         """
         if not self.verify_l3_writes:
             return []
+        # 回读校验要靠点查。没有 POINT_LOOKUP 能力的引擎跳过校验 ——
+        # 而不是 AttributeError：老式后端与测试替身不声明能力，服务层按
+        # 「缺能力」处理（ADR-0016）。
+        if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
+            return []
         getter = getattr(self.backend, "get", None)
         if not callable(getter):
-            # 老式 backend / 测试 mock 未实现 get：跳过而不是 AttributeError。
+            # 声明了能力但没有 get 方法：后端自相矛盾，跳过而不是崩。
             return []
         unverified: list[str] = []
         for event in events:

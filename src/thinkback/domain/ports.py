@@ -22,6 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
+from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.entities import (
     AdminAuditEntry,
     JournalEntry,
@@ -437,6 +438,20 @@ class MemoryBackend(Protocol):
     def _call(self, operation: str, *args: Any, **kwargs: Any) -> Any:
         """统一的后端调用入口：懒构造客户端 + 并发限流 + 异常包装。"""
         ...
+
+    @property
+    def engine_capabilities(self) -> EngineCapabilities:
+        """本后端支持哪些引擎能力（ADR-0016）。
+
+        **默认实现返回“无强制能力”** —— 这是保守的：老式后端与测试替身
+        不声明能力，服务层就按「缺能力」处理（跳过回读校验、擦除档位封顶
+        为「逻辑删除」），而不是假装它什么都会。
+
+        真实后端（``Mem0LibraryMemoryBackend``）通过
+        ``Mem0EngineAdapter`` 声明完整能力集；适配器是声明的来源，因为
+        能力是「引擎能做到什么」，不是「某个类有哪些方法」。
+        """
+        return EngineCapabilities(0)
 
     def add(
         self,

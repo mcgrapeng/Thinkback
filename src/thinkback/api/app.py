@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from threading import Thread
 from time import perf_counter, time
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.routing import APIRoute
@@ -11,6 +12,7 @@ from loguru import logger
 
 from thinkback.api.health import router as health_router
 from thinkback.api.memory import router as memory_router
+from thinkback.domain.engine import EngineCapabilities, validate_required_capabilities
 from thinkback.infra.config import settings
 from thinkback.infra.logging import clear_trace_id, configure_logging, set_trace_id
 
@@ -40,6 +42,26 @@ OPENAPI_TAGS = [
         "description": "记忆写入、召回、管理、删除和后台任务查询。",
     },
 ]
+
+
+def _validate_engine_capabilities(service: Any) -> None:
+    """启动期校验引擎的强制能力（ADR-0016）。
+
+    缺能力就抛 ``MissingCapabilityError`` 阻止启动。失败信息要能直接指向
+    运维动作：缺哪个能力、为什么非要它。
+    """
+    capabilities = getattr(service, "engine_capabilities", None)
+    if not isinstance(capabilities, EngineCapabilities):
+        capabilities = EngineCapabilities(0)
+    backend = getattr(service, "backend", None)
+    engine_id = getattr(backend, "engine_id", None) or type(backend).__name__
+    validate_required_capabilities(str(engine_id), capabilities)
+    logger.bind(
+        engine_id=str(engine_id),
+        capabilities=sorted(
+            c.name for c in EngineCapabilities if c in capabilities and c.name is not None
+        ),
+    ).info("engine capabilities validated")
 
 
 def _build_lifespan(
@@ -77,6 +99,17 @@ def _build_lifespan(
         _app_module.PROCESS_STARTED_AT = time()
 
         if run_startup_tasks:
+            # 引擎能力校验（ADR-0016）：缺强制能力就**硬失败**，不让服务带着
+            # 无法兑现的记忆契约跑起来。
+            #
+            # 只在生产路径校验：``run_startup_tasks=False`` 是单测模式，测试
+            # 替身不代表真实引擎，强制它声明能力会让替身变成负载 —— 单测要
+            # 测的是 lifespan 的流程，不是引擎的能力集。
+            #
+            # 失败抛 ``MissingCapabilityError`` 阻止 lifespan 完成，进程退出。
+            # 这是刻意的：缺 SCOPED_ERASE 的引擎会让服务看起来健康，直到第一次
+            # 擦除才发现原文还在 —— 那是合规事故，不是可用性问题。
+
             # Run database migrations on startup
             from thinkback.infra.database.migration import run_migrations_serialized_async
 
@@ -120,6 +153,15 @@ def _build_lifespan(
         # 不发网络请求，代价可忽略。不这样做的话单例由后台线程懒构造，
         # 启动完成时可能还没建好 —— 首个请求会与恢复线程竞争同一个单例。
         service = get_memory_service()
+
+        # 引擎能力校验（ADR-0016）：缺强制能力就**硬失败**，不让服务带着
+        # 无法兑现的记忆契约跑起来。放在服务构造之后（要先拿到能力声明）。
+        #
+        # 只在生产路径校验：``run_startup_tasks=False`` 是单测模式，测试
+        # 替身不代表真实引擎，强制它声明能力会让替身变成负载 —— 单测要
+        # 测的是 lifespan 的流程，不是引擎的能力集。
+        if run_startup_tasks:
+            _validate_engine_capabilities(service)
 
         # 预热后端客户端：mem0 客户端懒构造，``Memory.from_config`` 要 3-4 秒。
         # 放在启动期做，首个用户请求就不用等这 4 秒（实测真实栈首个 append

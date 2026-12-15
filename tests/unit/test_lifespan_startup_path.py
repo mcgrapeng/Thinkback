@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from thinkback.api import app as app_module
 from thinkback.api import dependencies as dependencies_module
 from thinkback.api.app import create_app
+from thinkback.domain.engine import EngineCapabilities, MissingCapabilityError
 from thinkback.infra.replica_guard import assert_multi_replica_ready
 
 
@@ -66,6 +67,16 @@ class _FakeService:
         self.calls: list[str] = []
         self.recover_error = recover_error
         self.reclaim_error = reclaim_error
+        # 启动期能力校验（ADR-0016）要求引擎声明强制能力。这个替身代表
+        # 一个功能完整的引擎，所以声明全套 —— 被校验拦住说明启动路径的
+        # 能力要求真的生效了。
+        self.engine_capabilities = (
+            EngineCapabilities.RETAIN
+            | EngineCapabilities.RECALL
+            | EngineCapabilities.SCOPED_ERASE
+            | EngineCapabilities.POINT_LOOKUP
+            | EngineCapabilities.BULK_LIST
+        )
 
     def recover_pending_writes(self) -> int:
         self.calls.append("recover")
@@ -204,6 +215,39 @@ def test_startup_hard_fails_when_multi_replica_prerequisites_are_missing(
         pytest.raises(RuntimeError, match="多副本"),
         TestClient(create_app(run_startup_tasks=True)),
     ):
+        pass
+
+
+def test_startup_hard_fails_when_the_engine_lacks_required_capabilities(
+    harness: _Harness,
+) -> None:
+    """引擎缺强制能力 → 启动期硬失败（ADR-0016）。
+
+    静默跑起来的后果：缺 SCOPED_ERASE 的引擎无法兑现任何一档擦除承诺
+    （ADR-0001），而服务看起来健康 —— 直到第一次擦除才发现原文还在。
+    那是合规事故，不是可用性问题。
+    """
+    harness.service.engine_capabilities = EngineCapabilities(0)
+
+    with (
+        pytest.raises(MissingCapabilityError),
+        TestClient(create_app(run_startup_tasks=True)),
+    ):
+        pass
+
+
+def test_the_unit_test_mode_does_not_enforce_engine_capabilities(
+    harness: _Harness,
+) -> None:
+    """单测模式（``run_startup_tasks=False``）不校验引擎能力。
+
+    单测替身不代表真实引擎，强制它声明能力会让替身变成负载 —— 单测要测
+    的是 lifespan 的流程，不是引擎的能力集。能力校验有自己的专门用例
+    （``test_engine_capabilities.py``）。
+    """
+    harness.service.engine_capabilities = EngineCapabilities(0)
+
+    with TestClient(create_app(run_startup_tasks=False)):
         pass
 
 

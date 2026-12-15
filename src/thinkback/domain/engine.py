@@ -105,6 +105,50 @@ REQUIRED_CAPABILITIES: EngineCapabilities = (
 )
 
 
+class MissingCapabilityError(RuntimeError):
+    """引擎缺强制能力，启动期硬失败。
+
+    「硬失败」是刻意的：缺 ``SCOPED_ERASE`` 意味着服务无法兑现任何一档
+    擦除承诺（ADR-0001），而缺 ``RECALL`` 意味着召回路径根本不可用。
+    这两种情况**静默启动**的后果是：服务看起来健康，调用方却在生产里
+    才发现擦除报「已完成」但原文还在 —— 那是合规事故，不是可用性问题。
+    """
+
+    def __init__(self, engine_id: str, missing: EngineCapabilities) -> None:
+        self.engine_id = engine_id
+        self.missing = missing
+        names = ", ".join(sorted(_capability_names(missing)))
+        super().__init__(
+            f"引擎 {engine_id!r} 缺少强制能力：{names}。"
+            f"缺任一项都无法兑现 Thinkback 对外的记忆契约，必须在启动期暴露而不是运行时。"
+        )
+
+
+def _capability_names(capabilities: EngineCapabilities) -> list[str]:
+    """把能力位翻成名字列表（按声明顺序）。"""
+    names: list[str] = []
+    for member in EngineCapabilities:
+        if member in capabilities and member.name is not None:
+            names.append(member.name)
+    return names
+
+
+def validate_required_capabilities(
+    engine_id: str,
+    capabilities: EngineCapabilities,
+    *,
+    required: EngineCapabilities = REQUIRED_CAPABILITIES,
+) -> None:
+    """启动期校验强制能力；缺了就抛 ``MissingCapabilityError``。
+
+    放在启动期而不是运行时：缺能力的引擎会让服务**看起来**健康，
+    直到第一次擦除或第一次召回才暴露 —— 那时可能已经有数据写进去了。
+    """
+    missing = capabilities.missing(required)
+    if missing:
+        raise MissingCapabilityError(engine_id, missing)
+
+
 class EngineScope(NamedTuple):
     """引擎侧的隔离范围。
 
