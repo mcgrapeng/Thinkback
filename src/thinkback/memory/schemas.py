@@ -620,6 +620,34 @@ class RecallMemoryResponse(BaseModel):
     items: list[MemoryItem] = Field(default_factory=list, description="召回到的记忆条目。")
 
 
+class EraseTierDetail(BaseModel):
+    """擦除档位的对外声明（ADR-0020）。
+
+    四档与 ADR-0001 一致：
+
+    - ``unreachable``：**不可召回**。记录仍在（可能带墓碑），但不再能被检索到。
+    - ``logical``：**逻辑删除**。记录已标记删除，原始内容可能仍在某个存储
+      位置（引擎历史、trace、备份）。
+    - ``physical``：**物理擦除**。原文已从服务可控的**每一个**存储位置清除，
+      且经复核确认不再存在。
+    - ``backup_expiry``：**备份过期**。服务侧已尽力清除，但备份/快照里的
+      原文只能等保留期到期。**这是本服务的第四档，且它不宣称「已擦除」。**
+
+    ``residual_locations`` 列出**已知仍可能留有原文的位置**。这是这份声明
+    存在的意义：只说「擦除完成」而不说清哪里还有，等于没说。
+    """
+
+    tier: str = Field(description="擦除档位：unreachable / logical / physical / backup_expiry。")
+    #: 已知仍可能留有原文的位置（引擎历史、LLM trace、备份快照…）。
+    residual_locations: list[str] = Field(
+        default_factory=list, description="已知仍可能留有原文的存储位置。"
+    )
+    #: 复核结论：True = 已确认目标不可召回；False = 未能证明；None = 未复核。
+    verified: bool | None = Field(default=None, description="是否已复核确认不可召回。")
+    #: 本次清掉的引擎侧历史行数（事实抽取历史 / 原始消息）。
+    engine_rows_purged: int = Field(default=0, description="引擎侧实际清除的历史行数。")
+
+
 class DeleteMemoryResponse(BaseModel):
     """删除响应
 
@@ -628,12 +656,19 @@ class DeleteMemoryResponse(BaseModel):
     - ``running``：删除任务仍在后台运行（异步或重试路径）。
     - ``already_done``：同 ``operation_id`` 之前已经完成，复用结果。
     - ``failed``：重试预算耗尽（dead_letter），客户端应停止重试。
+
+    ``erase_tier`` 是**擦除到什么档的对外声明**（ADR-0020）。它不是「删成功
+    了吗」——``status`` 回答那个；它回答的是「数据现在还在哪些地方」。
     """
 
     status: str = Field(description="删除结果状态，例如 completed、running 或 already_done。")
     task_id: str = Field(description="对应的删除任务 ID。")
     affected_memories: int = Field(default=0, description="本次删除影响的记忆数量。")
     summary_state: SummaryState | None = Field(default=None, description="删除后的摘要状态。")
+    erase_tier: EraseTierDetail | None = Field(
+        default=None,
+        description="擦除档位的对外声明（ADR-0020）。抑制操作不涉及物理擦除，故为 None。",
+    )
 
 
 class ListMemoriesResponse(BaseModel):
