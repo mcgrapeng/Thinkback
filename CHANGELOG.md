@@ -5,6 +5,40 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-12-15
+
+### Added
+
+- 引擎可插拔的调研与部署基线（ADR-0016 / ADR-0017）：调研 Hindsight、MemOS 与
+  mem0 三个引擎，产出引擎中立端口的设计与 Hindsight 的接入准入条件。ADR-0017 把
+  「原文不留引擎侧、删除可复核、抽取失败显性、必须鉴权」四条写成**可执行契约**
+  （`tests/unit/test_hindsight_deployment_contract.py`，14 例），而不是文档约定——
+  Hindsight 的配置项全用 `os.getenv` 读，变量名写错不报错，只是不生效。
+- `domain/engine.py`：引擎中立端口与能力声明。`EngineCapabilities` 显式列出
+  RETAIN / RECALL / SCOPED_ERASE 等能力，替代原先 `getattr(backend, "get", None)`
+  式的隐式探测；`mem0_adapter.py` 把 mem0 适配到该端口，内部逻辑不动。
+- Hindsight 的 k8s 部署物：ConfigMap 段（含监听地址收窄、trace/audit 上界、鉴权
+  扩展）、Secret 模板条目、以及只放行 Thinkback namespace 的 NetworkPolicy。
+  上游默认监听 `0.0.0.0` 且无鉴权，缺这两样则集群内任何 Pod 都能读写它的
+  任何 bank。
+
+### Changed
+
+- 引擎对比评测脚本（`tests/script/eval_engine_comparison.py`）的判定口径：失败
+  case 计入分母（原先被静默排除，引擎越不稳剩下的越漂亮）；整条命中率参与
+  「不劣于 mem0」的判定（原先只算不判）；新增失败率上限与相对基线的允许差距。
+  异常信息在写入报告前脱敏——报告是入库文件，异常消息常带连接串密码。
+- Hindsight 的 trace 排除 scope 清单补全：`decision_recall_rerank` /
+  `decision_recall_dedup` / `decision_consolidation_triage` 等会把候选记忆原文
+  塞进 LLM 请求的 scope 逐个列出。这三个名字没有公共前缀，写 `decision*` 一个
+  都匹配不到（上游只支持前缀通配）。
+
+### Fixed
+
+- 仓库内文档残留真实 API key 与内网地址：操作记录里的明文 key 换占位符，
+  事故记录里的保留截断形式以便审计；`.env` 与本地凭据文件权限收紧到 `600`。
+  密钥未轮换——需在 LLM 服务端操作。
+
 ## [0.1.4] - 2026-12-14
 
 ### Changed
