@@ -291,24 +291,72 @@ def _upstream_env_names(config: Path) -> set[str]:
     return names
 
 
+def _pinned_env_names() -> set[str]:
+    """仓库内固化的上游变量名清单（不依赖临时目录）。
+
+    为什么要固化：这条契约是「配置名写错但静默失效」的唯一防线，而上游
+    源码只存在于开发机的临时目录 —— 那个目录会被系统清理。一旦清理，
+    整条核对就静默 skip 了（CI 里也一样），防线形同虚设。
+
+    清单本身有出处（``docs/research/upstream/hindsight-v1.3.2-env-vars.txt``
+    的头部注明了生成方式与上游 tag），且**上游源码在场时会再核对一次**
+    （见 ``test_the_pinned_env_list_matches_the_upstream_source``）。
+    """
+    pinned = REPO_ROOT / "docs/research/upstream/hindsight-v1.3.2-env-vars.txt"
+    if not pinned.is_file():
+        return set()
+    names: set[str] = set()
+    for line in pinned.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            names.add(stripped)
+    return names
+
+
 def test_every_hindsight_variable_name_exists_upstream() -> None:
     """ConfigMap/Secret 里的每个 Hindsight 变量名，上游必须真的认识。
 
     这是「静默失效」的唯一防线：上游用 ``os.getenv`` 读变量，名字不对
     不报错，只是不生效。
-    """
-    config = _upstream_config()
-    if config is None:
-        pytest.skip(f"没有上游源码（找过：{_UPSTREAM_CANDIDATES}），跳过变量名核对")
 
-    known = _upstream_env_names(config)
+    用**仓库内固化的清单**核对（永远可跑），而不是只在开发机有上游源码
+    时才核对 —— 否则临时目录一被清理，这条防线就静默消失了。
+    """
+    known = _pinned_env_names()
+    assert known, (
+        "固化的上游变量名清单缺失或为空："
+        f"{REPO_ROOT / 'docs/research/upstream/hindsight-v1.3.2-env-vars.txt'}"
+    )
     declared = {
         name for name in (*_configmap_data(), *_secret_data()) if name.startswith("HINDSIGHT_")
     }
     unknown = sorted(declared - known)
     assert unknown == [], (
         f"这些 Hindsight 变量名上游不认（写了静默失效）：{unknown}。"
-        f"上游 config.py 里定义的 ENV_* 只有 {sorted(known)}"
+        f"固化清单里有 {len(known)} 个上游变量名"
+    )
+
+
+def test_the_pinned_env_list_matches_the_upstream_source() -> None:
+    """固化清单要与上游源码一致（上游源码在场时）。
+
+    固化清单会随上游版本变旧 —— 上游加了新变量、删了旧变量时，清单要跟着
+    更新。这条测试在有上游源码时把两者对照，漂了就报出来。
+
+    没有上游源码时跳过（CI 场景）—— 那种情况下靠人工在升级上游版本时更新。
+    """
+    config = _upstream_config()
+    if config is None:
+        pytest.skip(f"没有上游源码（找过：{_UPSTREAM_CANDIDATES}），跳过清单漂移核对")
+
+    upstream = _upstream_env_names(config)
+    pinned = _pinned_env_names()
+    # 清单可以比上游少（上游新增了变量而我们还没用），但**不能有上游
+    # 已不存在的变量** —— 那会让一个已删除的配置名通过核对。
+    stale = sorted(pinned - upstream)
+    assert stale == [], (
+        f"固化清单里有上游 v1.3.2 已不存在的变量名：{stale}。"
+        f"上游当前有 {len(upstream)} 个变量，清单有 {len(pinned)} 个 —— 更新清单"
     )
 
 

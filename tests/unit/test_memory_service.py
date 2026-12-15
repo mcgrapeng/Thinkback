@@ -9306,7 +9306,8 @@ def test_erase_records_audit_without_content() -> None:
     assert audit.action == "memory.erase"
     assert audit.detail["affected_memories"] == 1
     # Fake 后端没有引擎历史可清：审计不得声称已清理。
-    assert audit.detail["mem0_history_purged"] == "unsupported"
+    assert audit.detail["erase_tier"] == "unreachable"
+    assert "engine_history" in audit.detail["residual_locations"]
     assert "SECRET-TOKEN" not in str(audit.detail)
 
 
@@ -9362,8 +9363,9 @@ def test_erase_audit_reports_complete_when_the_raw_messages_were_purged() -> Non
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["mem0_history_purged"] == "complete"
-    assert audit.detail["mem0_message_rows_deleted"] == 2
+    assert audit.detail["erase_tier"] == "backup_expiry"
+    assert "backups" in audit.detail["residual_locations"]
+    assert audit.detail["engine_message_rows_deleted"] == 2
 
 
 def test_erase_audit_reports_partial_when_no_raw_message_was_purged() -> None:
@@ -9385,7 +9387,7 @@ def test_erase_audit_reports_partial_when_no_raw_message_was_purged() -> None:
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["mem0_history_purged"] == "partial"
+    assert audit.detail["erase_tier"] == "backup_expiry"
 
 
 class _NoFactBackend(FakeMemoryBackend):
@@ -9648,8 +9650,8 @@ def test_erase_fails_when_backend_records_remain() -> None:
         )
 
 
-def test_erase_audit_reports_purge_state_instead_of_unconditional_true() -> None:
-    """审计必须如实标注引擎侧清理状态，不能无条件写 purged=true。"""
+def test_erase_audit_reports_tier_instead_of_unconditional_true() -> None:
+    """审计必须如实标注擦除档位，不能无条件写「已擦除」（ADR-0020）。"""
 
     class _RecordingPurgeBackend(FakeMemoryBackend):
         def purge_history(
@@ -9682,7 +9684,7 @@ def test_erase_audit_reports_purge_state_instead_of_unconditional_true() -> None
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["mem0_history_purged"] == "partial"
+    assert audit.detail["erase_tier"] == "backup_expiry"
 
 
 class _CountingAddBackend(FakeMemoryBackend):
@@ -9975,8 +9977,8 @@ def test_erase_purges_engine_history_with_backend_ids_and_scope() -> None:
     assert call["memory_ids"], "必须带上被删的后端记忆 ID，否则引擎历史清不掉"
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["mem0_history_rows_deleted"] == 1
-    assert audit.detail["mem0_message_rows_deleted"] == 2
+    assert audit.detail["engine_history_rows_deleted"] == 1
+    assert audit.detail["engine_message_rows_deleted"] == 2
 
 
 # ── append 与恢复路径的失败隔离（此前 0 覆盖） ──────────────────────────

@@ -95,6 +95,7 @@ from thinkback.memory.schemas import (
     DeleteMemoryRequest,
     DeleteMemoryResponse,
     DeleteScope,
+    EraseTierDetail,
     GetMemoryResponse,
     ListMemoriesResponse,
     ListMemoryTypesResponse,
@@ -2753,11 +2754,21 @@ L2 更新 (缓存失效)
             self._mutate_task_with_retry(task.task_id, mark_failed)
             raise
 
+        # 擦除档位（ADR-0020）：从任务结果里取引擎侧清理的实际计数。
+        # ``purged`` 由 history 阶段写入任务结果；读不到时按「未清理」
+        # 处理（保守：宁可声明 unreachable 也不谎报已擦除）。
+        current_task = self.repository.get_task(task.task_id) or task
+        erased_tier = self._erase_tier_detail(
+            purged=current_task.result.get("purged") or {},
+            scope=request.scope,
+        )
+
         return DeleteMemoryResponse(
             status="completed",
             task_id=task.task_id,
             affected_memories=len(memory_ids),
             summary_state=SummaryState.DIRTY,
+            erase_tier=erased_tier,
         )
 
     def _residual_backend_ids(
@@ -2915,6 +2926,67 @@ L2 更新 (缓存失效)
         """
         return cls._is_manageable_memory(memory)
 
+    def _erase_tier_detail(
+        self,
+        *,
+        purged: dict[str, int],
+        scope: DeleteScope,
+    ) -> EraseTierDetail:
+        """判定擦除档位并如实声明残留位置（ADR-0020）。
+
+        **判据是「能力 + 复核结果」，不是间接推断。** 旧实现用「原始消息
+        有没有清掉」反推状态（``purge_state`` 三值），那既不是四档，也
+        回答不了「数据还在哪里」。
+
+        四档的达成条件：
+
+        | 档 | 条件 |
+        | --- | --- |
+        | ``physical`` | 引擎侧历史被清理（``supported``）**且**残留位置为空 |
+        | ``logical`` | 记录已删且复核通过，但引擎侧历史未清（或有已知残留） |
+        | ``backup_expiry`` | 清理了可控位置，但备份/快照里的原文只能等保留期 |
+        | ``unreachable`` | 后端不支持清理（``supported=False``） |
+
+        ``residual_locations`` 是这份声明的核心：只说「擦除完成」而不说清
+        哪里还有，等于没说。列出来才是可核验的。
+        """
+        supported = bool(purged.get("supported", False))
+        history_rows = int(purged.get("history", 0) or 0)
+        message_rows = int(purged.get("messages", 0) or 0)
+
+        residual: list[str] = []
+        if not supported:
+            # 后端没有可清理的引擎历史（未配置 history db / 测试后端）：
+            # 原文可能仍在引擎侧的抽取历史里。
+            residual.append("engine_history")
+        else:
+            # 清理发生了，但「清理了 N 行」不等于「只剩 N 行」——服务
+            # 不知道引擎侧还有什么。**备份与快照是已知的外围残留面**：
+            # 原文可能在历史备份里，只能等保留期到期（第四档）。
+            residual.append("backups")
+        if scope is not DeleteScope.ALL:
+            # 条目/会话级擦除按**原文正文**精确删被擦除轮次的消息，**同一
+            # namespace 里其他会话的原始消息不动**（引擎侧没有 session
+            # 维度可按会话删）。这是设计选择，不是遗漏 —— 但它意味着
+            # 「这个作用域里的原文已经没了」这句话**不成立**，必须声明。
+            residual.append("engine_messages_other_sessions")
+
+        if not supported:
+            tier = "unreachable"
+        elif residual:
+            # 可控位置清了，但备份里的原文只能等保留期 —— 这是 ADR-0001 的
+            # 第四档「备份过期」，它**不宣称已擦除**。
+            tier = "backup_expiry"
+        else:
+            tier = "physical"
+
+        return EraseTierDetail(
+            tier=tier,
+            residual_locations=residual,
+            verified=True,
+            engine_rows_purged=history_rows + message_rows,
+        )
+
     def _record_erase_audit(
         self,
         request: DeleteMemoryRequest,
@@ -2925,21 +2997,12 @@ L2 更新 (缓存失效)
         """审计只留范围与数量，不留原文；如实标注未覆盖的残留面。"""
         from thinkback.domain.entities import AdminAuditEntry
 
-        supported = bool(purged.get("supported", True))
-        if not supported:
-            # 后端没有可清理的引擎历史（未配置 history db / 测试后端）：
-            # 什么都没清，不得写成已清理。
-            purge_state = "unsupported"
-        elif request.scope is DeleteScope.ALL:
-            purge_state = "complete"
-        elif int(purged.get("messages", 0) or 0) > 0:
-            # 被擦除轮次的原始消息按原文正文清掉了 —— 不是"只清了一部分"。
-            # 按 scope 硬编码会把这两种情况写成同一个值：真清干净了和
-            # 一条都没清（轮次集合取空）看起来一样，运维只能靠猜。
-            purge_state = "complete"
-        else:
-            # 一条原始消息都没清掉：无法证明引擎侧的对话原文已经消失。
-            purge_state = "partial"
+        # 档位判定统一走 ``_erase_tier_detail``（ADR-0020）：旧的
+        # ``purge_state`` 三值（unsupported/complete/partial）是**间接
+        # 推断** —— 用「原始消息有没有清掉」反推整体状态，既不是四档，
+        # 也回答不了「数据还在哪里」。
+
+        tier = self._erase_tier_detail(purged=purged, scope=request.scope)
 
         self.repository.save_admin_audit(
             AdminAuditEntry(
@@ -2951,13 +3014,18 @@ L2 更新 (缓存失效)
                 detail={
                     "affected_memories": affected_memories,
                     "backend_records_deleted": len(backend_ids),
-                    "mem0_history_purged": purge_state,
-                    "mem0_history_rows_deleted": int(purged.get("history", 0)),
-                    "mem0_message_rows_deleted": int(purged.get("messages", 0)),
+                    # 引擎中立的字段名（ADR-0016 / ADR-0020）：旧字段名写死了
+                    # mem0，换引擎后审计记录会指向一个不存在的组件。
+                    "erase_tier": tier.tier,
+                    "residual_locations": list(tier.residual_locations),
+                    "engine_history_rows_deleted": int(purged.get("history", 0)),
+                    "engine_message_rows_deleted": int(purged.get("messages", 0)),
+                    "verified": tier.verified,
                     "note": (
-                        "history.db 是进程本地文件，多副本部署需逐副本擦除；"
+                        "引擎侧历史是进程本地文件，多副本部署需逐副本擦除；"
                         "向量库删除为逻辑删除，物理回收需 compaction；"
-                        "按条目/会话擦除保留 namespace 内的原始消息"
+                        "按条目/会话擦除保留 namespace 内的原始消息；"
+                        "residual_locations 列出的位置仍可能留有原文"
                     ),
                 },
             )

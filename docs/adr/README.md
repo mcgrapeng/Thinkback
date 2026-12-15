@@ -39,6 +39,7 @@
 | [0017](0017-hindsight-deployment-baseline.md) | Hindsight 接入的部署基线（原文不留引擎侧、抽取失败显性、必须鉴权） | 丢失部分 LLM 可观测性；`DELETE_WITH_DOCUMENT` 有 0.5s 竞态，靠 trace 保留期兜底 |
 | [0018](0018-multilingual-three-axes.md) | 多语言是三条独立的轴（抽取保持源语言 / 检索分词集合级绑定 / 内容判定按语言分派策略） | 换语言要重建集合；英文策略从零写；日语本阶段不做（声明过的缺口） |
 | [0019](0019-vector-store-pluggable.md) | 向量库可插拔，不绑定 Milvus（Milvus / Qdrant / pgvector / Weaviate 分档支持） | BM25 质量随后端变化（须补跨后端一致性评测）；pgvector 无 BM25 时召回退化 |
+| [0020](0020-proof-based-memory-contract.md) | 定位从「治理控制平面」改为「记忆的可证明契约层」：治理变成对外可见的证明 | 四档落地是真工程（当前实现只有三值）；证明格式要先定；多租户仍落后 |
 
 ## 契约与存储
 
