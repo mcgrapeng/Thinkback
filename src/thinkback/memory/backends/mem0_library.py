@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
 
 # 全局默认抽取指令住在 domain/prompts.py：它是领域策略，后端只负责传参。
@@ -976,6 +977,17 @@ class Mem0LibraryMemoryBackend:
             if self._memory_client is None:
                 self._memory_client = self._build_memory_client()
             return self._memory_client
+
+    @property
+    def engine_capabilities(self) -> EngineCapabilities:
+        """本后端的引擎能力声明（ADR-0016）。
+
+        声明的**单一来源**是 ``Mem0EngineAdapter`` —— 能力是「引擎能做到
+        什么」，适配器已经翻译好了 mem0 的能力集，这里不重复维护一份。
+        """
+        from thinkback.memory.backends.mem0_adapter import Mem0EngineAdapter
+
+        return Mem0EngineAdapter(self).capabilities
 
     def warmup(self) -> None:
         """启动期预热：把 mem0 客户端提前构造出来。

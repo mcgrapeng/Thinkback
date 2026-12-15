@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+from thinkback.domain.engine import EngineCapabilities
+
 
 @dataclass
 class FakeMemoryBackend:
@@ -30,6 +32,25 @@ class FakeMemoryBackend:
             return method(*args, **kwargs)
         except Exception as exc:
             raise RuntimeError(f"fake backend {operation} failed: {exc}") from exc
+
+    @property
+    def engine_capabilities(self) -> EngineCapabilities:
+        """fake 后端的能力声明（ADR-0016）。
+
+        与真实 mem0 后端**不刻意对齐**：fake 没有引擎侧历史表，
+        ``purge_history`` 返回 ``supported=False``，所以它**不**声明
+        ``HISTORY_PURGE``。声明如实，服务层的擦除档位才会正确地封顶为
+        「逻辑删除」—— 这正是能力声明要解决的问题：fake 假装支持历史清理
+        就会让擦除审计写出假的「已清干净」。
+        """
+        return (
+            EngineCapabilities.RETAIN
+            | EngineCapabilities.RECALL
+            | EngineCapabilities.POINT_LOOKUP
+            | EngineCapabilities.BULK_LIST
+            | EngineCapabilities.SCOPED_ERASE
+            | EngineCapabilities.CALLER_EXTRACTION
+        )
 
     def add(
         self,
