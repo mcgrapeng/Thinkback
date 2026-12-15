@@ -50,7 +50,7 @@
 
 **【源码事实】** `src/memu/database/models.py:20-58`
 
-```python
+```text
 class Resource(BaseRecord):          # models.py:20
     url: str
     local_path: str
@@ -103,7 +103,7 @@ class RecallFileSegment(BaseRecord): # models.py:42
 - `src/memu/hosts/bridging/layout.py:32` — `TRACK_DIRS: dict[str, str] = {"memory": "memory", "skill": "skill"}`（**只有这两个**，没有 `workspace`——因为 workspace 是资源轨不是文件轨）
 
 **【源码事实】** 轨道定义在 `src/memu/app/memorize/input.py:56-62`：
-```python
+```text
 MemoryInputItem: TypeAlias = MessageInput
 SkillInputItem: TypeAlias = MessageInput | ToolCallInput | ToolResultInput
 ```
@@ -194,7 +194,7 @@ MemoryService public methods: ['commit_results', 'database', 'database_config', 
 
 **【源码事实】** agent 是怎么被拉起来的：`src/memu/hosts/hooks/worker.py:53-114` `stream_agent` 用 `subprocess.Popen` 起一个 headless agent 进程，把 prompt 从 stdin 灌进去。Claude Code 的版本在 `src/memu/hosts/claude_code/memorize_hook.py:43-52`：
 
-```python
+```text
 def stream_agent(argv, layout, prompt, timeout):
     session_id = os.environ[SESSION_ENV]
     self_sessions.remember(layout.self_sessions, session_id)
@@ -209,7 +209,7 @@ def stream_agent(argv, layout, prompt, timeout):
 
 **【源码事实】** developer 流程里甚至把这一步**完全外置**给外部 agent（`src/memu/cli.py:189-200`）：
 
-```python
+```text
 def _memorize_executor_prompt(prepared):
     return (
         "Process this prepared memU self-evolve run in one agent session.\n"
@@ -233,7 +233,7 @@ def _memorize_executor_prompt(prepared):
 
 **【源码事实】** 那 4 条硬校验在 `src/memu/app/agentic.py:545-553`：
 
-```python
+```text
 name = (item.get("name") or "").strip().lower().replace(" ", "-").replace("_", "-")
 if not name:
     raise ValueError("recall-file name must not be empty")
@@ -382,7 +382,7 @@ same-name twice in one payload -> files returned: 1
 
 **【源码事实】** 机制在 `src/memu/app/agentic.py:618-634` `_plan_segments`：
 
-```python
+```text
 new_texts = self._commit_segment_texts_for_file(name=..., description=..., content=..., file_track=...)
 stored = store.recall_file_segment_repo.list_segments_for_file(existing.id) if existing else []
 stored_texts = {seg.text for seg in stored}
@@ -451,7 +451,7 @@ raw sqlite bytes contain b'contains API key': True
 
 **【源码事实】** 关于「磁盘文件残留」：`delete_resource` 的实现（`src/memu/database/sqlite/repositories/resource_repo.py:136-140`）：
 
-```python
+```text
 def delete_resource(self, resource_id: str) -> None:
     """Delete a single resource by id (used for cascade sync)."""
     with self._sessions.session() as session:
@@ -464,7 +464,7 @@ def delete_resource(self, resource_id: str) -> None:
 
 **【源码事实】** 更要紧的是：**`delete_resource` 在生产路径上只有一个调用点**——`src/memu/app/agentic.py:518`，用于清理**重复的** url 副本：
 
-```python
+```text
 for stale_id in plan.stale_ids:
     store.resource_repo.delete_resource(stale_id)
 ```
@@ -484,7 +484,7 @@ $ grep -rn "clear_recall_files(|clear_resources(|clear_segments(" --include=*.py
 
 **【源码事实】** 唯一的「防复活」机制是**内容侧的**：`src/memu/hosts/bridging/recall_files.py:125-127`
 
-```python
+```text
 if track == "memory" and not content.strip() and empty_markers != ["true"]:
     raise ValueError(f"recall file {path.name!r} requires empty: true in frontmatter to submit an empty memory body")
 ```
@@ -505,7 +505,7 @@ if track == "memory" and not content.strip() and empty_markers != ["true"]:
 
 **【源码事实】** 擦除走的是 `commit_results` 常规路径，返回值是**写入结果**，不是擦除回执。探针 dump 的返回结构：
 
-```python
+```text
 result = {
     "resources": [...],
     "recall_files": [...],
@@ -554,7 +554,7 @@ $ grep -rni "ttl|retention|expire_at|expires_at|purge|retain_until|decay" --incl
 
 **【源码事实】** scope 模型是可配的：`src/memu/app/settings.py:118-124`：
 
-```python
+```text
 class DefaultUserModel(BaseModel):
     user_id: str | None = None
     agent_id: str | None = None
@@ -622,7 +622,7 @@ as mallory: [] []      ← 显式传别人的 user_id，确实读不到
 
 **【源码事实】** 唯一与「版本」沾边的是 `MemorizeInput.schema_version`（`src/memu/app/memorize/input.py:48`）：
 
-```python
+```text
 class MemorizeInput(InputModel):
     schema_version: Literal["1.0"] = "1.0"
     items: list[ConversationItem] = Field(min_length=1)
@@ -728,7 +728,7 @@ memu-pi         = memu.hosts.pi.cli:main
 
 **【源码事实】** `src/memu/hosts/templates.py:54-57`：
 
-```python
+```text
 DEFAULT_BASE_URL = "https://memu.pro/sdk/instructions"
 """Where the server keeps the current templates. Override with
 ``MEMU_TEMPLATE_BASE_URL``; set it empty to switch remote refresh off entirely."""

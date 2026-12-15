@@ -396,7 +396,7 @@ observations(id, project_id, team_id, server_session_id, kind, content,
 # Claude-Mem development
 @AGENTS.md
 Before changing capture, retries, or recovery, follow the canonical
-[observer lifecycle contract](docs/architecture/observer-lifecycle.md).
+`docs/architecture/observer-lifecycle.md`（claude-mem 仓库内路径）。
 ```
 
 `AGENTS.md` 的不变量（逐条）：
@@ -413,7 +413,7 @@ Before changing capture, retries, or recovery, follow the canonical
 11. **"Do not add a state-machine library, a transition framework or a registry."**（`:36`）
 12. **"Never call a source-only change shipped: installed clients execute the bundles."**（`:39`）
 
-`docs/architecture/observer-lifecycle.md` 的核心契约（`:11-13`）：
+claude-mem 的 `docs/architecture/observer-lifecycle.md` 的核心契约（`:11-13`）：
 > "The local observer reduces a sequence of tool events into zero or more observations using conversation context. **Saving isolated inputs without that context does not save a resumable observer.** It can change meaning, ordering, duplicate memories, and spend quota after the user has moved on."
 
 以及 `:14-15`："Live capture therefore makes one bounded handoff. **If the worker is unavailable, capture skips that event.** If quota or credentials stop the observer, pending inputs are discarded."
@@ -421,7 +421,7 @@ Before changing capture, retries, or recovery, follow the canonical
 `docs/architecture/state-machines.md:1-4`："Decided 9 November 2026, after reading every source file for state machines."——`:11-15` 定义了"可见状态"的契约，`:17-31` 是 15 个状态的单一定义表。
 
 **与 memU 的「no LLM call in service」对比**：
-- **claude-mem 没有这条不变量**。相反，`AGENTS.md:14-15` 明确说 "**Do not add** another batching queue, retry store, startup sweep, or platform-specific recovery loop"——它把持久化作业队列当作**要避免**的东西，只允许 Server Beta 单独用 BullMQ（`docs/architecture/observer-lifecycle.md:104-108`："`src/server/jobs/ServerJobQueue.ts` is the separately selected server runtime... It is not used by the local observer."）。
+- **claude-mem 没有这条不变量**。相反，`AGENTS.md:14-15` 明确说 "**Do not add** another batching queue, retry store, startup sweep, or platform-specific recovery loop"——它把持久化作业队列当作**要避免**的东西，只允许 Server Beta 单独用 BullMQ（claude-mem `docs/architecture/observer-lifecycle.md:104-108`："`src/server/jobs/ServerJobQueue.ts` is the separately selected server runtime... It is not used by the local observer."）。
 - **claude-mem 真正的架构不变量是「本地 observer 不可持久回放」+「状态单一定义」+「存储是不可逆的最后一步」**。这三条都很有价值，且**与 Thinkback 的治理目标不冲突**——它们约束的是运行时行为，不是数据主权。
 - 一句话：**claude-mem 的不变量是"省钱的观测管线"的不变量，不是"可信赖的数据治理"的不变量。**
 

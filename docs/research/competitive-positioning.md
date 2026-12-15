@@ -58,7 +58,7 @@ Date: 2026-12-15. 目的：回答「memOS / memU / Thinkback 三方是同一个�
 
 **[SRC]** `src/memu/app/service.py` 的类 docstring 复述同一约束：
 
-```python
+```text
 class MemoryService(AgenticMixin):
     """Embedding-only memory service.
 
@@ -80,7 +80,7 @@ class MemoryService(AgenticMixin):
 
 **[SRC]** `src/memu/app/memorize/lifecycle.py` `PreparedMemorizeRun` 的 docstring：
 
-```python
+```text
 @dataclass(frozen=True, init_ok=False)
 class PreparedMemorizeRun:
     """The prepared inputs and jobs an external agent must process."""
@@ -92,7 +92,7 @@ class PreparedMemorizeRun:
 
 **[SRC]** `src/memu/app/memorize/input.py` 的输入模型注释确认了「哪些内容被考虑」的分工：
 
-```python
+```text
 class MessageInput(InputModel):
     """A user or assistant message considered by memory and skill evolution."""
 
@@ -241,7 +241,7 @@ apps/MemOS-Cloud-OpenClaw-Plugin/package.json:
 
 **[SRC]** memU 的公开 API 只有**三个 async 方法**（`src/memu/agentic_backend.py` 的 `AgenticMemoryBackend` Protocol）：
 
-```python
+```text
 class AgenticMemoryBackend(Protocol):
     async def list_all_recall_files(self, where=None, *, cursor=None, limit=100) -> dict[str, Any]: ...
     async def progressive_retrieve(self, query: str, where=None) -> dict[str, Any]: ...
@@ -250,7 +250,7 @@ class AgenticMemoryBackend(Protocol):
 
 **[SRC]** 作用域模型只有两个字段（`src/memu/app/settings.py`）：
 
-```python
+```text
 class DefaultUserModel(BaseModel):
     user_id: str | None = None
     agent_id: str | None = None
@@ -262,10 +262,10 @@ class DefaultUserModel(BaseModel):
 
 **[SRC]** Cloud 端只有 Bearer API key，**无组织/项目/角色概念**（`src/memu/cloud.py`）：
 
-```python
+```text
 _WHERE_FIELDS = {"user_id", "agent_id"}
 ```
-```python
+```text
 class CloudAuthorizationError(CloudMemoryError):
     """The project API key cannot perform the requested operation."""
 ```
@@ -404,7 +404,7 @@ Cloud 作用域规则：`Cloud requests always send both user_id and agent_id. M
 
 **[SRC] 事实一：没有单文件删除方法。** `src/memu/database/repositories/recall_file.py` 的 `RecallFileRepo` Protocol 全部方法：
 
-```python
+```text
 def list_recall_files(self, where=None) -> dict[str, RecallFile]: ...
 def list_recall_files_page(self, where, *, after=None, limit) -> tuple[...]: ...
 def clear_recall_files(self, where=None) -> dict[str, RecallFile]: ...
@@ -426,7 +426,7 @@ def load_existing(self) -> None: ...
 
 **[SRC] 事实四：但已删文件不会被召回。** `src/memu/app/agentic.py` 的 `_collect_files`：
 
-```python
+```text
 hit_file_ids = {seg.recall_file_id for seg_id, _ in segment_hits if (seg := segment_pool.get(seg_id)) is not None}
 if not hit_file_ids:
     return [], {}
@@ -441,7 +441,7 @@ file_pool = store.recall_file_repo.list_recall_files({**where_filters, "id__in":
 
 **[SRC] 事实五：`delete_resource` 不删 `local_path` 指向的磁盘文件。** `src/memu/database/sqlite/repositories/resource_repo.py`：
 
-```python
+```text
 def delete_resource(self, resource_id: str) -> None:
     """Delete a single resource by id (used for cascade sync)."""
     with self._sessions.session() as session:
@@ -454,7 +454,7 @@ def delete_resource(self, resource_id: str) -> None:
 
 **[SRC] 事实六：memU 自己的「清空记忆」机制是「内容置空 + 显式确认」，不是删除。** ADR 0024/0025 与 `src/memu/hosts/bridging/recall_files.py`：
 
-```python
+```text
 if track == "memory" and not content.strip() and empty_markers != ["true"]:
     msg = f"recall file {path.name!r} requires empty: true in frontmatter to submit an empty memory body"
     raise ValueError(msg)
@@ -499,7 +499,7 @@ ADR 0025 的 Decision 明确写：
 
 **理由二：删除失败静默。** **[SRC]** `src/memos/memories/textual/tree.py:402-412`（原审计已引，本次未重读该文件，行号以原审计为准）：
 
-```python
+```text
 for mid in memory_ids:
     try:
         self.graph_store.delete_node(mid, user_name=user_name)
@@ -509,7 +509,7 @@ for mid in memory_ids:
 
 **[SRC]** 本次新核实的加强证据：`src/memos/mem_os/core.py` 的 `MOSCore.delete()` **调用 `text_mem.delete(memory_id)` 后只 `logger.info`，无返回值、无回执、无复核**：
 
-```python
+```text
 def delete(self, mem_cube_id: str, memory_id: str, user_id: str | None = None) -> None:
     ...
     self.mem_cubes[mem_cube_id].text_mem.delete(memory_id)
