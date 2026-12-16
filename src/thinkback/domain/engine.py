@@ -100,6 +100,15 @@ class EngineCapabilities(Flag):
     NATIVE_REFLECT = auto()
     #: 原生时间关系查询（Graphiti 的时序图谱）。
     TEMPORAL_QUERY = auto()
+    #: 能按**来源引用**列出引擎侧记录（ADR-0027）。
+    #:
+    #: 一轮对话抽出多条事实时，本地索引只留一条，其余是「暗数据」——
+    #: 引擎侧有、本地没有。不按来源引用找，这些暗数据擦不干净，明文留在
+    #: 向量库与引擎侧历史里，而擦除报「已完成」。
+    #:
+    #: 缺它则**按条/按会话擦除不能声明「物理擦除」**：找不到暗数据就
+    #: 证明不了明文已消失（同 ``POINT_LOOKUP`` 的逻辑）。
+    SOURCE_REF_LOOKUP = auto()
 
     def missing(self, required: EngineCapabilities) -> EngineCapabilities:
         """返回 ``required`` 里本引擎缺的那部分。"""
@@ -388,6 +397,31 @@ class MemoryEngine(Protocol):
 
     def bulk_list(self, *, scope: EngineScope, limit: int) -> list[WriteEvent]:
         """列出 scope 内的记录。重试对账用。"""
+        ...
+
+    def list_by_source_refs(
+        self, *, scope: EngineScope, round_ids: Sequence[str]
+    ) -> tuple[WriteEvent, ...]:
+        """列出引擎侧**属于这些轮次**的全部记录。
+
+        为什么需要它（ADR-0027）：一轮对话进引擎后会抽出**多条**事实，
+        但 Thinkback 只把其中一条写进本地索引 —— 其余的是「暗数据」
+        （抽取成功、索引失败或未入选）。按条/按会话擦除若只删本地索引里
+        的 ID，暗数据会留在向量库与引擎侧历史里，**明文没删干净，而擦除
+        报「已完成」**。
+
+        引擎侧的记录带着 ``source_refs``（Thinkback 写入时落的来源引用），
+        所以「属于这轮」是**可判定的**，不需要猜。
+
+        **返回空元组与「确实没有」是两回事**：引擎不支持这项能力时也返回
+        空元组。调用方必须用 ``SOURCE_REF_LOOKUP`` 能力位区分，不能把
+        「不支持」当成「已删干净」—— 那会让擦除在引擎不支持时谎报完成。
+
+        **截断要如实报告**：引擎单次列出的记录数有上限。实现列到的条数
+        达到该上限时，必须抛异常而不是返回截断的子集 —— 调用方把异常
+        当作「无法证明已删」，擦除会失败重试；返回截断子集会让擦除
+        谎报完成。
+        """
         ...
 
     def erase(self, memory_ids: Sequence[str], *, scope: EngineScope) -> EraseReceipt:

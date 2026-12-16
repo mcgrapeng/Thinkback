@@ -92,9 +92,30 @@ mem0 的 SQLite 里 —— 这既违反 ADR-0025 的「可验证」定位，也�
 - 现有断言「Milvus 目标 ID 已删除」不足以发现这类问题 —— 契约脚本要补
   「同源兄弟也必须消失」的断言（含向量行与 history 两层）。
 
+## 实现（本条已落地）
+
+- **端口**：``MemoryEngine.list_by_source_refs(scope, round_ids)``。
+- **能力位**：``EngineCapabilities.SOURCE_REF_LOOKUP``。缺它 ⇒ 按条/按会话
+  擦除**不得宣称物理擦除**，残留声明里加 ``engine_sibling_facts``。
+- **mem0 适配器**：mem0 的 ``_create_filter`` 只支持顶层标量等值，**表达不了**
+  ``metadata.source_refs`` 这个数组成员 —— 所以走「列出该 scope 的记录后在
+  适配器层按 ``source_refs`` 匹配」。撞到单页上限（``MEMORY_LIST_PAGE_LIMIT``）
+  就抛异常，不返回截断子集：调用方会当成「无法证明已删」而让擦除失败重试。
+- **legacy 桥接件**：同样口径。旧后端不声明能力时按「缺能力」降级。
+- **服务层**：``_sibling_backend_ids`` 找出同源兄弟，与索引里的 ID 合并后
+  一起删、一起进引擎侧历史清理名单、一起进残留复核目标。
+
+**顺带修的一致性问题**：``MemoryService.engine_capabilities`` 原本在构造时
+固化，而 ``self.engine`` 是属性（构造后 ``self.backend`` 仍可被替换）。两者
+会各说各话 —— 降级判定用错能力位。已把能力声明也改成属性，跟着当前引擎走。
+
+**验证**：真实栈契约脚本（Milvus + mem0 本地 SQLite + PostgreSQL）从
+「向量仍可见 + history 仍含密文」变成 **19/19 全绿**；本次 run 的三处残留
+（Milvus 向量 / history 表 / messages 表）实测均为 0 行。
+
 ## 状态
 
-本条只定语义与方向，**实现另开 PR**。
+已实现。单元测试见 ``tests/unit/test_erase_sibling_facts.py``（4 条）。
 
 ## 关系
 

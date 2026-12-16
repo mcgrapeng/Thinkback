@@ -221,6 +221,22 @@ def main() -> int:
             not any(secret in str(row.get("text", "")) for row in after_milvus),
             f"仍能查到含密文的向量行：{[row.get('id') for row in after_milvus]}",
         )
+        # ADR-0027：同源兄弟事实必须一起删。
+        #
+        # 一轮对话会抽出多条事实，本地索引只留一条 —— 其余是「暗数据」：
+        # 引擎侧有、本地没有。上面那条断言按**密文**检查（能发现残留），
+        # 这条按**来源引用**检查（能说清漏的是哪一类），两条一起才完整。
+        sibling_rows = [
+            row
+            for row in after_milvus
+            if f'"round_id": "{round_id}"' in str(row.get("metadata", ""))
+            or f"'round_id': '{round_id}'" in str(row.get("metadata", ""))
+        ]
+        check(
+            "擦除后同源兄弟事实也消失",
+            not sibling_rows,
+            f"仍有属于本轮的向量行：{[row.get('id') for row in sibling_rows]}",
+        )
         check(
             "擦除后 Milvus 目标 ID 已删除",
             not any(row.get("id") in backend_ids for row in after_milvus),
@@ -232,6 +248,14 @@ def main() -> int:
             "擦除后 Mem0 事实抽取历史清空",
             not any(memory_id in str(row) for row in after_history for memory_id in backend_ids),
             f"history 仍有对应 memory_id 的行：{after_history}",
+        )
+        sibling_history = [
+            row for row in after_history if round_id in str(row) or secret in str(row)
+        ]
+        check(
+            "擦除后同源兄弟的历史也消失",
+            not sibling_history,
+            f"history 仍有属于本轮的行：{len(sibling_history)} 行",
         )
         check(
             "擦除后 Mem0 历史里查不到密文",

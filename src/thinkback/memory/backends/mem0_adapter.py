@@ -40,6 +40,7 @@ from thinkback.domain.engine import (
     RecallHit,
     WriteEvent,
 )
+from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
 
 #: mem0 的 ``event`` 字段到中立 ``WriteKind`` 的映射。
 #:
@@ -95,6 +96,7 @@ class Mem0EngineAdapter:
             | EngineCapabilities.HISTORY_PURGE
             | EngineCapabilities.CALLER_EXTRACTION
             | EngineCapabilities.SCORE_BREAKDOWN
+            | EngineCapabilities.SOURCE_REF_LOOKUP
         )
 
     # -- 写入 ---------------------------------------------------------------
@@ -232,6 +234,63 @@ class Mem0EngineAdapter:
             )
             for item in items
         ]
+
+    def list_by_source_refs(
+        self, *, scope: EngineScope, round_ids: Sequence[str]
+    ) -> tuple[WriteEvent, ...]:
+        """按来源引用（轮次 ID）列出引擎侧记录。
+
+        一轮对话会抽出多条事实，本地索引只留一条，其余是「暗数据」——
+        引擎侧有、本地没有。不把它们找出来，按条/按会话擦除就删不干净
+        （ADR-0027）。
+
+        **实现口径**：mem0 没有「按 metadata 数组成员过滤」的能力
+        （``_create_filter`` 只支持顶层标量等值），所以这里列出该 scope
+        的记录后在**适配器层**按 ``metadata.source_refs`` 匹配。
+
+        **截断不隐瞒**：列出的条数达到引擎单页上限时抛异常 —— 调用方
+        会把它当作「无法证明已删」而让擦除失败重试；返回截断的子集会让
+        擦除谎报完成。
+        """
+        wanted = {str(round_id) for round_id in round_ids if round_id}
+        if not wanted:
+            return ()
+
+        items = self._backend.get_all(
+            user_id=scope.user_id,
+            memory_scope_id=scope.memory_scope_id,
+            limit=MEMORY_LIST_PAGE_LIMIT,
+        )
+        if len(items) >= MEMORY_LIST_PAGE_LIMIT:
+            # 列出条数撞到单页上限：后面的记录没被看到，不能拿这个结果
+            # 声称「同源记录已找全」。
+            raise RuntimeError(
+                "mem0 source-ref listing truncated: "
+                f"{len(items)} records reached the page limit; "
+                "cannot prove the sibling set is complete"
+            )
+
+        matched: list[WriteEvent] = []
+        for item in items:
+            raw_metadata = item.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
+            refs = metadata.get("source_refs")
+            if not isinstance(refs, list):
+                continue
+            hit = any(
+                isinstance(ref, Mapping) and str(ref.get("round_id", "")) in wanted for ref in refs
+            )
+            if not hit:
+                continue
+            matched.append(
+                WriteEvent(
+                    memory_id=str(item.get("id", "")),
+                    text=str(item.get("memory") or item.get("text") or ""),
+                    state="active",
+                    metadata=metadata,
+                )
+            )
+        return tuple(matched)
 
     # -- 擦除 ---------------------------------------------------------------
 
