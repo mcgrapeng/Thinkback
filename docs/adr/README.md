@@ -40,6 +40,11 @@
 | [0018](0018-multilingual-three-axes.md) | 多语言是三条独立的轴（抽取保持源语言 / 检索分词集合级绑定 / 内容判定按语言分派策略） | 换语言要重建集合；英文策略从零写；日语本阶段不做（声明过的缺口） |
 | [0019](0019-vector-store-pluggable.md) | 向量库可插拔，不绑定 Milvus（Milvus / Qdrant / pgvector / Weaviate 分档支持） | BM25 质量随后端变化（须补跨后端一致性评测）；pgvector 无 BM25 时召回退化 |
 | [0020](0020-proof-based-memory-contract.md) | 定位从「治理控制平面」改为「记忆的可证明契约层」：治理变成对外可见的证明 | 四档落地是真工程（当前实现只有三值）；证明格式要先定；多租户仍落后 |
+| [0021](0021-vector-store-tiering-by-chinese-substring.md) | 向量库分档的判据是「中文子串能否命中」，不是「有没有 BM25」（取代 0019 的分档表） | pgvector 的词法通道存在但中文恒不命中；切 pgvector 的三条修法都悬置；结论依赖当前 11 行的数据量 |
+| [0022](0022-admission-layer-is-domain-logic.md) | 召回准入层是领域逻辑，自研但留可插拔边界；不引入 OPA 等通用策略引擎 | 规则复杂度上升时需要重新评估；准入判定的正确性只能靠评测保证 |
+| [0023](0023-recall-response-action-semantics.md) | 召回响应带四态动作语义（answer / answer_redacted / refuse / no_memory）；拒绝时不得复述受保护内容 | 对外契约变更（ADR-0011 不并存）；动作由调用方决定，Thinkback 只给建议；`filtered_out` 计数本身也可能泄漏规模 |
+| [0024](0024-erase-verifier-as-independent-scanner.md) | 擦除扫描器独立可运行（同源不同进程），证明标明等级（服务自报 vs 可独立复核） | 要引擎暴露按 scope 计数接口；扫描器与服务须同机或共享卷（只能同源复算，非异地）；合规必要性被证伪，价值降为信任特征 |
+| [0025](0025-revised-positioning-verifiable-not-compliance.md) | 定位修订（修订 0020 的商业化论证）：治理是准入条件不是采购项；「可证明」降为信任特征；锚点用 OWASP + GateMem 两个 | 卖点措辞要全面改（不用「合规」）；两个锚点比一个难讲；放弃「GateMem 第一」的话术 |
 
 ## 契约与存储
 
