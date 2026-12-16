@@ -88,13 +88,37 @@ def _scan_to_dict(scan: ScanRecord | dict[str, Any]) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class ContentDigest:
+    """一条「位置 × 内容」的散列。
+
+    **为什么必须按位置分桶**（ADR-0020 §3 的语义修正）：
+
+    一次擦除会删掉**不同存储位置里的不同内容** ——
+    向量库里是**抽取后的事实**（``用户的门禁卡号是 C12345``），
+    L1 轮次里是**用户原话**（``我的门禁卡号是 C12345``）。
+    两者内容不同。第三方拿向量库里被删掉的内容去验一个「扁平散列列表」，
+    会对不上。
+
+    所以散列必须标明**它对应哪个位置的哪段内容**，且位置名与
+    ``ScanRecord.location`` / ``residual_locations`` 用同一套词汇 ——
+    否则「证明说向量库扫过了、散列却是 L1 原文的」会自相矛盾。
+    """
+
+    #: 内容所在的位置（``vector_store`` / ``l1_round`` / ``engine_history`` …）。
+    location: str
+    #: 带盐散列（``salt:hexdigest``）。
+    digest: str
+
+
+@dataclass(frozen=True)
 class EraseProof:
     """一份擦除证明。
 
     字段按「核对者需要什么」组织，而不是按「系统内部有什么」：
 
     - ``what``：擦的是什么（范围、数量、ID 列表）；
-    - ``content_digests``：被擦内容的散列（证明「删的是那段」）；
+    - ``content_digests``：**按存储位置分列的**被擦内容散列（证明「删的是
+      那段内容」——每条散列标明它对应哪个位置）；
     - ``scans``：每个位置的扫描结论（证明「不在那里」）；
     - ``residual_locations``：仍可能留有原文的位置（**这是最重要的一栏**——
       它决定这份证明能不能用来回应「删干净了吗」）。
@@ -114,8 +138,8 @@ class EraseProof:
     affected_memories: int
     #: 被擦除的后端记录 ID。
     memory_ids: tuple[str, ...]
-    #: 被擦原文的散列（每条一个，格式 ``salt:hexdigest``）。
-    content_digests: tuple[str, ...]
+    #: 被擦内容的散列，**按存储位置分列**（每条含位置与 ``salt:hexdigest``）。
+    content_digests: tuple[ContentDigest, ...]
     #: 各存储位置的扫描结论。
     #:
     #: 存 ``ScanRecord`` 或它的 dict 形态都行 —— 证明从 JSON 落库后读回来
@@ -129,6 +153,10 @@ class EraseProof:
     version: str = "1"
     #: 引擎侧实际清除的行数。
     engine_rows_purged: int = 0
+    #: **复核时刻**（UTC ISO 8601）—— 这个结论在什么时刻成立。
+    verified_at: str = ""
+    #: **复核方法** —— 怎么验的（哪段代码 / 什么查询 / 什么工具版本）。
+    verified_method: str = ""
     #: 额外说明。
     notes: tuple[str, ...] = ()
 
@@ -142,11 +170,24 @@ class EraseProof:
             "generated_at": self.generated_at,
             "affected_memories": self.affected_memories,
             "memory_ids": list(self.memory_ids),
-            "content_digests": list(self.content_digests),
+            "content_digests": [
+                {
+                    "location": digest.location,
+                    "digest": digest.digest,
+                }
+                if isinstance(digest, ContentDigest)
+                else {
+                    "location": str(digest.get("location", "")),
+                    "digest": str(digest.get("digest", "")),
+                }
+                for digest in self.content_digests
+            ],
             "scans": [_scan_to_dict(scan) for scan in self.scans],
             "residual_locations": list(self.residual_locations),
             "tier": self.tier,
             "engine_rows_purged": self.engine_rows_purged,
+            "verified_at": self.verified_at,
+            "verified_method": self.verified_method,
             "notes": list(self.notes),
         }
 
@@ -184,22 +225,61 @@ class ProofBuilder:
     tier: str = "logical"
     residual_locations: tuple[str, ...] = ()
     engine_rows_purged: int = 0
+    verified_at: str = ""
+    verified_method: str = ""
+    #: 证明格式版本（构造器固定为 "1"）。
+    version: str = "1"
     notes: list[str] = field(default_factory=list)
-    _digests: list[str] = field(default_factory=list)
+    _digests: list[ContentDigest] = field(default_factory=list)
+    #: 内容指纹（**无盐 sha256**）—— 只用于去重，**绝不进证明**。
+    #:
+    #: 为什么需要它：去重要按**内容**而不是按散列串。散列带随机盐，重试时
+    #: 同一段原文会算出两个不同盐的散列 —— 按散列串去重会失效，于是「散列
+    #: 是内容指纹不是次数」的契约被破坏（同一段原文在证明里出现两次）。
+    #:
+    #: **键是「位置 + 内容」**：同一段内容在两个位置是**两个不同的被删对象**
+    #: （向量库里存抽取后的事实、L1 轮次里存原文 —— 不抽取时两者可能完全
+    #: 一样）。只按内容去重会把其中一个位置的散列吞掉。
+    #:
+    #: 为什么它不进证明：无盐 sha256 对低熵内容可被字典攻击反推（那正是
+    #: ``salted_digest`` 存在的原因）。它只在内存与任务结果里短暂存在。
+    _content_keys: set[bytes] = field(default_factory=set)
     _memory_ids: list[str] = field(default_factory=list)
     _scans: list[ScanRecord] = field(default_factory=list)
     _salt: bytes = field(default_factory=new_salt)
 
-    def record_content(self, text: str) -> None:
+    def record_content(self, text: str, *, location: str) -> None:
         """记一条被擦内容的散列（**必须在删除前调用**）。
 
-        同一份内容重复出现只记一次 —— 散列是内容指纹，不是次数。
+        ``location`` 标明这段内容来自哪个存储位置 —— 散列与扫描结论靠它对齐
+        （ADR-0020 §3：散列必须与被扫描位置里的内容对应）。
+
+        同一份内容在**同一位置**重复出现只记一次 —— 散列是内容指纹，不是次数。
         """
         if not text:
             return
-        digest = salted_digest(text, self._salt)
-        if digest not in self._digests:
-            self._digests.append(digest)
+        key = self._content_key(text, location)
+        if key in self._content_keys:
+            return
+        self._content_keys.add(key)
+        self._digests.append(
+            ContentDigest(location=location, digest=salted_digest(text, self._salt))
+        )
+
+    @staticmethod
+    def _content_key(text: str, location: str) -> bytes:
+        """「位置 + 内容」的去重键。"""
+        return hashlib.sha256(f"{location}\x00{text}".encode()).digest()
+
+    def restore_content(self, location: str, digest: str, content_key: bytes | None = None) -> None:
+        """恢复已记录的散列（阶段重入时用）。
+
+        ``content_key`` 是「位置 + 内容」的去重键；给了它才能在重试时继续
+        按内容去重。
+        """
+        self._digests.append(ContentDigest(location=location, digest=digest))
+        if content_key is not None:
+            self._content_keys.add(content_key)
 
     def record_memory_ids(self, memory_ids: list[str]) -> None:
         for memory_id in memory_ids:
@@ -235,6 +315,9 @@ class ProofBuilder:
             scans=tuple(self._scans),
             residual_locations=tuple(self.residual_locations),
             tier=self.tier,
+            version=self.version,
             engine_rows_purged=self.engine_rows_purged,
+            verified_at=self.verified_at,
+            verified_method=self.verified_method,
             notes=tuple(self.notes),
         )

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import base64
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -2441,6 +2442,11 @@ L2 更新 (缓存失效)
         return {
             "scope": request.scope.value,
             "namespace": l3_scope_id,
+            # 记忆正文（抽取后的事实）随计划落库：证明的散列必须算**引擎侧
+            # 存的那份内容**，而不是原始对话 —— 第三方核验时手里拿到的正是
+            # 向量库里的事实正文，用原文散列对不上（ADR-0020 复核 B-3）。
+            # 删完索引就取不到了，所以要在计划里先存。
+            "memory_texts": [str(memory.memory_text) for memory in targets if memory.memory_text],
             "memory_ids": [memory.memory_id for memory in targets],
             "backend_ids": [
                 memory.backend_memory_id
@@ -2697,12 +2703,24 @@ L2 更新 (缓存失效)
                     key = str(memory_id)
                     if key and key not in history_memory_ids:
                         history_memory_ids.append(key)
-                # 被擦原文在删之前取（ADR-0020）：散列必须基于原文算，原文
-                # 删掉后就再也算不出来了。算完只留散列，证明本身不携带原文。
+                # 散列必须在删之前算（ADR-0020）：内容删掉后就再也算不出来。
+                #
+                # **两类内容，两个用途**：
+                # - ``memory_texts``（抽取后的事实）→ 证明**引擎侧那份**被删。
+                #   第三方核验时手里拿到的正是向量库里的事实正文 —— 散列必须
+                #   对得上它（ADR-0020 复核 B-3）。
+                # - 轮次原文 → 证明**对话原文**被删。这是引擎侧 history/messages
+                #   表里存的东西，与向量库那份是不同东西。
                 erased_texts = self._erased_message_texts(source_refs, namespace)
                 proof_builder = self._proof_builder_for(request, scope_value)
+                for text in plan.get("memory_texts") or []:
+                    # 向量库里被删的是**抽取后的事实** —— 第三方核验时手里
+                    # 拿到的正是它，散列必须对得上这一份（ADR-0020 §3）。
+                    proof_builder.record_content(str(text), location="vector_store")
                 for text in erased_texts:
-                    proof_builder.record_content(text)
+                    # L1 轮次原文 —— 引擎侧 history/messages 表里存的是它，
+                    # 与向量库那份是不同内容，按位置分开记。
+                    proof_builder.record_content(str(text), location="l1_round")
                 proof_builder.record_memory_ids(history_memory_ids)
                 purged = self.backend.purge_history(
                     user_id=request.user_id,
@@ -2722,7 +2740,14 @@ L2 更新 (缓存失效)
                         "purged": purged,
                         # 散列写进任务结果：阶段可重入，重试时不能重新算
                         # （原文可能已被删）。ADR-0020。
-                        "proof_digests": list(proof_builder._digests),  # noqa: SLF001
+                        "proof_digests": [
+                            {"location": d.location, "digest": d.digest}
+                            for d in proof_builder._digests  # noqa: SLF001
+                        ],
+                        "proof_content_keys": [
+                            base64.b64encode(key).decode()
+                            for key in sorted(proof_builder._content_keys)  # noqa: SLF001
+                        ],
                         "proof_memory_ids": list(proof_builder._memory_ids),  # noqa: SLF001
                     }
 
@@ -2756,16 +2781,24 @@ L2 更新 (缓存失效)
                 # 扫描在删除之后（ADR-0020）：扫的是「删完之后的残留」。
                 # 每扫一个位置就记一条结论 —— **扫不了也要记**，把「没找到」
                 # 与「没看」混成一个状态会让证明失去意义。
+                tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
                 proof = self._build_erase_proof(
                     request=request,
                     scope_value=scope_value,
                     purged=purged,
                     backend_ids=backend_ids,
                     affected_memories=len(memory_ids),
+                    tier_detail=tier_detail,
                 )
 
                 def save_proof(current: TaskEntry) -> None:
-                    current.result = {**current.result, "erase_proof": proof.to_dict()}
+                    # 档位也存进任务结果：幂等重放时档位与证明一起复现
+                    # （ADR-0020 复核 B-1）。
+                    current.result = {
+                        **current.result,
+                        "erase_proof": proof.to_dict(),
+                        "erase_tier": tier_detail.model_dump(),
+                    }
 
                 self._mutate_task_with_retry(task.task_id, save_proof, strict=True)
                 mark_done("proof")
@@ -2913,11 +2946,31 @@ L2 更新 (缓存失效)
         return texts
 
     def _existing_erase_response(self, task: TaskEntry) -> DeleteMemoryResponse:
+        """幂等重放：同 ``operation_id`` 第二次调用时的响应。
+
+        **必须带上第一次的证明与档位**（ADR-0020 复核 B-1）——重放拿到
+        「已完成」却拿不到证明，等于告诉调用方「删干净了，但你没法核验」。
+        """
+        proof_payload = task.result.get("erase_proof")
+        tier_payload = task.result.get("erase_tier")
+        purged = task.result.get("purged") or {}
+        tier_detail = None
+        if isinstance(tier_payload, dict):
+            tier_detail = EraseTierDetail(**tier_payload)
+        elif purged:
+            tier_detail = self._erase_tier_detail(
+                purged=purged,
+                scope=DeleteScope(str(task.result.get("plan", {}).get("scope", "memory"))),
+            )
         return DeleteMemoryResponse(
             status="completed",
             task_id=task.task_id,
             affected_memories=int(task.result.get("affected_memories", 0) or 0),
             summary_state=SummaryState.DIRTY,
+            erase_tier=tier_detail,
+            erase_proof=EraseProofDetail(**proof_payload)
+            if isinstance(proof_payload, dict)
+            else None,
         )
 
     def _erase_in_progress_response(self, task: TaskEntry) -> DeleteMemoryResponse:
@@ -2973,6 +3026,7 @@ L2 更新 (缓存失效)
         purged: dict[str, int],
         backend_ids: list[str],
         affected_memories: int,
+        tier_detail: EraseTierDetail | None = None,
     ) -> EraseProof:
         """产出擦除证明（ADR-0020）。
 
@@ -2983,7 +3037,8 @@ L2 更新 (缓存失效)
         否则「档位说还有残留但证明里没扫那个位置」会自相矛盾。
         """
         builder = self._proof_builder_for(request, scope_value)
-        tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
+        if tier_detail is None:
+            tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
         builder.tier = tier_detail.tier
         builder.residual_locations = tuple(tier_detail.residual_locations)
         builder.engine_rows_purged = tier_detail.engine_rows_purged
@@ -3051,18 +3106,31 @@ L2 更新 (缓存失效)
         阶段可重入：同一个 ``operation_id`` 重试时，证明内容要能累加而不是
         重置（重置会丢掉第一次已经算出的散列）。
         """
-        existing = self.repository.get_task(request.operation_id)
+        # 擦除任务 ID 带前缀（``memory-erase:``），不能用裸 operation_id 查 ——
+        # 查不到就恢复不出已算好的散列（原文可能已删，重算不了）。
         builder = ProofBuilder(
             operation_id=request.operation_id,
             operator=request.user_id,
             scope=scope_value,
         )
-        # 擦除任务 ID 带前缀（``memory-erase:``），不能用裸 operation_id 查 ——
-        # 查不到就恢复不出已算好的散列（原文可能已删，重算不了）。
         existing = self.repository.get_task(f"memory-erase:{request.operation_id}")
         if existing is not None:
+            # 恢复内容指纹：**没有它，重试时同一段原文会被当成新内容再算一遍
+            # 散列**（新盐 → 散列串不同 → 「散列是内容指纹不是次数」的契约
+            # 被破坏，同一段原文在证明里出现两次）。
+            for encoded in existing.result.get("proof_content_keys") or []:
+                try:
+                    builder._content_keys.add(base64.b64decode(str(encoded)))  # noqa: SLF001
+                except (ValueError, TypeError):
+                    continue
             for digest in existing.result.get("proof_digests") or []:
-                builder._digests.append(str(digest))  # noqa: SLF001 - 同类内部协作
+                if isinstance(digest, dict):
+                    builder.restore_content(
+                        str(digest.get("location", "")),
+                        str(digest.get("digest", "")),
+                    )
+                else:
+                    builder.restore_content("", str(digest))
             for memory_id in existing.result.get("proof_memory_ids") or []:
                 builder.record_memory_ids([str(memory_id)])
         return builder
@@ -3124,7 +3192,11 @@ L2 更新 (缓存失效)
         return EraseTierDetail(
             tier=tier,
             residual_locations=residual,
-            verified=True,
+            # **不能无条件写 True**（ADR-0016 §3「查不到就按还在」）：
+            # 后端不支持清理（supported=False）时什么都没验出来，写
+            # 「已复核」就是谎报。复核的细节在证明里（verified_at /
+            # verified_method），这一栏只说「验过没有」。
+            verified=bool(supported),
             engine_rows_purged=history_rows + message_rows,
         )
 
