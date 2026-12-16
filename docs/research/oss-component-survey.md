@@ -10,7 +10,7 @@
 
 1. **最大的一处发现**：ADR-0019 断言「mem0 的 BM25 只在 Milvus / Qdrant / Weaviate 三个后端实现，pgvector / elasticsearch / chroma 为 0」——**这个结论是错的**。读 Thinkback venv 里实际安装的 `mem0ai==2.2.1` 源码，`pgvector.py`、`elasticsearch.py`、`opensearch.py` **都实现了 `keyword_search()`**，共 6 个后端有词法通道。ADR-0019 的原始 grep（搜字面量 `bm25|sparse`）是准确的，但 **PG 用的是 FTS 不是 BM25、ES 用的是 `match` 不是 BM25，所以 grep 漏了它们**。这直接改变了「pgvector 没有 BM25、选 pgvector 召回会退化」这一前提。
 2. **但「pgvector 因此就够用」仍然不成立**——原因不同：PG 的 `'simple'` 分词配置**不切中文**，Milvus 的 `chinese` analyzer 切中文。ADR-0004 的中文 BM25 诉求**仍然只有 Milvus 满足**。省掉 Milvus 的收益（少一个容器）远小于中文召回退化的代价。
-3. **唯一值得引入的组件：OPA（Open Policy Agent）**。它是本次调研中**唯一同时解决两个类别**的候选：(1) 「关系/角色 → 可召回集合」的准入判定（GateMem A 项），(3) 决策日志（decision log）——而 decision log 恰好是 ADR-0020 要求的「可被第三方独立验证」的判定证据的现成载体。Apache-2.0，Rego 能直接返回集合。
+3. ~~**唯一值得引入的组件：OPA（Open Policy Agent）**。~~ **【已被 ADR-0022 否决】**——准入判定改自研（准入是领域逻辑，不是通用策略；且 OPA 无官方 Python SDK，decision log 缓冲区会丢最旧事件，拿它当 ADR-0020 的证据链与「可独立复核」相悖）。本条保留原调研结论作为决策轨迹。它是本次调研中**唯一同时解决两个类别**的候选：(1) 「关系/角色 → 可召回集合」的准入判定（GateMem A 项），(3) 决策日志（decision log）——而 decision log 恰好是 ADR-0020 要求的「可被第三方独立验证」的判定证据的现成载体。Apache-2.0，Rego 能直接返回集合。
 4. **明确拒绝两个类别**：
    - **机器遗忘（machine unlearning）**：整个候选集都作用在**模型参数**上，与 Thinkback 的粒度不匹配。Thinkback 的「事实（可重建）/ 原始事件（权威）」二分使得擦除是**删除 + 复核**问题，不是**模型更新**问题。这个类别既没有可用的 OSS 件，也**不该自研**。
    - **「可证明的擦除」组件**：没有现成的 drop-in 件。本仓库 8 份审计已一手证实：mem0 / Hindsight / memU / MemOS / supermemory / claude-mem / OpenViking **无一例外**都做不到物理擦除（SQLite 空闲页、Milvus compaction 前索引项、备份快照、git 历史）。可证明的擦除只能**组装**：哈希链日志 + 每存储位置扫描器 + 独立核验步骤。
@@ -71,7 +71,7 @@ Thinkback 现在的隔离形状（`docs/API.md`「Authentication」节已写明�
 | **Casbin / pycasbin** (casbin/pycasbin) | 未核 | 未核 | 先验·未核：Apache-2.0 | RBAC/ABAC 访问控制模型 + matcher；Python 原生（`pip install casbin`） | **中**：能做「角色 → 资源」，但**不擅长表达「集合」**——需要用 resourceGrouping 或前缀模型硬凑 | **低**。纯 Python 库，无新增部署单元 | 待核 |
 | **fastapi-users** (fastapi/fastapi-users) | 未核 | 未核 | 先验·未核：MIT | 用户/组织模型、UUID、密码哈希、OAuth2 客户端、依赖注入 | **中低**：解决**认证**（谁在调），**不解决**授权（能召回什么集合）。Thinkback 现有 `TRUSTED_USER_HEADER` 已覆盖最小身份绑定 | **低**。FastAPI 原生集成 | 待核 |
 | **Keycloak** | 未核 | 未核 | 先验·未核：**Apache-2.0**（任务前提「LGPL」有误，Keycloak 实为 Apache-2.0） | 完整 IdP：OIDC/SAML/LDAP/社交登录、MFA、组织/角色 | **低**：JVM + 独立数据库，重；对 Thinkback「网络即信任边界」的当前形态是过度设计 | **高**。新增 JVM 服务 + 迁移 + 运维 | 待核 |
-| **Zitadel** | 未核 | 未核 | 先验·未核：Apache-2.0 | 云原生 IdP，OIDC/SAML，Go 实现，事件溯源 | **低**：同上，且更重 | **高** | 待核 |
+| **Zitadel** | 未核 | 未核 | **AGPL-3.0 + per-directory 例外**（`LICENSING.md`：`proto/`、`apps/docs/` 为 Apache-2.0，`apps/login/` 等为 MIT） | 云原生 IdP，OIDC/SAML，Go 实现，事件溯源 | **低**：同上，且更重 | **高** | **已核许可证**；按 AGPL 排除 |
 | **ory / Hydra** | 未核 | 未核 | 先验·未核：Apache-2.0 | OAuth2/OIDC 授权服务器 | **低**：只做认证协议，授权判定仍需另配 PDP | **中高** | 待核 |
 | **authlib** | 未核 | 未核 | 先验·未核：BSD-3 | OAuth1/2 client、OIDC、JWT、JWK | **低**：底层协议库，不提供判定语义 | **低** | 待核 |
 | **python-jose / PyJWT** | 未核 | 未核 | 先验·未核：MIT / MIT | JWT 编解码与验证 | **中低**：若走 OIDC，验签层通常由 IdP SDK 或 OPA 侧承担 | **低** | 待核 |
@@ -154,7 +154,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **OpenTelemetry** (open-telemetry/opentelemetry-spec + 各语言实现) | 未核 | 未核 | 先验·未核：Apache-2.0 | 厂商中立的可观测性标准：trace / metric / log；**audit log span** 是社区常见模式 | **中**：是**传输层与结构化载体**，不是**不可篡改存储**。trace 可采样、保留期短、不防篡改——**单独用无法满足 ADR-0020** | **低**。已有 `loguru` 结构化日志 + OTEL SDK 可加 | 待核 |
 | **OPA decision log** | 同 OPA 行 | 同上 | 同上 | 每次判定的输入 / 策略 / 结果 / 决策 ID，结构化 JSON 行 | **高**：这是**判定**证据链（准入 + 策略绑定），与 ADR-0020 §3「可复算的量」直接对应 | **零增量**（若已引入 OPA） | 随 OPA |
-| **immudb** (codenotary/immudb) | 未核 | **未核——须先查 archived 状态** | 先验·未核：Apache-2.0 | 不可变数据库，内置 Merkle 树 / 可验证哈希链 / 事务证明 | **高（若活跃）**：最接近「不可篡改日志」的现成件 | **中**。独立服务 + 客户端 | **待核，且有搁置风险**——见下 |
+| **immudb** (codenotary/immudb) | 未核 | **未归档**（`archived=false`，`pushed_at=2026-12-15`，9065★） | **BUSL-1.1**（`LICENSE` 文件本体：Business Source License 1.1，Change Date 4 年后转 Apache-2.0；v1.5.0 曾是 Apache-2.0） | 不可变数据库，内置 Merkle 树 / 可验证哈希链 / 事务证明 | **高（若活跃）**：最接近「不可篡改日志」的现成件 | **中**。独立服务 + 客户端 | **已否决（BUSL-1.1）**——见下 |
 | **OPA + 自建哈希链** | — | — | — | decision log 落 PG 表，追加式 + 逐行哈希 | **中高**：可自己实现哈希链，但**这正是「自己造轮子」** | 低 | — |
 | **auditd** (Linux) | 未核 | 未核 | 先验·未核：GPL-2.0 | 内核级审计日志 | **低**：系统调用级，捕获不到业务语义（擦除范围/数量/档位/操作人） | 中（需部署配置） | 待核 |
 | **HashiCorp Vault** | 未核 | 未核 | 先验·未核：BUSL-1.1（**非 OSI 认可**，见下） | 密钥管理、动态凭据、审计日志 | **低**：Vault 的审计是「谁取了哪个密钥」，不是记忆治理 | 高 | **先验·未核：BUSL 非 OSI 开源** |
@@ -164,7 +164,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 ### 4.3 关键判断
 
 - **OTel 不能独立承担「可证明」**。它的价值在别处：把 Thinkback 的擦除/抑制/写入事件变成结构化 span，汇入企业既有可观测栈。**它是管道，不是证据库**。把它当「可证明的擦除」的实现是误用。
-- **immudb 有真实的搁置风险，必须先核实**。这是本次特别要求核实的一项。核实命令见 §9.4，关键是 `archived` 字段与 `pushed_at`。若已归档，则「不可篡改日志」这一格需要重新填（候选：自建哈希链 + PG，或 Trillian / Rekor 类的追加式日志）。
+- **immudb 的决定性风险是许可证，不是活跃度**（已核实）：`LICENSE` 文件本体是 **BUSL-1.1**，按本调研 §1.3「只认 OSI 批准」的口径，**它不是完全开源，直接排除**（与 Vault 同理，参见 §9.2）。它并未归档（9065★、`pushed_at=2026-12-15`），所以原先「若已归档则放弃」的问法问错了轴。「不可篡改日志」这一格需要重新填（候选：自建哈希链 + PG，或 Trillian / Rekor 类的追加式日志）。
 - **Vault 的许可证是 BUSL-1.1**，按任务给定的口径（「OSI 认可」）**不算完全开源**——即便其新版本已转 BUSL。这一格建议直接排除，除非团队接受 BUSL 的使用限制。
 - **GateMem A 项 + 审计的合并收益**：若引入 OPA，「谁以什么身份、按哪版策略、被允许召回什么、判成了什么」这一整条链**自动留痕**，且带决策 ID 可与 Thinkback 的 `event_id` 关联。这是本次调研中**投入产出比最高**的一项。
 
@@ -192,7 +192,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 | **TOFU** (locuslab/TOFU) | 未核 | 未核 | 先验·未核：MIT | 概念性「遗忘」微调方法（研究代码） | **极低**：作用于模型参数，非记忆条目；且为研究原型 | **极高**（需 GPU 训练） | 待核 |
 | **deslib** (scikit-learn-contrib/deslib) | 未核 | 未核 | 先验·未核：BSD-3 | **动态集成选择 (DCS)** —— 从多个分类器中动态选最优组合 | **不适用。候选清单有误：这是集成学习库，与遗忘无关** | — | **范畴错误** |
 | **py-unlearn** | 未核 | 未核 | 先验·未核：未核 | 参数级遗忘的研究实现 | **极低** | 高 | 待核（大概率不满足活跃度） |
-| **scrub / scrubadub** (decalage2/scrubadub) | 未核 | 未核 | 先验·未核：MIT | **PII 清洗**：从文本中识别并移除姓名/电话/信用卡等 | **中低**：与「擦除」无关，但与 **ADR-0002 写入前分类闸**相关——可作为「RESTRICTED 内容不落 L1 原文」的检测器补充 | 低（纯 Python 库） | 待核 |
+| **scrub / scrubadub** (LeapBeyond/scrubadub) | **436** | **停更于 2023-09-01**（`pushed_at`），最后发布 2.0.1 亦为 2023-09-01 | **Apache-2.0**（仓库 `LICENSE` 文件本体；⚠️ PyPI 元数据的 `license` 字段写的是 MIT，与仓库不一致） | **PII 清洗**：从文本中识别并移除姓名/电话/信用卡等 | **中低**：与「擦除」无关，但与 **ADR-0002 写入前分类闸**相关——可作为「RESTRICTED 内容不落 L1 原文」的检测器补充 | 低（纯 Python 库） | **不推荐**（停更 3 年 3 个月 + 低于 1000★ 口径） |
 | **canine** (云端服务) | — | — | — | 托管的机器遗忘 API | **不可用**：源码不公开的托管服务，违反「完全开源」 | — | **排除（闭源服务）** |
 | **Microsoft unlearning 库** | 未核 | 未核 | 先验·未核：MIT | 研究用遗忘实现 | **极低** | 高 | 待核 |
 
@@ -367,7 +367,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 | **Stanza** (Stanford) | 未核 | 未核 | 先验·未核：Apache-2.0 | 多语言 NLP 管道 | **低–中**：多语言轴上价值高，但 ADR-0018 明确「本阶段不做日语」 | 中高（模型） | 待核 |
 | **Meilisearch** | 未核 | 未核 | 先验·未核：MIT（**需核实是否有商业版边界**） | 搜索引擎，**内置 CJK 分词**，中文全文检索质量好 | **低–中**：是**另一个存储引擎**，与 PG/Milvus 体系并列，会引入第三套数据栈 | 高（新增服务 + 数据双写） | 待核 |
 | **OpenSearch**（IK / hanlp 插件） | 未核 | 未核 | 先验·未核：Apache-2.0 | 全文检索引擎 + 中文分词插件 | **低**：同上，第三套数据栈 | 高 | 待核（另：mem0 的 opensearch provider 已有 `keyword_search`，见 §7.1；但 opensearch-py 未装） |
-| **Elasticsearch** | 未核 | 未核 | 先验·未核：**Elastic Source Available / SSPL & Elastic License 双许可** | 全文检索 + 中文分词 | **低**：同上 | 高 | **先验·未核：许可非 OSI 开源，需特别核实** |
+| **Elasticsearch** | 未核 | 未核 | **三重许可**（默认：AGPL-3.0-only / SSPL v1 / Elastic License 2.0；`x-pack` 仅 ELv2） | 全文检索 + 中文分词 | **低**：同上 | 高 | **先验·未核：许可非 OSI 开源，需特别核实** |
 | **zilliz** | — | — | — | Milvus 的托管云服务 | **低**：托管服务，非自托管 | — | **排除（商业托管）** |
 
 ### 8.3 关键判断
@@ -402,7 +402,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 | 项目 | 理由 |
 | --- | --- |
 | **HashiCorp Vault** | 先验：BUSL-1.1，**非 OSI 认可** → 按口径不算完全开源 |
-| **Elasticsearch** | 先验：SSPL / Elastic License 双许可，非 OSI |
+| **Elasticsearch** | **三重许可** AGPL-3.0-only / SSPL v1 / Elastic License 2.0；`x-pack` 仅 ELv2 —— 非 OSI |
 | **auditd** | 先验：GPL-2.0 —— 是 OSI 认可但 copyleft，且**能力不匹配**（系统调用级审计捕获不到业务语义） |
 
 ### 9.3 因**范畴错误**被排除
@@ -410,7 +410,7 @@ extraction_prompt / extraction_prompt_text / extraction_prompt_version / descrip
 | 项目 | 理由 |
 | --- | --- |
 | **deslib** | 动态集成选择库，与机器遗忘无关 |
-| **scrubadub** | PII 清洗，与擦除无关（但与 ADR-0002 写入前分类闸相关，可另行评估） |
+| **scrubadub** | PII 清洗，与擦除无关（但与 ADR-0002 写入前分类闸相关，可另行评估）；⚠️ 已核：436★ / 停更 2023-09-01 / 仓库名是 `LeapBeyond/scrubadub`（原引 `decalage2/scrubadub` 已 404） |
 | **langchain 的 policy 模块** | 不存在这样的模块 |
 | **durable_rules** | 持久化规则执行（工作流编排），不是策略判定器 |
 
@@ -506,11 +506,11 @@ gh api repos/PGroonga/pgroonga/contents/INSTALL.md --jq .content | base64 -d | h
 | **1** | **修正 ADR-0019 的事实错误**（不引入任何依赖） | 6 | **高**——它当前误导了分档表、部署期「无 BM25 分路」告警、以及「pgvector 召回退化」的部署决策 | **极低**——改 ADR 文本 + 改 `infra/readiness.py` 的告警条件 | **零** | **立即做** |
 | **2** | **OPA**（open-policy-agent/opa） | 1 + 2 + 3 | **高**——唯一同时提供「返回可召回集合的判定」+「判定证据链（decision log）」的组件；Rego 还能承载「类型 → 保留期/擦除/分类/冲突」的可执行绑定 | **中**——Go 二进制 sidecar + HTTP；需处理 Rego 编译失败这一新失败模式 | **中**——新增一个进程；但无外部数据库依赖 | **建议引入，先做 GateMem A 项**。落地前须完成 §9.4 的 stars/push/LICENSE 核实 |
 | **3** | **promptfoo + 机器级 `eval-gate`** | 5 | **中高**——语义质量线的标准解；跨项目共享闸门已就位，Thinkback 只需写两个配置文件 | **低**——闸门逻辑零重写 | **低**——机器已装 | **建议采用**（先核实 §9.4） |
-| **4** | **memorybench 的评测方法论**（借鉴，不依赖） | 5 | **中高**——protocol pin（sha256 锁版本）+ 调参题显式披露 + 偏离机器可读；直接对应 ADR-0019 要求的跨后端一致性评测 | **极低**——不引入依赖，只抄做法 | **零** | **建议借鉴**。已在用 MIT，342 stars，2026-12-15 活跃 |
+| **4** | **memorybench 的评测方法论**（借鉴，不依赖） | 5 | **中高**——protocol pin（sha256 锁版本）+ 调参题显式披露 + 偏离机器可读；直接对应 ADR-0019 要求的跨后端一致性评测 | **极低**——不引入依赖，只抄做法 | **零** | **建议借鉴**。已审计（`supermemory-architecture-audit.md`），**非已有的依赖**；MIT，343 stars，2026-12-16 活跃 |
 | **5** | **OpenTelemetry**（仅作为结构化审计事件的传输层） | 3 | **中**——把擦除/抑制/写入事件汇入企业既有可观测栈 | **低**——已有 loguru 结构化日志 | **低** | **可选**。**明确不要**当「可证明擦除」的实现 |
 | **6** | **PGroonga**（若核实通过） | 7 | **中高（条件性）**——是「PG 内建中文全文检索」的答案，若质量达标则可真正去掉 Milvus 依赖 | **中**——编译安装扩展 + 改 mem0 硬编码的 `'simple'` 配置 | **中–高**——PG 扩展与 PG 大版本耦合；上游维护活跃度未核 | **先核实再决定**。核实清单见 §9.4，**优先核** |
-| **7** | **scrubadub**（可选） | 4 → 2 | **中**——PII 检测器，可补强 ADR-0002 写入前分类闸 | **低** | **低** | **可选**。先在 ADR-0002 里确认「RESTRICTED 不落 L1 原文」缺的是检测器还是规则 |
-| **8** | **immudb** | 3 | **中（条件性）**——不可篡改日志的现成件 | **中** | **高——有搁置风险** | **先核实 `archived` 与 `pushed_at`；若已归档则放弃**，改走「OPA decision log + 自建哈希链」 |
+| **7** | ~~**scrubadub**~~ | 4 → 2 | **中**——PII 检测器，可补强 ADR-0002 写入前分类闸 | **低** | **低** | **不推荐**（已核：436★ < 1000★ 口径，且停更 3 年 3 个月）。先在 ADR-0002 里确认「RESTRICTED 不落 L1 原文」缺的是检测器还是规则 |
+| **8** | ~~**immudb**~~ | 3 | — | **中** | **高——BUSL-1.1，非 OSI 开源** | **已否决**（许可证，不是活跃度）；改走「自建哈希链 + PG」 |
 | **9** | **fastapi-users** | 1 | **低–中**——认证层补充；Thinkback 的 `TRUSTED_USER_HEADER` 已覆盖最小身份绑定 | **低** | **低** | **暂不引入**。等真正要做 OIDC/多租户时再评估 |
 | **10** | **casbin / cerbos** | 1 | **中**（若不选 OPA） | 中 | 中 | **与 OPA 二选一**，不并列 |
 
@@ -544,6 +544,8 @@ gh api repos/PGroonga/pgroonga/contents/INSTALL.md --jq .content | base64 -d | h
 | **4** | **本仓库既有审计说 mem0 BM25「只在三个后端」**（`2026-11-01-memory-oss-landscape.md` §1.4 与 ADR-0019 同源） | 同 #1，该文档的对应表述也需修正。**注意**：该 landscape 文档自己也标注「实测」，但这次的实测推翻了它——说明**当时的 grep 结论被写成了实测事实**，这是个应当纠正的证据纪律问题。 |
 | **5** | **任务前提「Keycloak 是 LGPL」** | 先验·未核：Keycloak 实为 **Apache-2.0**。前提本身有误，且无论如何都因「重」被排除，结论不变。 |
 | **6** | **任务前提「OPA Python 实现是否活跃」** | 需区分两件事：OPA **本体是 Go**；Python 侧有 `opa-python-client`（HTTP 客户端）。**若引入，走 sidecar + HTTP，不存在「OPA 的 Python 实现」这条路线**。 |
+| **7** | **本报告 §0 摘要 #3 与 §10.1 #2 把 OPA 列为「唯一值得引入的组件」；ADR-0022 却否决了 OPA**（同一 commit 落地，两份文档互不引用） | 判定：**ADR-0022 优先**——准入判定是**领域逻辑**（谁能看到谁的记忆随时间变化），不是通用策略；OPA 无官方 Python SDK；且 OPA 的 `decision_logs` 缓冲区满时**丢最旧事件**（非持久），拿它当 ADR-0020 的证据链与「可独立复核」相悖。本报告 §0 与 §10.1 的结论**已被 ADR-0022 推翻**，保留原文作为决策轨迹。 |
+| **8** | **本报告把 immudb 列为「条件性推荐」，§10.1 #8 的唯一判据问「是否 archived」** | 已核：**决定性的是许可证不是活跃度**——`LICENSE` 是 **BUSL-1.1**（非 OSI 开源），且它并未归档（9065★ / 2026-12-15）。已按许可证排除。 |
 
 ---
 

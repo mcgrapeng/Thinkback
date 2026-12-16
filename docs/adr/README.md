@@ -45,6 +45,7 @@
 | [0023](0023-recall-response-action-semantics.md) | 召回响应带四态动作语义（answer / answer_redacted / refuse / no_memory）；拒绝时不得复述受保护内容 | 对外契约变更（ADR-0011 不并存）；动作由调用方决定，Thinkback 只给建议；`filtered_out` 计数本身也可能泄漏规模 |
 | [0024](0024-erase-verifier-as-independent-scanner.md) | 擦除扫描器独立可运行（同源不同进程），证明标明等级（服务自报 vs 可独立复核） | 要引擎暴露按 scope 计数接口；扫描器与服务须同机或共享卷（只能同源复算，非异地）；合规必要性被证伪，价值降为信任特征 |
 | [0025](0025-revised-positioning-verifiable-not-compliance.md) | 定位修订（修订 0020 的商业化论证）：治理是准入条件不是采购项；「可证明」降为信任特征；锚点用 OWASP + GateMem 两个 | 卖点措辞要全面改（不用「合规」）；两个锚点比一个难讲；放弃「GateMem 第一」的话术 |
+| [0026](0026-processing-stopped-erase-state.md) | 擦除新增第五档 `processing_stopped`：「停止除存储外的处理」，这才是 PIPL 第 47 条要求的状态（第四档 `backup_expiry` 不是） | 破坏性契约变更；实现要求召回/摘要/实体/索引每条路径都尊重标记，漏一处即宣称失败；本条只定语义 |
 
 ## 契约与存储
 

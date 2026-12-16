@@ -96,7 +96,9 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 Most AI applications do well in the first conversation and fall apart by the tenth: the assistant forgets a stated preference, forgets yesterday's problem, forgets the tool call you spent three rounds getting right.
 
-Thinkback is that memory layer, built as a service you run yourself. It keeps three kinds of memory in explicit, independent layers and exposes them over one HTTP / gRPC API. The long-term engine is [Mem0](https://github.com/mem0ai/mem0); storage is PostgreSQL and Milvus.
+Thinkback is the layer that makes an AI application's memory **verifiable**. It keeps three kinds of memory in explicit, independent layers and exposes them over one HTTP / gRPC API. The long-term engine is [Mem0](https://github.com/mem0ai/mem0); storage is PostgreSQL and Milvus.
+
+It is not "another memory store." What it adds is the part memory systems usually cannot show you: **where a fact came from, which version of your policy produced it, whether it is still within its retention window, and whether the text is really gone after an erase.**
 
 <table>
 <tr>
@@ -462,7 +464,7 @@ The business plane buckets by client IP: 600 requests/minute, burst 50. Over the
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
-| [docs/adr/](docs/adr/) | 15 architecture decision records, each stating the decision, the reason and the cost |
+| [docs/adr/](docs/adr/) | 26 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 
