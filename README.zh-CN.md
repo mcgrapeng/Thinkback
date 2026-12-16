@@ -94,7 +94,9 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 大多数 AI 应用在第一轮对话里表现良好，到第十轮就崩了：助手忘了用户偏好，忘了昨天的问题，忘了你花三轮才调通的工具调用。
 
-Thinkback 就是那层记忆，做成一个你自己运行的服务。它把三种记忆放在显式且互相独立的层里，通过一套 HTTP / gRPC API 暴露。长期记忆引擎基于 [Mem0](https://github.com/mem0ai/mem0)，存储用 PostgreSQL 与 Milvus。
+Thinkback 是让 AI 应用的记忆**可被验证**的那一层，做成一个你自己运行的服务。它把三种记忆放在显式且互相独立的层里，通过一套 HTTP / gRPC API 暴露。长期记忆引擎基于 [Mem0](https://github.com/mem0ai/mem0)，存储用 PostgreSQL 与 Milvus。
+
+它不是「又一个记忆库」。它补的是记忆系统通常给不了你的东西：**一条事实从哪里来、哪一版策略生成了它、是否还在保留期内，以及擦除之后原文是否真的不在了。**
 
 <table>
 <tr>
@@ -460,7 +462,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |
-| [docs/adr/](docs/adr/) | 15 条架构决策记录，每条写清决定、理由与代价 |
+| [docs/adr/](docs/adr/) | 26 条架构决策记录，每条写清决定、理由与代价 |
 
 ### 社区
 

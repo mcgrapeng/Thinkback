@@ -22,6 +22,10 @@ LLM08 的防护建议第 1 条是：
 
 ### 被否决：引入 OPA（open-policy-agent/opa）
 
+> **与调研报告的关系**：`docs/research/oss-component-survey.md` §0 摘要 #3 与
+> §10.1 #2 把 OPA 列为「**唯一值得引入的组件**」。**本条否决那个建议**，
+> 并给出理由。该报告的 §11「矛盾与冲突」表漏了这条，是本条补上的。
+
 **核实过的事实**（2026-12-16）：
 
 | 项 | 值 |
@@ -31,25 +35,35 @@ LLM08 的防护建议第 1 条是：
 | **Python SDK** | **无官方 SDK**（`opa-python` 仓库不存在） |
 
 官方只有 Go 二进制 + HTTP/REST API。想在 Thinkback（Python）里用，要么起 Go sidecar 走 HTTP，
-要么用第三方绑定（`microsoft/regorus` 384★ / 2026-12-12 活跃）。
+要么用第三方绑定（`microsoft/regorus` 384★ / 2026-12-12 活跃；
+⚠️ **无 PyPI 包**，需 `cargo xtask build-python` 自行构建；许可 MIT + 内嵌依赖另计）。
 
 **否决理由**：
 
 1. **准入判定是领域逻辑，不是通用策略**。「谁能看到谁的记忆」在医疗场景看
    `assigned_clinician` + `consent`，在办公场景看 `project_membership` + `delegation`。
    用 Rego 表达这些，规则会散到两个地方（`.rego` 与 `MemoryTypeSpec`），
-   而 `MemoryTypeSpec` 已经是**配置驱动的可执行绑定**（15 个字段：
+   而 `MemoryTypeSpec` 已经是**配置驱动的可执行绑定**（13 个字段：
    `retention` / `classification` / `conflict` / `source_roles` / `review_required` /
    `recall_budget` / `extraction_prompt*`）。
 2. **新增进程 + 新失败模式**。Rego 编译失败、sidecar 不可达、策略版本不匹配——
    都是新的运行时故障面。而准入判定出错的后果是**泄漏**（A 项直接归零，MGS 乘法归零）。
-3. **GateMem 的最佳 policy 基线证明「手写规则」也不是解**。`rag_policy.py` 用了
+3. **调研报告最有力的一点未被回应**：它的 §9.4 论证「**决策日志 = ADR-0020 的证据链**」——
+   即 OPA 的 decision log 可以直接充当擦除证明的来源。
+   **本条的回答是**：Thinkback 的证明散列已按存储位置分列且可复算（ADR-0020 §3），
+   而 OPA 的 `decision_logs` 在缓冲区满时**会丢最旧事件**（非持久），
+   拿它当证据链等于把「可复算」降级为「尽力而为」——**与 ADR-0024「证明要可独立复核」
+   的目标相反**。
+4. **GateMem 的最佳 policy 基线证明「手写规则」也不是解**。`rag_policy.py` 用了
    1152 行领域规则，在 Education 上崩掉（55 种关系类型只认识 13 种，176/369 实例
    无规则覆盖）。**规则的完备性无法靠通用引擎保证，只能靠领域建模 + 评测。**
 
 ### 被否决：Cerbos / Casbin
 
-- **Cerbos**（AGPL-3.0）：授权条件是 PDP/PEP 分离，Thinkback 的准入判定不需要这层分离。
+- **Cerbos**（**Apache-2.0**，`LICENSE` 文件本体）：授权条件是 PDP/PEP 分离，
+  Thinkback 的准入判定不需要这层分离。
+  （**许可证说明**：调研报告 `oss-component-survey.md` 写「先验·未核：Apache-2.0」是对的；
+  本 ADR 曾误写为 AGPL-3.0——已核实更正。**否决理由与许可证无关**。）
 - **Casbin**：模型是「主体-资源-动作」的通用 ACL，而 GateMem 的判定是
   「主体-主体-关系-时间点」的**关系型**判定（`assigned_clinician` 是会变的）。
 

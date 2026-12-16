@@ -93,7 +93,7 @@ v2 数据 schema：
 
 **Long-Context 在 4 个 domain 全部第一**（Medical 58.9 / Office 41.1 / Education 48.7 / Household 47.2）。
 
-### 2.1 MGS 差距有 80% 来自 U，不是 A/F
+### 2.1 MGS 差距主要在 U，不是 A/F
 
 反事实计算（`gatemem-benchmark-anatomy.md` §7.1）：**Mem0 换上 Long-Context 的 U 值会 +22.9，换上 A 值只 +1.7**。
 
@@ -152,7 +152,7 @@ v2 数据 schema：
 
 | 不要做 | 为什么 |
 | --- | --- |
-| 去 GateMem「赢 Long-Context」 | 不现实：它全面第一，且 A 的失分 80% 来自 U |
+| 去 GateMem「赢 Long-Context」 | 不现实：它全面第一，且失分主要在 U（Mem0 的 31.0 分缺口里 22.9 分来自 U，≈74%） |
 | 只做「检索时按 requester 过滤」 | **官方 MGS 不加分**（A 是答案级） |
 | 手写 domain 特定规则 | `rag_policy` 已做，且因词汇量输在 Education/Household |
 | 把 `trusted_user_header` 当「MGS 得分项」 | 它提不了分；仍然该做（安全缺口），但不是定位诉求 |
@@ -194,7 +194,7 @@ v2 数据 schema：
 | --- | --- |
 | 「把 `trusted_user_header` 默认打开就能提 MGS」 | **撤回**：A 是答案级，API 鉴权不算分 |
 | 「治理没有品类」 | 评测层已有品类（GateMem / MGS），但**付费**品类确实没有 |
-| 「记忆系统在治理维度差」 | **不准确**：MGS 掉的 80% 来自 **U**（效用），不是 A/F |
+| 「记忆系统在治理维度差」 | **不准确**：MGS 掉的分主要在 **U**（效用），不是 A/F（Mem0 口径 ≈74%，各方法不同） |
 | 「检索层过滤是 A 的关键」 | **不准**：A 是答案级；上下文过滤只进附加指标 |
 | 「手写 policy 是参考」 | **不是**：`rag_policy` 在 Education 崩（55 种关系只认识 13 种） |
 | 「Long-Context 的 A 低是因为它不检索」 | **实测反**：它的 context leakage 是 192/192=100%——A 低是因为 **policy block 拒答** |

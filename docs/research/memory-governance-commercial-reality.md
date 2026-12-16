@@ -43,14 +43,15 @@ arXiv / DSAR 自动化项目 / 中国开源合规审计项目），原始输出�
 | # | 问题 | 判定 | 依据 |
 | --- | --- | --- | --- |
 | E1 | 「可验证的删除/擦除证明」有独立 SKU 吗？ | **未见** | mem0 定价页 Custom 层是 `SSO, audit logs and SLA` + `On-prem deployment`（清单项）；Hindsight Cloud 全按操作计价，无治理项；memU `CONTRIBUTING.md` 把 `SSO, RBAC, audit logging` 列为 Medium 未实现；OpenViking 商业版为 Volcano 托管 + BYOC |
-| E2 | DSAR 自动化是独立付费品类吗？ | **开源生态极薄** | GitHub 搜 `data subject access request` / `DSAR privacy`：**最高仅 117★**；`ethyca/fidesops`（49★）**停更于 2022-11**；无成熟商业开源实现 |
+| E2 | DSAR 自动化是独立付费品类吗？ | **开源生态极薄** | GitHub 搜 `data subject access request` / `DSAR privacy`：**最高仅 118★**；`ethyca/fidesops`（49★）**停更于 2022-11**；无成熟商业开源实现 |
 | E3 | machine unlearning 商业化？ | **粒度不匹配** | 作用于**模型参数**；Thinkback 的记忆是**条目**，擦除是「删除 + 复核」问题 |
 | E4 | deletion certificate 在合规工具市场的形态 | **是清单项** | 同 E1 四条；且 **claude-mem（12.3 万★）的 `docs/ip-boundary.md`** 明确把 `DLP/policy engine`、`Enterprise audit log UI`、`SSO/SAML/SCIM`、`Enterprise RBAC` 列为 **"Reserved commercial/private areas"** —— 连 12 万★ 的项目都把治理当企业版清单项 |
 | E5 | 中国合规审计开源项目？ | **未核**（未能完成检索） | 见 §1.5 |
 | E6 | 「删除记录」类开源组件？ | **未见现成件** | 见 §1.3 的 `anthropic-gdpr-toolkit` |
 
-**最强的反面证据（决定性）**：`0xSero/anthropic-gdpr-toolkit`（117★，**CC0**，2026-12-10 活跃）——
-**连 Anthropic 官方都只提供「法律模板 + 人工流程编排」，没有自动化的删除证明**。
+**最强的反面证据**：`0xSero/anthropic-gdpr-toolkit`（118★，**CC0**，2026-12-10 活跃；
+owner 是个人账号 `0xSero`，**不是 Anthropic 官方仓库**）——
+**整个生态里能找到的只是「法律模板 + 人工流程编排」，没有自动化的删除证明**。
 它的设计原则恰好印证了 Thinkback 该做的顺序：
 
 > **Export BEFORE Erasure Sequencing:** If you request deletion and access in the same email
@@ -97,7 +98,7 @@ arXiv / DSAR 自动化项目 / 中国开源合规审计项目），原始输出�
 
 | 法律要求的内容 | Thinkback 现状 |
 | --- | --- |
-| 「删除」或「**停止除存储外的处理**」这个**结果** | ✅ **已满足** —— 四档里的 `backup_expiry` 档正是「停止处理、只保留存储」 |
+| 「删除」或「**停止除存储外的处理**」这个**结果** | ⚠️ **只满足一半** —— 「删除」已做到；「停止除存储外的处理」**没有对应状态**（`backup_expiry` 说的是「备份里可能还在」，不是「停止处理」）。该档见 ADR-0026 |
 | 「响应数据主体请求并记录」这个**过程** | ✅ 已有审计 + 回执 |
 | 「出具一份**第三方可独立复核**的删除证明」 | ❌ **未被任何法规明文要求** |
 
@@ -140,7 +141,7 @@ arXiv / DSAR 自动化项目 / 中国开源合规审计项目），原始输出�
 ### 1.4 销账
 
 - [x] E1 删除证明是否独立 SKU —— **未见**（§1.1）
-- [x] E2 DSAR 自动化是否独立付费品类 —— **开源生态极薄**，最高 117★（§1.1）
+- [x] E2 DSAR 自动化是否独立付费品类 —— **开源生态极薄**，最高 118★（§1.1）
 - [x] E3 machine unlearning 商业化 —— **粒度不匹配**（§1.1）
 - [x] E4 deletion certificate 的市场形态 —— **清单项**（§1.1，含 claude-mem ip-boundary 原文）
 - [ ] E5 中国合规审计开源项目 —— **未核**
@@ -427,16 +428,17 @@ memU issue #342 证明的是**「删除端点」有真实的生产阻塞需求**
 
 | 法规要求 | 结论 |
 | --- | --- |
-| GDPR Art.17 / PIPL 第 47 条要求「删除」或「停止除存储外的处理」 | ✅ Thinkback 四档的 `backup_expiry` 档**已满足** |
+| GDPR Art.17 / PIPL 第 47 条要求「删除」或「停止除存储外的处理」 | ⚠️ **「删除」已满足**；「停止处理」那一档**尚未实现**（ADR-0026） |
 | 要求「出具第三方可独立复核的删除证明」 | ❌ **未被任何法规明文要求** |
 
 **⇒ ADR-0020 §6「商业价值 = 证明与合规」必须下调**：合规要求的是「停止处理」，
 不是「出具证明」。证明的价值从「合规义务」降级为「**信任特征 + 差异化能力**」——
-仍然值得做（没有第二个项目做到：五个对手的物理擦除全都不成立），
+仍然值得做（源码审计显示无一对手实现可复核的擦除证明——⚠️ 静态审计，非运行时实测），
 但**不能靠「合规要求」来论证商业价值**。
 
-**另一条新证据强化了「空缺」判断**：连 Anthropic 官方的
-`anthropic-gdpr-toolkit`（117★，CC0，2026-12-10 活跃）都只提供**法律模板 + 人工流程编排**，
+**另一条新证据强化了「空缺」判断**：社区项目
+`0xSero/anthropic-gdpr-toolkit`（118★，CC0，2026-12-10 活跃，**非 Anthropic 官方仓库**）
+只提供**法律模板 + 人工流程编排**，
 没有自动化的删除证明（§1.1）。**法律模板有、自动化没有**——整条链上没人把它做成产品。
 
 能确定的（本地一手）：

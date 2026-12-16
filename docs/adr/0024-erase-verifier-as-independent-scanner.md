@@ -33,10 +33,12 @@ PIPL 第 47 条原文（2026-12-16 取）：
 > **法律、行政法规规定的保存期限未届满，或者删除个人信息从技术上难以实现的，
 > 个人信息处理者应当停止除存储和采取必要的安全保护措施之外的处理。**
 
-**⇒ Thinkback 的第四档（`backup_expiry`）已经是合规要求的实现**，
-不需要靠「可证明」来论证合规价值。
+**⇒ Thinkback 的第四档（`backup_expiry`）说的是「我们删了，但备份里可能还有」，
+**不是** PIPL 第 47 条要求的「停止除存储外的处理」——
+后者是一个尚未存在的状态（见 ADR-0026）。**
 
-**⇒ 「可证明」的价值定位改为：信任特征 + 差异化能力**（没有第二个项目做到），
+**⇒ 「可证明」的价值定位改为：信任特征 + 差异化能力**（源码审计显示无一对手实现；
+⚠️ 那是静态源码审计，不是运行时实测），
 而不是合规义务。这降低了它的紧迫性，**但没有降低它的价值**——因为
 「数据在哪、还在不在、有没有残留」正是出事故时唯一要回答的问题。
 
@@ -48,7 +50,7 @@ PIPL 第 47 条原文（2026-12-16 取）：
 | Hindsight Cloud 按操作计价，无治理项 | 同上 |
 | memU `CONTRIBUTING.md`：`SSO, RBAC, audit logging` 列为 Medium 未实现 | 同上 |
 | **claude-mem（12.3 万★）`docs/ip-boundary.md`**：DLP / policy engine / Enterprise audit log UI / SSO 列为 **"Reserved commercial/private areas"** | 连 12 万★ 的项目都把治理当企业版清单项 |
-| **`0xSero/anthropic-gdpr-toolkit`（117★，CC0，2026-12-10 活跃）** | **连 Anthropic 官方都只提供法律模板 + 人工流程编排，没有自动化的删除证明** |
+| **社区项目 `0xSero/anthropic-gdpr-toolkit`（118★，CC0，2026-12-10 活跃；owner 是个人账号 `0xSero`，**不是 Anthropic 官方仓库**）** | 整个生态里能找到的只是**法律模板 + 人工流程编排，没有自动化的删除证明** |
 | DSAR 自动化的开源生态：最高 117★，`ethyca/fidesops` 停更于 2022-11 | 无成熟件 |
 
 **法律模板有、自动化没有。**
@@ -89,8 +91,8 @@ exit: 0
 | 位置 | 扫描方式 | 能否真扫 |
 | --- | --- | --- |
 | `vector_store` | 按 ID 逐条点查 | ✅ |
-| `engine_history` | 查引擎侧历史表里该 scope 的行数 | ✅（需引擎暴露计数接口，不能只信返回值） |
-| `local_index` | 查本地索引表该 scope 的行数 | ✅（**当前是硬编码，要改**） |
+| `engine_history` | 查引擎侧历史表里该 scope 的行数 | ❌ **现在只信 `purge_history` 返回的计数**（`service.py:3065-3070` 读 `purged['history']` 就写 `NOT_FOUND`）——**需要引擎暴露按 scope 计数的接口（尚未存在）** |
+| `local_index` | 查本地索引表该 scope 的行数 | ❌ **当前是硬编码 `NOT_FOUND`**（`service.py:3079-3083` 直接写死「已随擦除删除」，没查过）——**要改** |
 | `backups` | 服务管不到 | ❌ **永远 `not_scannable`** |
 | `engine_messages_other_sessions` | 查同 scope 其他会话的消息行数 | ✅（需引擎支持按 session 计数） |
 
@@ -116,9 +118,15 @@ exit: 0
 
 ## 代价
 
-- **要改引擎接口**：`engine_history` 与 `engine_messages_other_sessions` 需要
-  「按 scope 计数」的能力，mem0 的 `purge_history` 只返回删除行数，不提供查询。
-  **⇒ 这可能要求引擎适配层新增方法**（ADR-0016 第 3 步的端口扩展）。
+- **要改引擎接口 —— 而这不是「可能要」，是「现在就没有」**：
+  `engine_history` 与 `engine_messages_other_sessions` 需要「按 scope 计数」的能力，
+  而 mem0 的 `purge_history` 只返回删除行数，**不提供查询**。
+  更进一步：当前适配层的 `point_lookup` 与 `erase` **在引擎侧根本不校验 scope**
+  （`src/thinkback/memory/backends/mem0_adapter.py` 的注释自己写着
+  「mem0 的 `get` 不接受 scope 参数（它按 ID 全局查），所以这里的 `scope`
+  只用于接口一致性」）——
+  **⇒ 「按 scope 计数」是一个尚未存在的能力，不是改一下就有。**
+  这要求引擎适配层新增方法（ADR-0016 第 3 步的端口扩展），且可能要求 mem0 侧配合。
 - **客户端约定要复杂**：独立扫描器要能连上引擎侧历史表——而那在进程本地文件里
   （mem0 的 `history.db`）。**⇒ 扫描器与服务必须同机**，或共享卷。
   这限制了「第三方在别处复算」的可能——**诚实地说：这是「同源可复算」，不是「异地可复算」**。
