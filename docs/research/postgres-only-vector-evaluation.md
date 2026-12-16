@@ -50,8 +50,8 @@ pgvector 自己的 README 明确把混合检索的责任推给 PG 核心 FTS：
 ```bash
 $ gh api repos/pgvector/pgvector/readme --jq '.content' | base64 -d | grep -niE "bm25|hybrid"
 577:## Hybrid Search
-579:Use together with Postgres [full-text search](...) for hybrid search.
-586:You can use [Reciprocal Rank Fusion](...) or a [cross-encoder](...) to combine results.
+579:Use together with Postgres full-text search for hybrid search.
+586:You can use Reciprocal Rank Fusion or a cross-encoder to combine results.
 ```
 
 pgvector 当前版本（`CHANGELOG.md`）：
