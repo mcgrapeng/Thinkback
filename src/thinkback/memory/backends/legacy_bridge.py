@@ -26,6 +26,7 @@ from thinkback.domain.engine import (
     RecallHit,
     WriteEvent,
 )
+from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
 
 #: 旧式 ``event`` 字段到中立 ``WriteKind`` 的映射（与 mem0 适配器一致）。
 _EVENT_KIND: dict[str, str] = {
@@ -143,6 +144,51 @@ class LegacyBackendEngine:
             )
             for item in items
         ]
+
+    def list_by_source_refs(
+        self, *, scope: EngineScope, round_ids: Sequence[str]
+    ) -> tuple[WriteEvent, ...]:
+        """按来源引用列出引擎侧记录（ADR-0027）。
+
+        口径与 mem0 适配器一致：列出后按 ``metadata.source_refs`` 匹配，
+        撞到单页上限就抛异常（不返回截断子集）。
+        """
+        wanted = {str(round_id) for round_id in round_ids if round_id}
+        if not wanted:
+            return ()
+
+        items = self._backend.get_all(
+            user_id=scope.user_id,
+            memory_scope_id=scope.memory_scope_id,
+            limit=MEMORY_LIST_PAGE_LIMIT,
+        )
+        if len(items) >= MEMORY_LIST_PAGE_LIMIT:
+            raise RuntimeError(
+                "legacy backend source-ref listing truncated: "
+                f"{len(items)} records reached the page limit; "
+                "cannot prove the sibling set is complete"
+            )
+
+        matched: list[WriteEvent] = []
+        for item in items:
+            raw_metadata = item.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
+            refs = metadata.get("source_refs")
+            if not isinstance(refs, list):
+                continue
+            if not any(
+                isinstance(ref, Mapping) and str(ref.get("round_id", "")) in wanted for ref in refs
+            ):
+                continue
+            matched.append(
+                WriteEvent(
+                    memory_id=str(item.get("id", "")),
+                    text=str(item.get("memory") or item.get("text") or ""),
+                    state="active",
+                    metadata=metadata,
+                )
+            )
+        return tuple(matched)
 
     # -- 擦除 ---------------------------------------------------------------
 

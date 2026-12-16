@@ -129,10 +129,15 @@ def test_erase_fails_when_the_backend_still_holds_the_record() -> None:
 
 
 def test_erase_fails_when_the_backend_cannot_be_verified() -> None:
-    """复核做不了 → 按「未能证明已删」处理：失败，不谎报完成。"""
+    """复核做不了 → 按「未能证明已删」处理：失败，不谎报完成。
+
+    ADR-0027 之后失败点**提前**了：擦除要先按来源引用找出同源兄弟事实
+    （否则明文删不干净），这一步要列举引擎侧记录，后端不可达时就在这里
+    抛错 —— 比原来的「复核列不出来」更早，同样是 fail-closed。
+    """
     repository, service, memory_id = _seeded_service(_UnlistableBackend())
 
-    with pytest.raises(RuntimeError, match="erase backend stage incomplete"):
+    with pytest.raises(RuntimeError, match="backend unreachable"):
         service.erase(
             DeleteMemoryRequest(
                 request_id="req-erase-unlistable",

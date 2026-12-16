@@ -105,7 +105,16 @@ class _PagedBackend:
 
 
 def test_erase_fails_closed_when_backend_page_is_full() -> None:
-    """满页 = 无法证明已删：擦除任务必须失败，不能谎报 completed。"""
+    """满页 = 无法证明已删：擦除任务必须失败，不能谎报 completed。
+
+    ADR-0027 之后多了一条**更早**的 fail-closed：后端若支持按来源引用
+    查找，同源兄弟查找撞到单页上限时会直接失败（列不全就不能声称
+    「同源记录已找全」）。
+
+    但这个后端没声明 ``SOURCE_REF_LOOKUP``（不继承 FakeMemoryBackend），
+    所以走的是**原来那条**路径：残留复核时发现列不全 → 失败。两条路都
+    fail-closed，取决于后端声明了什么能力。
+    """
     from thinkback.memory.backends import FakeMemoryBackend
 
     repository = InMemoryMemoryRepository()

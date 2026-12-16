@@ -50,6 +50,7 @@ class FakeMemoryBackend:
             | EngineCapabilities.BULK_LIST
             | EngineCapabilities.SCOPED_ERASE
             | EngineCapabilities.CALLER_EXTRACTION
+            | EngineCapabilities.SOURCE_REF_LOOKUP
         )
 
     def add(

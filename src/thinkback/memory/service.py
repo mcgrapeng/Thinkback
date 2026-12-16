@@ -446,7 +446,7 @@ class MemoryService:
         self.history_source = history_source
         # 引擎能力声明（ADR-0016）。后端不声明时是「无强制能力」——
         # 保守：服务层按「缺能力」处理，而不是假设它什么都会。
-        self.engine_capabilities = _backend_capabilities(backend)
+        # 实际取值走 ``engine_capabilities`` 属性（跟随当前 engine）。
         # 记忆类型注册表：按 namespace 生效；未注入时用内置默认注册表。
         self._registry_provider = registry_provider or (lambda _namespace: default_registry())
         # V2.1 瘦身：删除 ttl 读缓存（_active_memory_cache / _summary_cache）。
@@ -579,6 +579,18 @@ class MemoryService:
         if self._engine is not None:
             return self._engine
         return LegacyBackendEngine(self.backend)
+
+    @property
+    def engine_capabilities(self) -> EngineCapabilities:
+        """当前引擎的能力声明。
+
+        **跟着 ``engine`` 走，不在构造时固化**：``self.backend`` 构造后仍可
+        被替换（测试替身靠这个注入慢后端/故障后端），能力声明若在构造时
+        定死，端口与后端会各说各话 —— 降级判定会用错能力位。
+        """
+        if self._engine is not None:
+            return self._engine.capabilities
+        return _backend_capabilities(self.backend)
 
     @classmethod
     def _long_term_scope_id(cls, request: Any) -> str:
@@ -2783,9 +2795,23 @@ L2 更新 (缓存失效)
                         )
                         if item
                     ]
-                elif backend_ids:
-                    self._engine_delete_many(backend_ids)
-                    deleted_backend_ids = list(backend_ids)
+                else:
+                    # 按条/按会话范围：删除目标 = 本地索引里的 ID **加上**
+                    # 同一轮次在引擎侧抽出的其它事实（ADR-0027）。
+                    #
+                    # 一轮对话会抽出多条事实，本地索引只留一条，其余是「暗
+                    # 数据」—— 引擎侧有、本地没有。只删索引里的 ID，这些
+                    # 暗数据会留在向量库与引擎侧历史里，明文没删干净，而擦除
+                    # 报「已完成」。
+                    sibling_ids = self._sibling_backend_ids(
+                        user_id=request.user_id,
+                        memory_scope_id=namespace,
+                        source_refs=source_refs,
+                    )
+                    targets_to_delete = list(dict.fromkeys([*backend_ids, *sibling_ids]))
+                    if targets_to_delete:
+                        self._engine_delete_many(targets_to_delete)
+                    deleted_backend_ids = targets_to_delete
                 # 删除后复核：后端 delete 对「不可见」的记忆按幂等跳过处理，
                 # 光凭调用返回无法证明记录真的没了。列出残留，残留就是擦除
                 # 没完成 —— 任务失败重试，而不是谎报 completed。
@@ -3029,6 +3055,40 @@ L2 更新 (缓存失效)
                 )
             )
         return sorted(memory_id for memory_id in target_ids if memory_id in present)
+
+    def _sibling_backend_ids(
+        self,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        source_refs: list[dict[str, str]],
+    ) -> list[str]:
+        """找出与这些轮次同源的**全部**引擎侧记录 ID（含没进本地索引的）。
+
+        一轮对话进引擎后会抽出多条事实，Thinkback 只把其中一条写进本地
+        索引 —— 其余是「暗数据」：引擎侧（向量库 + 引擎侧历史）有、本地
+        没有。不把它们找出来，按条/按会话擦除就删不干净，明文留在引擎侧而
+        擦除报「已完成」（ADR-0027）。
+
+        **引擎不支持这项能力时返回空列表**：那意味着「找不到同源兄弟」，
+        不是「没有同源兄弟」。调用方据此把擦除档位封顶 —— 不宣称物理擦除
+        （与 ``POINT_LOOKUP`` 缺失时的处理同源）。
+
+        **查不到就当查不到**：引擎侧查询抛异常时向上抛，擦除失败重试。
+        静默返回空列表等于谎报「明文已消失」。
+        """
+        if EngineCapabilities.SOURCE_REF_LOOKUP not in self.engine_capabilities:
+            return []
+
+        round_ids = [str(ref.get("round_id", "")) for ref in source_refs if ref.get("round_id")]
+        if not round_ids:
+            return []
+
+        events = self.engine.list_by_source_refs(
+            scope=self._scope(user_id, memory_scope_id),
+            round_ids=round_ids,
+        )
+        return [event.memory_id for event in events if event.memory_id]
 
     def _present_backend_ids(
         self, target_ids: list[str], *, user_id: str, memory_scope_id: str
@@ -3317,6 +3377,14 @@ L2 更新 (缓存失效)
             # 维度可按会话删）。这是设计选择，不是遗漏 —— 但它意味着
             # 「这个作用域里的原文已经没了」这句话**不成立**，必须声明。
             residual.append("engine_messages_other_sessions")
+        if scope is not DeleteScope.ALL and (
+            EngineCapabilities.SOURCE_REF_LOOKUP not in self.engine_capabilities
+        ):
+            # 引擎不支持按来源引用查找 ⇒ 找不出同一轮抽出的「兄弟事实」
+            # （ADR-0027）。索引里只留了一条，其余的暗数据**删不掉**，
+            # 而它们带着同一轮的原文明文。必须声明这个残留面 ——
+            # 不声明就是谎报「已擦除」。
+            residual.append("engine_sibling_facts")
 
         if not supported:
             tier = "unreachable"
