@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from thinkback.domain.engine import RecallHit
 from thinkback.domain.entities import JournalEntry
 from thinkback.domain.memory_types import MemoryTypeRegistry, MemoryTypeSpec
 from thinkback.infra import config as config_module
@@ -501,35 +502,35 @@ def test_an_ordinary_memory_is_manageable() -> None:
 def test_a_backend_item_without_any_score_is_accepted() -> None:
     """后端没给分数（fake 后端就是）：它自己已按阈值筛过，服务侧不再拦。"""
 
-    assert MemoryService._l3_item_relevant({"id": "x"}, threshold=0.9) is True
+    assert MemoryService._l3_item_relevant(RecallHit(memory_id="x", text=""), threshold=0.9) is True
 
 
 def test_a_semantic_score_at_the_threshold_is_accepted() -> None:
-    item = {"id": "x", "score_details": {"semantic_score": 0.5}}
+    item = RecallHit(memory_id="x", text="", breakdown={"semantic_score": 0.5})
     assert MemoryService._l3_item_relevant(item, threshold=0.5) is True
 
 
 def test_a_semantic_score_below_the_threshold_is_rejected() -> None:
-    item = {"id": "x", "score_details": {"semantic_score": 0.49}}
+    item = RecallHit(memory_id="x", text="", breakdown={"semantic_score": 0.49})
     assert MemoryService._l3_item_relevant(item, threshold=0.5) is False
 
 
 def test_the_combined_score_carries_a_low_semantic_score() -> None:
     """ADR-0004：语义分不高但词命中的事实要放行 —— 中文里词命中是有分量的。"""
 
-    item = {"id": "x", "score_details": {"semantic_score": 0.39}, "score": 0.69}
+    item = RecallHit(memory_id="x", text="", breakdown={"semantic_score": 0.39}, score=0.69)
     assert MemoryService._l3_item_relevant(item, threshold=0.5) is True
 
 
 def test_both_scores_below_the_threshold_are_rejected() -> None:
-    item = {"id": "x", "score_details": {"semantic_score": 0.1}, "score": 0.2}
+    item = RecallHit(memory_id="x", text="", breakdown={"semantic_score": 0.1}, score=0.2)
     assert MemoryService._l3_item_relevant(item, threshold=0.5) is False
 
 
 def test_a_non_numeric_score_is_not_treated_as_a_pass() -> None:
     """分数不是数字时不能当成「达标」 —— 那是凭空放行。"""
 
-    item = {"id": "x", "score_details": {"semantic_score": "0.9"}, "score": "0.9"}
+    item = RecallHit(memory_id="x", text="", breakdown={"semantic_score": "0.9"}, score="0.9")  # type: ignore[arg-type]
     assert MemoryService._l3_item_relevant(item, threshold=0.5) is False
 
 

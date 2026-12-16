@@ -2433,7 +2433,11 @@ def test_recall_passes_l3_score_threshold_to_backend() -> None:
     )
 
     assert backend.last_threshold == 0.0
-    assert backend.last_explain is True
+    # ``explain`` 不再由服务层硬传，而由 ``SCORE_BREAKDOWN`` 能力决定
+    # （ADR-0016 第 3 步：服务层切到引擎端口后，端口不再有 explain 开关）。
+    # fake 后端**不声明** ``SCORE_BREAKDOWN``（它的 search 确实不给分解），
+    # 所以这里应当是 False。
+    assert backend.last_explain is False
 
 
 def test_l3_item_with_lexical_hit_is_kept_despite_low_semantic_score() -> None:
@@ -7912,7 +7916,11 @@ def test_backend_update_failure_raises_runtime_error() -> None:
 
     backend = _CallWrappingBackend()
     backend.raise_runtime_error = True
-    update_op = _BackendUpdate(memory_id="mem-1", data="new text", backend=backend)
+    update_op = _BackendUpdate(
+        memory_id="mem-1",
+        data="new text",
+        callback=lambda: backend.update("mem-1", "new text"),
+    )
 
     with pytest.raises(RuntimeError, match="mem0"):
         update_op()
@@ -7925,7 +7933,11 @@ def test_backend_update_success_uses_call_wrapper() -> None:
     from thinkback.memory.service import _BackendUpdate
 
     backend = _CallWrappingBackend()
-    update_op = _BackendUpdate(memory_id="mem-2", data="hello", backend=backend)
+    update_op = _BackendUpdate(
+        memory_id="mem-2",
+        data="hello",
+        callback=lambda: backend.update("mem-2", "hello"),
+    )
 
     update_op()
 

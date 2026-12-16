@@ -228,7 +228,9 @@ def test_point_lookup_failure_counts_as_still_present() -> None:
     """点查失败按「还在」处理：宁可让擦除失败重试，也不谎报「已擦除」。"""
     _, service, _ = _seeded_service(_UnqueryableBackend())
 
-    assert service._present_backend_ids(["m-1", "", "m-2"]) == ["m-1", "m-2"]
+    assert service._present_backend_ids(
+        ["m-1", "", "m-2"], user_id="user-1", memory_scope_id="thinkback"
+    ) == ["m-1", "m-2"]
 
 
 def test_residual_check_point_queries_targets_for_all_scope_when_the_page_limit_is_hit() -> None:

@@ -29,6 +29,7 @@ from thinkback.infra.config import Settings, settings
 from thinkback.infra.llm import OpenAICompatibleLLMClient
 from thinkback.infra.milvus_collection import MilvusMirror
 from thinkback.memory.backends import (
+    Mem0EngineAdapter,
     Mem0LibraryMemoryBackend,
     MemoryBackend,
     build_mem0_library_config,
@@ -279,6 +280,7 @@ def get_memory_service() -> MemoryService:
                 _memory_service = MemoryService(
                     repository=repository,
                     backend=backend,
+                    engine=Mem0EngineAdapter(backend),
                     mem0_infer_facts=settings.memory_infer_facts,
                     registry_provider=build_registry_provider(settings),
                     l3_write_mode=settings.memory_l3_write_mode,

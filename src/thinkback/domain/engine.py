@@ -210,6 +210,20 @@ class EngineScope(NamedTuple):
     memory_scope_id: str
     namespace: str = ""
 
+    @classmethod
+    def unscoped(cls) -> EngineScope:
+        """一个**明确不代表任何作用域**的范围。
+
+        用于「按记录 ID 操作、作用域不参与判断」的操作（改单条记录、
+        删单条记录）。旧路径同样不带作用域——mem0 的 ``update`` /
+        ``delete`` 都按记录 ID 走，隔离由服务层保证。
+
+        **为什么不用空字符串冒充**：空 ``user_id`` 看起来像「某个真实但
+        忘了填的作用域」，而这里要表达的是「**这里没有作用域这回事**」。
+        引擎实现方看到 ``user_id == ""`` 就知道该操作不带范围约束。
+        """
+        return cls(user_id="", memory_scope_id="", namespace="")
+
 
 class WriteEvent(NamedTuple):
     """一次写入的结果。
@@ -228,6 +242,12 @@ class WriteEvent(NamedTuple):
     state: MemoryState = "active"
     #: 溯源引用（引擎给出的原始事件标识），没有就是空元组。
     source_refs: tuple[str, ...] = ()
+    #: 引擎侧带回来的元数据（mem0 的 ``metadata`` 字典）。
+    #:
+    #: **必须有**：重试对账（``_prefetch_backend_events``）要从中读
+    #: ``source_refs`` 才能把上次写入的事实找回来 —— 少了它，重试会
+    #: 重复抽取并重复计费。引擎不返回时为空字典。
+    metadata: Mapping[str, Any] = {}
 
 
 class RecallHit(NamedTuple):
@@ -250,6 +270,12 @@ class RecallHit(NamedTuple):
     breakdown: Mapping[str, float] | None = None
     #: 溯源引用。
     source_refs: tuple[str, ...] = ()
+    #: 引擎侧带回来的元数据（mem0 的 ``metadata`` 字典）。
+    #:
+    #: 服务层要从里面读 ``memory_type`` 与 ``data_classification``
+    #: （上下文装配时带上类型与分类），所以它**不能被端口丢掉**。
+    #: 引擎不返回时为空字典。
+    metadata: Mapping[str, Any] = {}
 
 
 class EraseReceipt(NamedTuple):
@@ -273,6 +299,15 @@ class EraseReceipt(NamedTuple):
     residual_verified: bool | None
     #: 实际达成的擦除档位。由服务层按「能力 + 复核」填入。
     tier_achieved: EraseTier = "logical"
+    #: 清理掉的**抽取历史**行数（与 ``message_rows`` 分开）。
+    #:
+    #: 分开是因为两者的**对外语义不同**：抽取历史里存的是「抽取后的事实」，
+    #: 原始消息里存的是「用户原话」——擦除审计要分别报两个数
+    #: （``engine_history_rows_deleted`` 与 ``engine_message_rows_deleted``），
+    #: 合并成一个数会让审计说不出「清掉的是哪一类」。
+    history_rows: int = 0
+    #: 清理掉的**原始消息**行数。
+    message_rows: int = 0
 
 
 @runtime_checkable
@@ -301,6 +336,8 @@ class MemoryEngine(Protocol):
         scope: EngineScope,
         metadata: Mapping[str, Any] | None = None,
         instructions: str | None = None,
+        caller_extracted: bool = False,
+        expiration_date: str | None = None,
     ) -> list[WriteEvent]:
         """写入若干条消息，返回引擎侧的写入结果。
 
@@ -308,9 +345,16 @@ class MemoryEngine(Protocol):
         ADR-0014）。引擎每次写入只能带一份指令，且是覆盖配置级默认值，
         所以全局默认与类型指令由 Thinkback 拼好再传。
 
-        ``infer=False`` 语义（跳过引擎的 LLM 抽取）由
-        ``CALLER_EXTRACTION`` 能力表达：调用方自己抽好了事实，
-        引擎只负责 embed + 存储 + 建索引。
+        ``caller_extracted=True`` 表示**调用方自己抽好了事实**，引擎不要
+        再抽一遍。这对应 ``CALLER_EXTRACTION`` 能力，是 Thinkback 的
+        归属校验与 ``extraction_mode=own`` 逃生舱依赖的语义。
+        **引擎必须原样尊重它** —— 声明了该能力却在实现里忽略它，
+        会让调用方抽好的事实被引擎的 LLM 二次抽取（结果不是「多抽了一点」，
+        是**抽出来的内容不受归属校验保护**）。
+
+        ``expiration_date`` 是引擎侧的 TTL 兜底。**它不是保留期的主机制**
+        （保留期由服务层管，ADR-0010）——引擎侧 TTL 只是兜底，
+        所以引擎不支持时应当忽略该参数而不是报错。
         """
         ...
 
@@ -322,6 +366,17 @@ class MemoryEngine(Protocol):
         limit: int,
     ) -> list[RecallHit]:
         """语义检索：按 query 在 scope 内找最相关的 limit 条记忆。"""
+        ...
+
+    def update(self, memory_id: str, data: str, *, scope: EngineScope) -> None:
+        """改一条已有记录的内容。
+
+        Thinkback 的「人工编辑单条长期记忆」走这条路径（ADR-0011 的
+        ``UPDATE_MEMORY`` 操作）。**它不能被端口抹平**：有的引擎能改单条
+        记录，有的只能「删了重写」—— 后者对服务层是可接受的降级
+        （语义一样，只是换了实现），但引擎必须**说清楚**自己是哪一种，
+        否则服务层无法判断「改完再读回来是不是新内容」。
+        """
         ...
 
     def point_lookup(self, memory_id: str, *, scope: EngineScope) -> WriteEvent | None:
@@ -340,6 +395,20 @@ class MemoryEngine(Protocol):
 
         返回的回执里的 ``tier_achieved`` **不采信** —— 服务层按能力与
         复核结果重新判定。
+        """
+        ...
+
+    def delete_scope(self, *, scope: EngineScope) -> tuple[str, ...]:
+        """删掉某个作用域下的**全部**记录，返回被删的记录 ID。
+
+        ALL 范围擦除用它——它必须覆盖「本地索引里没有对应行」的暗数据
+        （抽取后索引失败的记录）。只按本地索引逐条删会留下不可管理的残留，
+        而那些残留的原文还留在引擎侧历史里。
+
+        **返回 ID 而不是条数**：调用方要按这些 ID 清引擎侧历史
+        （mem0 的 delete 会把原文写进 history 表）。
+
+        引擎不支持时返回空元组 —— 调用方据此判定「没删掉任何东西」。
         """
         ...
 

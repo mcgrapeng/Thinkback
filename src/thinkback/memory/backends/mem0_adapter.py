@@ -31,7 +31,7 @@ Milvus growing segment 的退避重试）。那些**不该**被搬进引擎中�
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from thinkback.domain.engine import (
     EngineCapabilities,
@@ -40,7 +40,6 @@ from thinkback.domain.engine import (
     RecallHit,
     WriteEvent,
 )
-from thinkback.memory.backends.mem0_library import Mem0LibraryMemoryBackend
 
 #: mem0 的 ``event`` 字段到中立 ``WriteKind`` 的映射。
 #:
@@ -54,10 +53,31 @@ _EVENT_KIND: dict[str, str] = {
 }
 
 
+class Mem0EngineBackend(Protocol):
+    """``Mem0EngineAdapter`` 实际用到的后端方法集合。
+
+    **为什么要窄协议**：``MemoryBackend`` 端口把「记忆引擎」和「本地索引
+    仓库」揉在一起（``add_memory_index`` / ``active_memories`` 等十几个
+    仓库方法也在里面）。适配器只用其中 9 个引擎方法 —— 依赖窄协议，
+    换一个引擎后端（Hindsight 等）只要实现这 9 个就能接上，不必继承
+    整个 ``MemoryBackend``。
+    """
+
+    def add(self, *args: Any, **kwargs: Any) -> Any: ...
+    def search(self, *args: Any, **kwargs: Any) -> Any: ...
+    def get(self, *args: Any, **kwargs: Any) -> Any: ...
+    def get_all(self, *args: Any, **kwargs: Any) -> Any: ...
+    def update(self, *args: Any, **kwargs: Any) -> Any: ...
+    def delete(self, *args: Any, **kwargs: Any) -> Any: ...
+    def delete_many(self, *args: Any, **kwargs: Any) -> Any: ...
+    def delete_all(self, *args: Any, **kwargs: Any) -> Any: ...
+    def purge_history(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
 class Mem0EngineAdapter:
     """把 mem0 后端适配到 ``MemoryEngine`` 端口。"""
 
-    def __init__(self, backend: Mem0LibraryMemoryBackend) -> None:
+    def __init__(self, backend: Mem0EngineBackend) -> None:
         self._backend = backend
 
     @property
@@ -86,31 +106,40 @@ class Mem0EngineAdapter:
         scope: EngineScope,
         metadata: Mapping[str, Any] | None = None,
         instructions: str | None = None,
+        caller_extracted: bool = False,
+        expiration_date: str | None = None,
     ) -> list[WriteEvent]:
         """写入并返回类型化的写入结果。
 
-        ``infer`` 一律为 ``True``：调用方自己抽好了事实的路径
-        （``CALLER_EXTRACTION``）走 Thinkback 的自建抽取逃生舱
-        （``extraction_mode=own``），那一侧不进 mem0。
+        ``caller_extracted=True`` → ``infer=False``（引擎不再抽一遍）。
+        这个开关**必须**与 ``CALLER_EXTRACTION`` 能力声明一致：
+        声明了能力却在实现里忽略它，调用方抽好的事实会被引擎的 LLM 二次抽取，
+        而二次抽取的结果不受 Thinkback 的归属校验保护。
+
+        ``expiration_date`` 透传给 mem0 作为 TTL 兜底（ADR-0010：保留期主机制
+        在服务层，引擎侧 TTL 只是兜底）。
         """
         events = self._backend.add(
             [dict(message) for message in messages],
             user_id=scope.user_id,
             memory_scope_id=scope.memory_scope_id,
             metadata=dict(metadata) if metadata is not None else None,
-            infer=True,
+            infer=not caller_extracted,
             prompt=instructions,
+            expiration_date=expiration_date,
         )
         return [self._to_write_event(event) for event in events]
 
     @staticmethod
     def _to_write_event(event: Mapping[str, Any]) -> WriteEvent:
         raw_kind = str(event.get("event", "")).upper()
+        raw_metadata = event.get("metadata")
         return WriteEvent(
             memory_id=str(event.get("id", "")),
             text=str(event.get("memory") or event.get("text") or ""),
             kind=_EVENT_KIND.get(raw_kind, "created"),  # type: ignore[arg-type]
             state="active",
+            metadata=dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {},
         )
 
     # -- 检索 ---------------------------------------------------------------
@@ -148,12 +177,24 @@ class Mem0EngineAdapter:
             }
         raw_score = item.get("score")
         score = float(raw_score) if isinstance(raw_score, int | float) else None
+        raw_metadata = item.get("metadata")
         return RecallHit(
             memory_id=str(item.get("id", "")),
             text=str(item.get("memory") or item.get("text") or ""),
             score=score,
             breakdown=parsed,
+            metadata=dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {},
         )
+
+    # -- 改写 ---------------------------------------------------------------
+
+    def update(self, memory_id: str, data: str, *, scope: EngineScope) -> None:  # noqa: ARG002
+        """改单条记录的内容。
+
+        mem0 的 ``update`` 按记录 ID 走，**不校验 scope** —— 隔离由服务层
+        保证（调用方只会传自己 scope 内写出的 ID）。
+        """
+        self._backend.update(memory_id, data)
 
     # -- 点查与列举 ---------------------------------------------------------
 
@@ -185,6 +226,9 @@ class Mem0EngineAdapter:
                 memory_id=str(item.get("id", "")),
                 text=str(item.get("memory") or item.get("text") or ""),
                 state="active",
+                metadata=(
+                    dict(item["metadata"]) if isinstance(item.get("metadata"), Mapping) else {}
+                ),
             )
             for item in items
         ]
@@ -219,6 +263,18 @@ class Mem0EngineAdapter:
             tier_achieved="logical",
         )
 
+    def delete_scope(self, *, scope: EngineScope) -> tuple[str, ...]:
+        """按作用域删全部记录，返回被删的 ID。
+
+        mem0 的 ``delete_all`` 返回被删的 ID 列表 —— 暗数据（抽取后索引
+        失败的记录）也在里面，调用方要按这些 ID 清引擎侧原文。
+        """
+        deleted = self._backend.delete_all(
+            user_id=scope.user_id,
+            memory_scope_id=scope.memory_scope_id,
+        )
+        return tuple(str(item) for item in deleted if item)
+
     def purge_residue(
         self,
         *,
@@ -239,11 +295,16 @@ class Mem0EngineAdapter:
             message_texts=list(message_texts),
             purge_all_messages=purge_all_messages,
         )
-        purged = int(counts.get("history", 0)) + int(counts.get("messages", 0))
+        history_rows = int(counts.get("history", 0))
+        message_rows = int(counts.get("messages", 0))
         return EraseReceipt(
-            scope="ALL" if purge_all_messages else "SESSION",
+            # 擦除范围由**调用方**决定，不由「是否清空消息」推断 ——
+            # 清空消息是「删多少」的事，范围是「删谁的」的事，两者不是一回事。
+            scope="MEMORY",
             memory_ids=tuple(memory_ids),
-            engine_rows_purged=purged,
+            engine_rows_purged=history_rows + message_rows,
+            history_rows=history_rows,
+            message_rows=message_rows,
             residual_verified=None,
             tier_achieved="logical",
         )
