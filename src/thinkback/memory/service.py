@@ -15,6 +15,7 @@ from contextlib import suppress
 from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from hashlib import sha256
 from threading import Event, RLock, Thread
 from typing import Any, Literal
@@ -27,7 +28,14 @@ from thinkback.domain.classification import (
     resolve_classification,
     strictest_classification,
 )
-from thinkback.domain.engine import EngineCapabilities
+from thinkback.domain.engine import (
+    EngineCapabilities,
+    EngineScope,
+    EraseReceipt,
+    MemoryEngine,
+    RecallHit,
+    WriteEvent,
+)
 from thinkback.domain.entities import memory_is_expired
 from thinkback.domain.errors import (
     L3WriteUnverifiedError,
@@ -76,6 +84,7 @@ from thinkback.domain.slots import (
 )
 from thinkback.domain.summarization import SummaryComposer
 from thinkback.infra.structured_logging import LOGGER_MEMORY
+from thinkback.memory.backends.legacy_bridge import LegacyBackendEngine
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.l2_refresh import L2BackgroundRefresher
 from thinkback.memory.l3 import L3WriteExecutor
@@ -160,14 +169,14 @@ class _BackendDeleteSync:
     串行化其他同 user L3 写。
     """
 
-    __slots__ = ("memory_id", "backend")
+    __slots__ = ("memory_id", "callback")
 
-    def __init__(self, memory_id: str, backend: Any) -> None:
+    def __init__(self, memory_id: str, callback: Callable[[], None]) -> None:
         self.memory_id = memory_id
-        self.backend = backend
+        self.callback = callback
 
     def __call__(self) -> None:
-        self.backend.delete(self.memory_id)
+        self.callback()
 
 
 class _BackendUpdate:
@@ -185,15 +194,64 @@ class _BackendUpdate:
     复现过，见 DEBUG_REPORT W-1）。
     """
 
-    __slots__ = ("memory_id", "data", "backend")
+    __slots__ = ("memory_id", "data", "callback")
 
-    def __init__(self, memory_id: str, data: str, backend: Any) -> None:
+    def __init__(self, memory_id: str, data: str, callback: Callable[[], None]) -> None:
         self.memory_id = memory_id
         self.data = data
-        self.backend = backend
+        self.callback = callback
 
     def __call__(self) -> None:
-        self.backend.update(self.memory_id, self.data)
+        self.callback()
+
+
+#: 中立 ``WriteKind`` → 索引层沿用的旧 ``event`` 词汇。
+#:
+#: 索引层（``_index_l3_event``）历史上吃的是 mem0 的 ``{"id","memory","event"}``
+#: 字典，且按 ``event ∈ {ADD, UPDATE, DELETE}`` 分流。ADR-0016 第 3 步把
+#: **引擎调用**切到类型化端口，但**索引层暂不改** —— 它要动的面太大
+#: （冲突裁决、遮罩回滚、P0 白名单都在里面）。
+#:
+#: 所以在端口与索引层之间留这一层转换：端口负责类型安全，索引层保持
+#: 既有契约。转换是**单向且无损的**（``WriteKind`` 的三个取值与
+#: ``ADD/UPDATE/DELETE`` 一一对应），所以不存在「信息在转换里丢了」的问题。
+_KIND_TO_EVENT: dict[str, str] = {
+    "created": "ADD",
+    "updated": "UPDATE",
+    "removed": "DELETE",
+}
+
+
+def _write_event_to_index_dict(event: WriteEvent) -> dict[str, Any]:
+    """把端口的类型化写入结果转成索引层沿用的字典形状。
+
+    **``metadata`` 必须一起带过去**：重试对账（``_prefetch_backend_events``）
+    要从后端行的 ``metadata.source_refs`` 里找回上次写入的事实 ——
+    少了它，重试会重复抽取、重复计费，并产生两条冲突事实。
+    """
+    return {
+        "id": event.memory_id,
+        "memory": event.text,
+        "event": _KIND_TO_EVENT.get(event.kind, "ADD"),
+        "metadata": dict(event.metadata),
+    }
+
+
+def _erase_receipt_to_purged(receipt: EraseReceipt) -> dict[str, int]:
+    """把端口的擦除回执转成擦除流程沿用的 ``purged`` 字典。
+
+    形状与旧的 ``MemoryBackend.purge_history`` 返回值一致：
+    ``{"history": n, "messages": n, "supported": bool}``。
+
+    ``history`` 与 ``messages`` 在回执里是分开的两栏
+    （``EraseReceipt.history_rows`` / ``message_rows``），所以这个转换
+    是**无损的**：抽取历史与原始消息的行数各自回到自己的位置。
+    """
+    return {
+        "history": receipt.history_rows,
+        "messages": receipt.message_rows,
+        "supported": receipt.tier_achieved != "unreachable",
+    }
 
 
 def _backend_capabilities(backend: Any) -> EngineCapabilities:
@@ -309,6 +367,7 @@ class MemoryService:
         *,
         repository: MemoryRepository,
         backend: MemoryBackend,
+        engine: MemoryEngine | None = None,
         history_source: HistorySource | None = None,
         mem0_infer_facts: bool = True,
         registry_provider: Callable[[str], MemoryTypeRegistry] | None = None,
@@ -373,6 +432,17 @@ class MemoryService:
         """
         self.repository = repository
         self.backend = backend
+        # 引擎中立端口（ADR-0016 第 3 步）。
+        #
+        # 调用方可以直接注入引擎（生产路径：``Mem0EngineAdapter``）；
+        # 没注入时把旧式 backend 包一层桥接（过渡路径：测试替身与
+        # 尚未迁移的调用方）。两条路径共用同一套端口方法，
+        # 所以服务层不关心底下是谁。
+        # **注入的引擎不缓存**：``self.backend`` 在构造后仍可能被替换
+        # （测试替身靠这个注入慢后端/故障后端），如果这里把桥接件固化下来，
+        # 替换 backend 就不生效 —— 端口与后端会各说各话。
+        # 所以走属性：每次访问按**当前** backend 解析。
+        self._engine = engine
         self.history_source = history_source
         # 引擎能力声明（ADR-0016）。后端不声明时是「无强制能力」——
         # 保守：服务层按「缺能力」处理，而不是假设它什么都会。
@@ -462,6 +532,53 @@ class MemoryService:
         """只返回 metadata 键名，避免把用户正文、密钥或大对象写入日志。"""
 
         return sorted(str(key) for key in metadata or {})[:20]
+
+    def _engine_delete_one(self, memory_id: str) -> None:
+        """删一条引擎侧记录。
+
+        **作用域不参与判断**：旧路径的 ``backend.delete(memory_id)`` 同样
+        不带作用域——mem0 的 delete 按记录 ID 走，隔离由服务层保证
+        （调用方只会传自己作用域内写出的 ID）。
+
+        所以这里传 :meth:`EngineScope.unscoped`：它明确表示「本次操作
+        不带范围约束」，而不是拿一个空 ``user_id`` 冒充某个作用域。
+        """
+        self.engine.erase([memory_id], scope=EngineScope.unscoped())
+
+    def _engine_delete_many(self, memory_ids: list[str]) -> None:
+        """批量删引擎侧记录。语义同 :meth:`_engine_delete_one`。"""
+        if not memory_ids:
+            return
+        self.engine.erase(list(memory_ids), scope=EngineScope.unscoped())
+
+    def _engine_update(self, memory_id: str, data: str) -> None:
+        """改一条引擎侧记录。语义同 :meth:`_engine_delete_one`。"""
+        self.engine.update(memory_id, data, scope=EngineScope.unscoped())
+
+    @staticmethod
+    def _scope(user_id: str, memory_scope_id: str) -> EngineScope:
+        """构造引擎侧作用域。
+
+        ``namespace`` 与 ``memory_scope_id`` 用同一个值：Thinkback 的
+        长期记忆作用域既是 mem0 的 ``memory_scope_id``，也是它的
+        ``namespace``（引擎侧历史按 namespace 分区，没有 session 维度）。
+        """
+        return EngineScope(
+            user_id=user_id,
+            memory_scope_id=memory_scope_id,
+            namespace=memory_scope_id,
+        )
+
+    @property
+    def engine(self) -> MemoryEngine:
+        """当前生效的引擎端口。
+
+        注入的引擎优先；否则按**当前** ``self.backend`` 现搭桥接件。
+        不缓存桥接件的原因见构造函数里的说明。
+        """
+        if self._engine is not None:
+            return self._engine
+        return LegacyBackendEngine(self.backend)
 
     @classmethod
     def _long_term_scope_id(cls, request: Any) -> str:
@@ -1297,7 +1414,11 @@ L2 更新 (缓存失效)
             self._register_pending_l3_cleanup(task_id)
             context = copy_context()
             try:
-                future = self._l3.executor.submit(context.run, self.backend.delete, memory_id)
+                future = self._l3.executor.submit(
+                    context.run,
+                    self._engine_delete_one,
+                    memory_id,
+                )
             except Exception:
                 self._unregister_pending_l3_cleanup(task_id)
                 raise
@@ -1306,7 +1427,7 @@ L2 更新 (缓存失效)
                 lambda done_future: context.run(self._finish_l3_cleanup, done_future, task_id),
             )
             return True
-        self.backend.delete(memory_id)
+        self._engine_delete_one(memory_id)
         return False
 
     def _schedule_backend_delete(
@@ -1321,7 +1442,10 @@ L2 更新 (缓存失效)
         if self.l3_write_mode == "async":
             self._delete_backend_memory(memory_id, task_id=task_id)
             return True
-        return _BackendDeleteSync(memory_id=memory_id, backend=self.backend)
+        return _BackendDeleteSync(
+            memory_id=memory_id,
+            callback=partial(self._engine_delete_one, memory_id),
+        )
 
     def _delete_backend_memories(self, memory_ids: list[str], task_id: str | None = None) -> bool:
         backend_memory_ids = [memory_id for memory_id in memory_ids if memory_id]
@@ -1332,7 +1456,7 @@ L2 更新 (缓存失效)
             context = copy_context()
             try:
                 future = self._l3.executor.submit(
-                    context.run, self.backend.delete_many, backend_memory_ids
+                    context.run, self._engine_delete_many, backend_memory_ids
                 )
             except Exception:
                 self._unregister_pending_l3_cleanup(task_id)
@@ -1342,7 +1466,7 @@ L2 更新 (缓存失效)
                 lambda done_future: context.run(self._finish_l3_cleanup, done_future, task_id),
             )
             return True
-        self.backend.delete_many(backend_memory_ids)
+        self._engine_delete_many(backend_memory_ids)
         return False
 
     def _complete_async_l3_write(
@@ -1464,9 +1588,13 @@ L2 更新 (缓存失效)
         try:
             # 上限放宽：namespace 里记忆很多时，按前 N 条找来源引用会漏掉那一轮，
             # 重试就会重复抽取（多一条事实 + 多一次 LLM 费用）。
-            rows = self.backend.get_all(
-                user_id=user_id, memory_scope_id=memory_scope_id, limit=1000
-            )
+            rows = [
+                _write_event_to_index_dict(event)
+                for event in self.engine.bulk_list(
+                    scope=self._scope(user_id, memory_scope_id),
+                    limit=1000,
+                )
+            ]
         except Exception as exc:  # noqa: BLE001 - 对账失败不该挡住重试
             logger.bind(
                 user_id=user_id,
@@ -1977,18 +2105,15 @@ L2 更新 (缓存失效)
         # 语义检索始终执行：命中固定槽位只是「可能问到哪条事实」的提示，
         # 不能当成跳过检索的理由 —— 复合提问（位置 + 饮食）会因此丢掉一半答案。
         try:
-            backend_items = self.backend.search(
+            backend_items = self.engine.recall(
                 request.query,
-                user_id=request.user_id,
-                memory_scope_id=l3_scope_id,
+                scope=self._scope(request.user_id, l3_scope_id),
                 # 候选放宽到两倍：引擎的 threshold 卡的是**语义分**，语义分不高
                 # 但词命中的事实会被挡在门外（中文里很常见：问「RCA 槽在哪一步」，
                 # 记忆写的是「RCA 槽排在第 3 道」）。中文分词器上线后 BM25 是
                 # 有分量的，所以关掉引擎的语义门，改由服务侧按「语义分达标
                 # **或** 综合分达标」放行（ADR-0004）。
                 limit=max(request.l3_limit * 2, 10),
-                threshold=0.0,
-                explain=True,
             )
         except RuntimeError as exc:
             recall_log.bind(
@@ -2003,7 +2128,7 @@ L2 更新 (缓存失效)
                 break
             if not self._l3_item_relevant(item, threshold=request.l3_score_threshold):
                 continue
-            memory_id = str(item.get("id", ""))
+            memory_id = item.memory_id
             indexed_memory = active_memory_by_backend_id.get(memory_id)
             if indexed_memory is None:
                 continue
@@ -2028,8 +2153,8 @@ L2 更新 (缓存失效)
                     content=indexed_memory.memory_text,
                     source="mem0",
                     memory_id=indexed_memory.memory_id,
-                    score=item.get("score"),
-                    metadata=self._recall_l3_metadata(item.get("metadata")),
+                    score=item.score,
+                    metadata=self._recall_l3_metadata(item.metadata),
                     recall_count=getattr(indexed_memory, "recall_count", 0) or 0,
                     last_recalled_at=getattr(indexed_memory, "last_recalled_at", None),
                     valid_at=getattr(indexed_memory, "valid_at", None),
@@ -2653,13 +2778,13 @@ L2 更新 (缓存失效)
                     # ID 清掉，否则原文留在引擎侧而擦除报「已完成」。
                     deleted_backend_ids = [
                         str(item)
-                        for item in self.backend.delete_all(
-                            user_id=request.user_id, memory_scope_id=namespace
+                        for item in self.engine.delete_scope(
+                            scope=self._scope(request.user_id, namespace)
                         )
                         if item
                     ]
                 elif backend_ids:
-                    self.backend.delete_many(backend_ids)
+                    self._engine_delete_many(backend_ids)
                     deleted_backend_ids = list(backend_ids)
                 # 删除后复核：后端 delete 对「不可见」的记忆按幂等跳过处理，
                 # 光凭调用返回无法证明记录真的没了。列出残留，残留就是擦除
@@ -2722,16 +2847,17 @@ L2 更新 (缓存失效)
                     # 与向量库那份是不同内容，按位置分开记。
                     proof_builder.record_content(str(text), location="l1_round")
                 proof_builder.record_memory_ids(history_memory_ids)
-                purged = self.backend.purge_history(
-                    user_id=request.user_id,
-                    memory_ids=history_memory_ids,
-                    namespace=namespace,
-                    # Mem0 的原始消息表没有 session 维度（会话标识只有
-                    # user/agent/run），按 scope 删会连别的会话一起删。
-                    # 会话级擦除按被擦除轮次的原文正文精确删；只有 ALL 范围
-                    # 才清空整个作用域的原始消息。
-                    message_texts=self._erased_message_texts(source_refs, namespace),
-                    purge_all_messages=scope_value == DeleteScope.ALL.value,
+                purged = _erase_receipt_to_purged(
+                    self.engine.purge_residue(
+                        scope=self._scope(request.user_id, namespace),
+                        memory_ids=history_memory_ids,
+                        # Mem0 的原始消息表没有 session 维度（会话标识只有
+                        # user/agent/run），按 scope 删会连别的会话一起删。
+                        # 会话级擦除按被擦除轮次的原文正文精确删；只有 ALL 范围
+                        # 才清空整个作用域的原始消息。
+                        message_texts=self._erased_message_texts(source_refs, namespace),
+                        purge_all_messages=scope_value == DeleteScope.ALL.value,
+                    )
                 )
 
                 def save_purged(current: TaskEntry) -> None:
@@ -2858,9 +2984,8 @@ L2 更新 (缓存失效)
         的记录做复核：还在就说明擦除没完成。
         """
         try:
-            remaining = self.backend.get_all(
-                user_id=user_id,
-                memory_scope_id=memory_scope_id,
+            remaining = self.engine.bulk_list(
+                scope=self._scope(user_id, memory_scope_id),
                 limit=MEMORY_LIST_PAGE_LIMIT,
             )
         except Exception as exc:  # noqa: BLE001 - 复核失败按「未能证明已删」处理
@@ -2870,7 +2995,7 @@ L2 更新 (缓存失效)
                 error_type=type(exc).__name__,
             ).warning("erase backend verification failed")
             return list(target_ids) if not scope_all else ["*"]
-        present = {str(item.get("id", "")) for item in remaining}
+        present = {event.memory_id for event in remaining}
         if scope_all:
             # ALL 只复核这次要删的那些 ID：作用域里新写的记录不是这次擦除的
             # 目标（用户还在用这个账号）。把它们算成残留，擦除会永久失败，
@@ -2882,7 +3007,11 @@ L2 更新 (缓存失效)
                     memory_scope_id=memory_scope_id,
                     page_size=len(remaining),
                 ).warning("erase backend verification: page limit reached, checking targets")
-                return sorted(self._present_backend_ids(target_ids))
+                return sorted(
+                    self._present_backend_ids(
+                        target_ids, user_id=user_id, memory_scope_id=memory_scope_id
+                    )
+                )
             return sorted(present & set(target_ids))
         if len(remaining) >= MEMORY_LIST_PAGE_LIMIT:
             # 一页取满：后面还有没列出来的记录，光看列表判断不了目标还在不在。
@@ -2894,10 +3023,16 @@ L2 更新 (缓存失效)
                 memory_scope_id=memory_scope_id,
                 page_size=len(remaining),
             ).warning("erase backend verification: page limit reached, checking targets")
-            return sorted(self._present_backend_ids(target_ids))
+            return sorted(
+                self._present_backend_ids(
+                    target_ids, user_id=user_id, memory_scope_id=memory_scope_id
+                )
+            )
         return sorted(memory_id for memory_id in target_ids if memory_id in present)
 
-    def _present_backend_ids(self, target_ids: list[str]) -> list[str]:
+    def _present_backend_ids(
+        self, target_ids: list[str], *, user_id: str, memory_scope_id: str
+    ) -> list[str]:
         """逐个点查目标 ID，返回仍然存在的那些。
 
         点查失败（后端不可达）按「还在」处理：宁可让擦除任务失败重试，
@@ -2908,7 +3043,10 @@ L2 更新 (缓存失效)
             if not memory_id:
                 continue
             try:
-                found = self.backend.get(memory_id)
+                found = self.engine.point_lookup(
+                    memory_id,
+                    scope=self._scope(user_id, memory_scope_id),
+                )
             except Exception as exc:  # noqa: BLE001 - 查不到就按「还在」处理
                 logger.bind(
                     memory_id=memory_id,
@@ -4246,7 +4384,9 @@ L2 更新 (缓存失效)
                     _BackendUpdate(
                         memory_id=current.backend_memory_id,
                         data=request.content,
-                        backend=self.backend,
+                        callback=partial(
+                            self._engine_update, current.backend_memory_id, request.content
+                        ),
                     )
                 )
                 backend_updated = True
@@ -4300,7 +4440,9 @@ L2 更新 (缓存失效)
                     _BackendUpdate(
                         memory_id=previous_backend_memory_id,
                         data=previous_memory_text,
-                        backend=self.backend,
+                        callback=partial(
+                            self._engine_update, previous_backend_memory_id, previous_memory_text
+                        ),
                     )
                 )
             for superseded_id in superseded_memory_ids:
@@ -5022,7 +5164,7 @@ L2 更新 (缓存失效)
         return memory_context_allowed(memory, query)
 
     @staticmethod
-    def _l3_item_relevant(item: dict[str, Any], *, threshold: float) -> bool:
+    def _l3_item_relevant(item: RecallHit, *, threshold: float) -> bool:
         """这条后端结果够不够格进上下文。
 
         引擎的 threshold 卡的是**语义分**：一条语义分不高但词命中的事实会被挡在
@@ -5034,9 +5176,9 @@ L2 更新 (缓存失效)
         不凭空放行。
         """
 
-        details = item.get("score_details")
+        details = item.breakdown
         semantic = details.get("semantic_score") if isinstance(details, dict) else None
-        combined = item.get("score")
+        combined = item.score
         if semantic is None and combined is None:
             # 后端没给分数（fake 后端就是）：它自己已经按阈值筛过，服务侧不再拦。
             return True
@@ -5048,7 +5190,9 @@ L2 更新 (缓存失效)
     def _context_terms(text: str) -> set[str]:
         return context_terms(text)
 
-    def _unverified_l3_write_ids(self, events: list[dict[str, Any]]) -> list[str]:
+    def _unverified_l3_write_ids(
+        self, events: list[dict[str, Any]], *, scope: EngineScope
+    ) -> list[str]:
         """回读校验：返回引擎报成功但后端查不到的 memory_id。
 
         三条分支必须分开（判错的代价是双向的）：
@@ -5080,9 +5224,8 @@ L2 更新 (缓存失效)
         # 「缺能力」处理（ADR-0016）。
         if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
             return []
-        getter = getattr(self.backend, "get", None)
-        if not callable(getter):
-            # 声明了能力但没有 get 方法：后端自相矛盾，跳过而不是崩。
+        if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
+            # 声明了能力但没有点查方法：后端自相矛盾，跳过而不是崩。
             return []
         unverified: list[str] = []
         for event in events:
@@ -5091,12 +5234,12 @@ L2 更新 (缓存失效)
             memory_id = str(event.get("id", ""))
             if not self._is_backend_managed_memory_id(memory_id):
                 continue
-            if self._backend_record_present(getter, memory_id):
+            if self._backend_record_present(memory_id, scope=scope):
                 continue
             unverified.append(memory_id)
         return unverified
 
-    def _backend_record_present(self, getter: Any, memory_id: str) -> bool:
+    def _backend_record_present(self, memory_id: str, *, scope: EngineScope) -> bool:
         """回读一条记录；不可达/异常一律按「已落盘」处理（不制造假失败）。
 
         退避重试是必须的：Milvus growing segment 的 pk 点查在写入后短窗口内
@@ -5106,7 +5249,7 @@ L2 更新 (缓存失效)
         delays = (*self.verify_l3_write_retry_delays, None)
         for attempt, delay in enumerate(delays):
             try:
-                found = getter(memory_id)
+                found = self.engine.point_lookup(memory_id, scope=scope)
             except Exception as exc:  # noqa: BLE001 - 查不到不等于没写入
                 logger.bind(
                     memory_id=memory_id,
@@ -5213,15 +5356,16 @@ L2 更新 (缓存失效)
             return []
         events: list[dict[str, Any]] = []
         for text in result.candidates:
-            written = self.backend.add(
+            written = self.engine.retain(
                 [{"role": "user", "content": text}],
-                user_id=user_id,
-                memory_scope_id=memory_scope_id,
+                scope=self._scope(user_id, memory_scope_id),
                 metadata=l3_metadata,
-                infer=False,
+                # 调用方已经抽好了事实，引擎不要再抽一遍
+                # （``CALLER_EXTRACTION`` 能力的语义）。
+                caller_extracted=True,
                 expiration_date=expiration_date,
             )
-            events.extend(written)
+            events.extend(_write_event_to_index_dict(event) for event in written)
         add_log.bind(
             own_candidate_count=len(result.candidates),
             own_dropped=result.dropped,
@@ -5353,17 +5497,20 @@ L2 更新 (缓存失效)
                 add_log=add_log,
             )
         else:
-            events = self.backend.add(
-                trusted_messages,
-                user_id=user_id,
-                memory_scope_id=memory_scope_id,
-                metadata=l3_metadata,
-                infer=self.mem0_infer_facts,
-                expiration_date=expiration_date,
-                prompt=extraction_prompt,
-            )
+            events = [
+                _write_event_to_index_dict(event)
+                for event in self.engine.retain(
+                    trusted_messages,
+                    scope=self._scope(user_id, memory_scope_id),
+                    metadata=l3_metadata,
+                    # ``mem0_infer_facts=False`` 的旧语义 = 调用方接管抽取。
+                    caller_extracted=not self.mem0_infer_facts,
+                    expiration_date=expiration_date,
+                    instructions=extraction_prompt,
+                )
+            ]
         if self._source_refs_excluded(user_id, memory_scope_id, source_refs):
-            self.backend.delete_many(
+            self._engine_delete_many(
                 [
                     str(event.get("id", ""))
                     for event in events
@@ -5377,7 +5524,9 @@ L2 更新 (缓存失效)
         # 写入后回读校验（P0）：引擎报 ADD 不等于真落库（mem0ai/mem0#7997 / #8201）。
         # 放在遮罩回滚之后、索引循环之前 —— 未落盘的事件不得进本地索引，否则
         # recall 的 by_backend_id 白名单会放行一条后端不存在的记忆。
-        unverified_ids = self._unverified_l3_write_ids(events)
+        unverified_ids = self._unverified_l3_write_ids(
+            events, scope=self._scope(user_id, memory_scope_id)
+        )
         if unverified_ids:
             add_log.bind(
                 unverified_count=len(unverified_ids),
@@ -5833,7 +5982,10 @@ L2 更新 (缓存失效)
         )
         if self._source_refs_excluded(user_id, memory_scope_id, source_refs):
             pending_backend_writes.append(
-                _BackendDeleteSync(memory_id=backend_id, backend=self.backend)
+                _BackendDeleteSync(
+                    memory_id=backend_id,
+                    callback=partial(self._engine_delete_one, backend_id),
+                )
             )
             index_log.bind(reason="source_ref_excluded").info("memory l3 event indexing skipped")
             return pending_backend_writes
@@ -5878,7 +6030,10 @@ L2 更新 (缓存失效)
         if not is_p0_supported:
             if existing is None:
                 pending_backend_writes.append(
-                    _BackendDeleteSync(memory_id=backend_id, backend=self.backend)
+                    _BackendDeleteSync(
+                        memory_id=backend_id,
+                        callback=partial(self._engine_delete_one, backend_id),
+                    )
                 )
                 index_log.bind(reason="unsupported_by_source").info(
                     "memory l3 event rejected and backend record removed"
@@ -5905,7 +6060,11 @@ L2 更新 (缓存失效)
             # canonical 是有损折叠（生日/宠物被丢掉），回写会永久截断事实。
             if memory_text != original_memory_text and index_text == memory_text:
                 pending_backend_writes.append(
-                    _BackendUpdate(memory_id=backend_id, data=memory_text, backend=self.backend)
+                    _BackendUpdate(
+                        memory_id=backend_id,
+                        data=memory_text,
+                        callback=partial(self._engine_update, backend_id, memory_text),
+                    )
                 )
             index_log.bind(index_action="updated").info("memory l3 event indexed")
             return pending_backend_writes
@@ -5940,7 +6099,11 @@ L2 更新 (缓存失效)
                 # canonical 是有损折叠（生日/宠物被丢掉），回写会永久截断事实。
                 if memory_text != original_memory_text and index_text == memory_text:
                     pending_backend_writes.append(
-                        _BackendUpdate(memory_id=backend_id, data=memory_text, backend=self.backend)
+                        _BackendUpdate(
+                            memory_id=backend_id,
+                            data=memory_text,
+                            callback=partial(self._engine_update, backend_id, memory_text),
+                        )
                     )
                 index_log.bind(index_action="materialized_local_p0").info("memory l3 event indexed")
                 return pending_backend_writes
@@ -5953,7 +6116,10 @@ L2 更新 (缓存失效)
                 l3_metadata=l3_metadata,
             ):
                 pending_backend_writes.append(
-                    _BackendDeleteSync(memory_id=backend_id, backend=self.backend)
+                    _BackendDeleteSync(
+                        memory_id=backend_id,
+                        callback=partial(self._engine_delete_one, backend_id),
+                    )
                 )
                 index_log.bind(reason="older_than_active_conflict").info(
                     "memory l3 event indexing skipped"
@@ -5991,7 +6157,11 @@ L2 更新 (缓存失效)
         # canonical 是有损折叠（生日/宠物被丢掉），回写会永久截断事实。
         if memory_text != original_memory_text and index_text == memory_text:
             pending_backend_writes.append(
-                _BackendUpdate(memory_id=backend_id, data=memory_text, backend=self.backend)
+                _BackendUpdate(
+                    memory_id=backend_id,
+                    data=memory_text,
+                    callback=partial(self._engine_update, backend_id, memory_text),
+                )
             )
         index_log.bind(index_action="created").info("memory l3 event indexed")
         return pending_backend_writes

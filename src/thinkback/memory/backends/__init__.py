@@ -7,6 +7,7 @@
 
 from thinkback.domain.ports import MemoryBackend
 from thinkback.memory.backends.fake import FakeMemoryBackend
+from thinkback.memory.backends.mem0_adapter import Mem0EngineAdapter
 from thinkback.memory.backends.mem0_library import (
     THINKBACK_OPENAI_EMBEDDER_CLASS,
     Mem0LibraryMemoryBackend,
@@ -18,6 +19,7 @@ from thinkback.memory.backends.mem0_library import (
 __all__ = [
     "FakeMemoryBackend",
     "THINKBACK_OPENAI_EMBEDDER_CLASS",
+    "Mem0EngineAdapter",
     "Mem0LibraryMemoryBackend",
     "MemoryBackend",
     "build_mem0_library_config",

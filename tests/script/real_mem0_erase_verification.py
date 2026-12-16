@@ -251,9 +251,22 @@ def main() -> int:
         check("擦除留下审计记录", bool(erase_audits), "无 memory.erase 审计")
         if erase_audits:
             detail = erase_audits[-1].detail
+            # ADR-0020 把「引擎历史已清」从一个布尔值拆成两个分项计数
+            # （历史表行数 / 消息表行数）—— 布尔值分不清「清了 0 行」和
+            # 「清了 2 行」，而后者才是「确实清过」的证据。
+            #
+            # 旧断言用的 ``mem0_history_purged`` 键在 ADR-0020 修 B-1/B-2/B-3
+            # 时已被移除，契约脚本一直没跟着改 —— 这里补上。
+            purged_history_rows = int(detail.get("engine_history_rows_deleted", 0) or 0)
+            purged_message_rows = int(detail.get("engine_message_rows_deleted", 0) or 0)
             check(
                 "审计声明已清理引擎历史",
-                bool(detail.get("mem0_history_purged")),
+                purged_history_rows > 0,
+                f"审计 detail={detail}",
+            )
+            check(
+                "审计声明已清理引擎原始消息",
+                purged_message_rows > 0,
                 f"审计 detail={detail}",
             )
             check(
