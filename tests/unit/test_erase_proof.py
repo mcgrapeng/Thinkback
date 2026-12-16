@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from thinkback.domain.proof import (
+    ContentDigest,
     EraseProof,
     ProofBuilder,
     ScanOutcome,
@@ -71,7 +72,7 @@ def test_the_salt_is_per_proof_so_low_entropy_content_is_not_reversible() -> Non
 def test_the_proof_contains_no_plaintext() -> None:
     """证明里不能出现原文 —— 证明不是新的泄漏面。"""
     builder = ProofBuilder(operation_id="op-1", operator="user-1", scope="memory")
-    builder.record_content("我的门禁卡号是 C12345")
+    builder.record_content("我的门禁卡号是 C12345", location="l1_round")
     proof = builder.build(affected_memories=1)
 
     serialized = json.dumps(proof.to_dict(), ensure_ascii=False)
@@ -128,7 +129,7 @@ def test_residual_locations_are_kept_separate_from_scans() -> None:
 def test_the_proof_round_trips_through_its_dict_form() -> None:
     """证明要能落库并原样取出 —— 存进任务结果的就是这个形态。"""
     builder = ProofBuilder(operation_id="op-1", operator="user-1", scope="all")
-    builder.record_content("一条记忆")
+    builder.record_content("一条记忆", location="l1_round")
     builder.record_memory_ids(["m1", "m2"])
     builder.record_scan("vector_store", ScanOutcome.NOT_FOUND)
     builder.tier = "backup_expiry"
@@ -143,7 +144,10 @@ def test_the_proof_round_trips_through_its_dict_form() -> None:
         generated_at=payload["generated_at"],
         affected_memories=payload["affected_memories"],
         memory_ids=tuple(payload["memory_ids"]),
-        content_digests=tuple(payload["content_digests"]),
+        content_digests=tuple(
+            ContentDigest(location=d["location"], digest=d["digest"])
+            for d in payload["content_digests"]
+        ),
         scans=tuple(payload["scans"]),
         residual_locations=tuple(payload["residual_locations"]),
         tier=payload["tier"],
@@ -158,8 +162,8 @@ def test_the_proof_round_trips_through_its_dict_form() -> None:
 def test_duplicate_content_is_recorded_once() -> None:
     """散列是内容指纹，不是次数 —— 同一段原文出现两次只记一条。"""
     builder = ProofBuilder(operation_id="op-1", operator="user-1", scope="memory")
-    builder.record_content("重复的原文")
-    builder.record_content("重复的原文")
+    builder.record_content("重复的原文", location="l1_round")
+    builder.record_content("重复的原文", location="l1_round")
 
     proof = builder.build(affected_memories=1)
     assert len(proof.content_digests) == 1
@@ -168,7 +172,7 @@ def test_duplicate_content_is_recorded_once() -> None:
 def test_empty_content_is_not_recorded() -> None:
     """空内容没有可证明的对象，不记散列。"""
     builder = ProofBuilder(operation_id="op-1", operator="user-1", scope="memory")
-    builder.record_content("")
+    builder.record_content("", location="l1_round")
 
     proof = builder.build(affected_memories=0)
     assert proof.content_digests == ()
@@ -255,7 +259,7 @@ def test_erasing_produces_a_proof_a_third_party_can_verify() -> None:
     assert proof is not None, "擦除必须产出证明"
 
     # 第三方视角：只有证明 + 原文，用标准库重算。
-    digest = proof.content_digests[0]
+    digest = proof.content_digests[0]["digest"]
     salt_hex, expected = digest.split(":")
     recomputed = hmac.new(bytes.fromhex(salt_hex), original.encode(), sha256).hexdigest()
     assert recomputed == expected
@@ -324,3 +328,83 @@ def test_the_proof_and_the_tier_agree_on_the_residual_locations() -> None:
 
     for location in tier.residual_locations:
         assert location in scanned, f"残留位置 {location} 没被扫过"
+
+
+def test_replaying_the_same_erase_still_returns_the_proof() -> None:
+    """幂等重放（同 operation_id 第二次调用）必须带回第一次的证明与档位。
+
+    重放拿到「已完成」却拿不到证明，等于告诉调用方「删干净了，但你没法
+    核验」——这正是 ADR-0020 复核发现的 B-1。
+    """
+    from thinkback.memory.schemas import DeleteMemoryRequest, DeleteScope
+
+    service, repository = _service()
+    _append(service, "round-1", "一条记忆")
+    memory = repository.active_memories("user-1", "thinkback")[0]
+    request = DeleteMemoryRequest(
+        request_id="req-erase",
+        user_id="user-1",
+        scope=DeleteScope.MEMORY,
+        operation_id="op-erase",
+        memory_id=memory.memory_id,
+    )
+
+    first = service.erase(request)
+    assert first.erase_proof is not None
+    assert first.erase_tier is not None
+
+    second = service.erase(request)
+
+    assert second.status == "completed"
+    assert second.erase_proof is not None, "幂等重放丢了证明"
+    assert second.erase_tier is not None, "幂等重放丢了档位"
+    assert second.erase_proof.content_digests == first.erase_proof.content_digests
+
+
+def test_the_digest_covers_the_engine_side_fact_not_the_raw_dialogue() -> None:
+    """散列必须算**引擎侧存的那份事实**，第三方才核验得了。
+
+    向量库里存的是抽取后的事实（「用户负责 28nm 工艺」），不是原始对话
+    （「我负责 28nm 逻辑工艺的整合」）。第三方手里拿到的、要在向量库里比对
+    的，是前者。散列若算原文，核验时对不上（ADR-0020 复核 B-3）。
+    """
+    from thinkback.memory.schemas import DeleteMemoryRequest, DeleteScope
+
+    service, repository = _service()
+    _append(service, "round-1", "我负责 28nm 逻辑工艺的整合，主要做前道 CMP 段的优化")
+    memory = repository.active_memories("user-1", "thinkback")[0]
+    fact_text = memory.memory_text
+
+    response = service.erase(
+        DeleteMemoryRequest(
+            request_id="req-erase",
+            user_id="user-1",
+            scope=DeleteScope.MEMORY,
+            operation_id="op-erase",
+            memory_id=memory.memory_id,
+        )
+    )
+
+    proof = response.erase_proof
+    assert proof is not None
+
+    digests = [d["digest"] for d in proof.content_digests]
+    # 引擎侧那份事实的散列必须在里面。
+    assert any(
+        hmac.new(bytes.fromhex(d.split(":")[0]), fact_text.encode(), sha256).hexdigest()
+        == d.split(":")[1]
+        for d in digests
+    ), f"证明里没有引擎侧事实正文的散列（事实正文：{fact_text[:40]!r}）"
+
+    # 散列按位置分列：向量库那份与 L1 原文那份是**不同的内容、不同的散列**。
+    locations = {d["location"] for d in proof.content_digests}
+    assert "vector_store" in locations, "证明里没有向量库位置的散列"
+    assert "l1_round" in locations, "证明里没有 L1 轮次位置的散列"
+
+    # 第三方拿向量库里被删掉的内容（即事实正文）能验通 —— 这是 B-3 的正解。
+    vector_digests = [d["digest"] for d in proof.content_digests if d["location"] == "vector_store"]
+    assert any(
+        hmac.new(bytes.fromhex(d.split(":")[0]), fact_text.encode(), sha256).hexdigest()
+        == d.split(":")[1]
+        for d in vector_digests
+    ), "向量库位置的散列对不上事实正文 —— 第三方核验会失败"
