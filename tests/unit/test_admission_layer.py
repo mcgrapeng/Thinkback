@@ -1112,6 +1112,22 @@ def test_add_filtered_adds_the_whole_batch_once() -> None:
     assert context.filtered_out == 3
 
 
+def test_add_filtered_accumulates_over_existing_count() -> None:
+    """补计数是**累加**，不是覆盖 —— 覆盖会把逐条计数抹掉。
+
+    一次召回里可能既有「引擎带回来的被挡条目」（逐条 ``count_filtered``）
+    又有「引擎没带回来的」（批量补），覆盖式记账会让前者凭空消失。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.count_filtered()
+    context.add_filtered(2)
+
+    assert context.filtered_out == 3
+
+
 def test_add_filtered_never_subtracts_or_adds_zero() -> None:
     """0 与负数都是空操作 —— 负数会把计数**减掉**，把 ``refuse`` 抹成 ``no_memory``。"""
     context = AdmissionContext(
