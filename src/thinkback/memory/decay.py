@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from thinkback.domain.entities import memory_is_expired
 from thinkback.domain.slots import is_local_index_memory_id, memory_conflict_slot
 
 if TYPE_CHECKING:
@@ -137,6 +138,17 @@ class MemoryDecaySweeper:
             return False
         # 槽位保护：关键事实记忆由槽位系统治理
         if memory_conflict_slot(memory.memory_text) is not None:
+            return False
+        # **已到期的行不归 decay 管**（ADR-0010 的职责分离）。
+        #
+        # 保留期作业只查 ACTIVE 行（``list_expired_memories``）。decay 把一条
+        # 已到期的记忆置成 SUPPRESSED，它就永远不在保留期作业的视野里 ——
+        # 数据无限期留存，而到期日明明已经过了。
+        #
+        # 到期记忆的正确定归宿是保留期作业：到期先不可达（这里也是不可达，
+        # 但不删数据），宽限期满后物理清理。decay 只管「没到期但长期没用」
+        # 的长尾。
+        if memory_is_expired(memory):
             return False
         # 足够老：**记下这条事实多久了**（recorded_at），不是「这条事实描述的
         # 事情发生在多久前」（valid_at）。

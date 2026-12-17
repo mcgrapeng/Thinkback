@@ -9064,8 +9064,16 @@ def test_review_required_type_is_rejected_without_approval_path() -> None:
         service.append(make_append(round_id="r-procedure", metadata={"memory_type": "procedure"}))
 
 
-def test_ttl_type_passes_expiration_to_engine() -> None:
-    """TTL 类型把过期日期交给引擎（Mem0 expiration_date），不自己实现过期。"""
+def test_ttl_type_keeps_expiry_in_metadata_not_in_the_engine() -> None:
+    """到期日落在 metadata 里，**不交给引擎**（ADR-0016 §4）。
+
+    保留期是治理语义：「到期先不可达、宽限期满后物理删除」由服务层与
+    保留期作业执行。委托给引擎等于把治理承诺外包 —— 各引擎 TTL 语义
+    完全不同（mem0 只 hide 不 delete、Hindsight 没有 per-memory TTL）。
+
+    顺带消掉一个语义不一致：mem0 的 TTL 判定是「到期日当天仍可见」，
+    Thinkback 是「当天结束即过期」。对外行为由更严的本地索引决定。
+    """
     backend = _CapturingAddBackend()
     service = MemoryService(
         repository=InMemoryMemoryRepository(), backend=backend, l3_write_mode="sync"
@@ -9074,10 +9082,13 @@ def test_ttl_type_passes_expiration_to_engine() -> None:
     service.append(make_append(round_id="r-state", metadata={"memory_type": "state"}))
 
     assert backend.add_calls
-    expiration = backend.add_calls[0]["expiration_date"]
-    assert expiration is not None
+    # 不再往引擎传到期日
+    assert backend.add_calls[0]["expiration_date"] is None
+    # 到期日随 metadata 落库 —— 那是 Thinkback 自己的账
+    expires_at = backend.add_calls[0]["metadata"].get("expires_at")
+    assert isinstance(expires_at, str) and expires_at
     # 默认 state 类型保留 90 天
-    assert expiration >= date.today().isoformat()
+    assert expires_at >= date.today().isoformat()
 
 
 def test_ttl_expiry_survives_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -9143,7 +9154,9 @@ def test_ttl_expiry_survives_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     retry_task = repository.get_task("memory-extract:r-ttl-retry")
     assert retry_task is not None
     assert retry_task.status is TaskStatus.COMPLETED
-    assert backend.add_calls[-1]["expiration_date"] == "2026-08-02"
+    # 到期日仍是首次写入时定的那个（ADR-0016 §4 之后它落在 metadata 里，
+    # 不再走引擎的 expiration_date 参数）。
+    assert backend.add_calls[-1]["metadata"].get("expires_at") == "2026-08-02"
 
 
 def test_rebuild_replay_does_not_extend_ttl(monkeypatch: pytest.MonkeyPatch) -> None:

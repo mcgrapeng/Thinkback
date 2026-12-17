@@ -469,8 +469,10 @@ class MemoryBackend(Protocol):
         ``infer=False`` 跳过 LLM 事实抽取：raw message 落地为一条记忆，
         适用于 LLM endpoint 不可用 / 故意退化的场景。
 
-        ``expiration_date``（YYYY-MM-DD）交给引擎做 TTL：过期记忆由 Mem0 在
-        检索时隐藏（show_expired=False），Thinkback 不自己实现过期。
+        ``expiration_date``（YYYY-MM-DD）是**旧端口遗留**：ADR-0016 §4 之后
+        Thinkback 自己执行过期（到期日落进 ``metadata["expires_at"]``，本地
+        索引挡掉过期事实，保留期作业做物理清理），服务层**不再传这个参数**。
+        保留它只为兼容既有后端与测试替身。
 
         ``prompt`` 是本次写入的抽取指令。引擎每次写入只能带一份指令，且是
         **覆盖**配置级默认值，所以全局默认与类型指令由 Thinkback 拼好再传

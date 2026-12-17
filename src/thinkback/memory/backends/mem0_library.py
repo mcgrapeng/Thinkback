@@ -310,7 +310,7 @@ class Mem0LibraryMemoryBackend:
         memory_scope_id: str,
         metadata: dict[str, Any] | None = None,
         infer: bool = True,
-        expiration_date: str | None = None,
+        expiration_date: str | None = None,  # noqa: ARG002 - 旧端口遗留，服务层不再传
         prompt: str | None = None,
     ) -> list[dict[str, Any]]:
         """向 Mem0 写入消息并返回事件摘要。
@@ -365,10 +365,14 @@ class Mem0LibraryMemoryBackend:
         """
         scoped_metadata = dict(metadata or {})
         scoped_metadata["memory_scope_id"] = memory_scope_id
-        # 过期交给引擎（Mem0 的 expiration_date）：过期记忆在检索时自动隐藏。
-        expiration_kwargs: dict[str, Any] = (
-            {"expiration_date": expiration_date} if expiration_date else {}
-        )
+        # **引擎侧 TTL 已停用**（ADR-0016 §4）：到期日由 Thinkback 自己管
+        # （``metadata["expires_at"]`` + 本地索引过滤 + 保留期作业）。
+        #
+        # 这里保留参数只为兼容旧端口调用方；服务层不再传值，传进来也不会
+        # 生效 —— 避免出现「引擎侧到期日与本地索引到期日不一致」这种两边
+        # 语义不同的隐患（mem0 是「到期日当天仍可见」，Thinkback 是
+        # 「当天结束即过期」）。
+        expiration_kwargs: dict[str, Any] = {}
         # 抽取指令：调用方给的是「全局默认 + 类型指令」拼好的版本（ADR-0014）。
         # 没给就退回全局默认 —— 配置级默认是空的，不能让写入裸奔。
         #

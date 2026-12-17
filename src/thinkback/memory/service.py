@@ -644,7 +644,12 @@ class MemoryService:
 
     @staticmethod
     def _expiration_date(spec: MemoryTypeSpec) -> str | None:
-        """TTL 类型的过期日期（交给引擎执行过期）。"""
+        """TTL 类型的过期日期（Thinkback 自己执行过期，ADR-0016 §4）。
+
+        引擎侧不再有 TTL（端口不接受 ``expiration_date``）——到期日落在
+        ``metadata["expires_at"]``，由本地索引挡掉过期事实，保留期作业做
+        物理清理（ADR-0010 的三段）。
+        """
         if spec.retention != "ttl" or not spec.ttl_days:
             return None
         return (datetime.now(UTC) + timedelta(days=spec.ttl_days)).date().isoformat()
@@ -1917,13 +1922,10 @@ L2 更新 (缓存失效)
             memory_scope_id=memory_scope_id,
             source_refs=source_refs,
             request_metadata=write_metadata,
-            # 引擎侧的到期日同样沿用写入时定的那个：mem0 的 expiration_date
-            # 也是「这天之后失效」，重放重算等于给引擎侧也续命。
-            expiration_date=(
-                str(request_metadata.get("expires_at"))
-                if request_metadata.get("expires_at")
-                else self._expiration_date(type_spec)
-            ),
+            # **不往引擎传到期日**（ADR-0016 §4）：保留期由服务层管。到期日
+            # 已经随 ``request_metadata["expires_at"]`` 落进 metadata，那份是
+            # Thinkback 自己的账 —— 本地索引过滤、召回挡过期、保留期作业
+            # 物理清理都读它。
             extraction_prompt=extraction_prompt,
             allowed_roles=allowed_roles,
             prefetched_events=prefetched_events,
@@ -5397,7 +5399,6 @@ L2 更新 (缓存失效)
         user_id: str,
         memory_scope_id: str,
         l3_metadata: dict[str, Any],
-        expiration_date: str | None,
         add_log: Any,
     ) -> list[dict[str, Any]]:
         """自建抽取后逐条写入后端（``infer=False``）。
@@ -5431,7 +5432,6 @@ L2 更新 (缓存失效)
                 # 调用方已经抽好了事实，引擎不要再抽一遍
                 # （``CALLER_EXTRACTION`` 能力的语义）。
                 caller_extracted=True,
-                expiration_date=expiration_date,
             )
             events.extend(_write_event_to_index_dict(event) for event in written)
         add_log.bind(
@@ -5449,7 +5449,6 @@ L2 更新 (缓存失效)
         memory_scope_id: str,
         source_refs: list[dict[str, str]],
         request_metadata: dict[str, Any],
-        expiration_date: str | None = None,
         extraction_prompt: str | None = None,
         allowed_roles: set[str] | None = None,
         prefetched_events: list[dict[str, Any]] | None = None,
@@ -5561,7 +5560,6 @@ L2 更新 (缓存失效)
                 user_id=user_id,
                 memory_scope_id=memory_scope_id,
                 l3_metadata=l3_metadata,
-                expiration_date=expiration_date,
                 add_log=add_log,
             )
         else:
@@ -5573,7 +5571,6 @@ L2 更新 (缓存失效)
                     metadata=l3_metadata,
                     # ``mem0_infer_facts=False`` 的旧语义 = 调用方接管抽取。
                     caller_extracted=not self.mem0_infer_facts,
-                    expiration_date=expiration_date,
                     instructions=extraction_prompt,
                 )
             ]
@@ -5904,8 +5901,8 @@ L2 更新 (缓存失效)
         - ``expires_at``：按记忆类型 TTL 算出的到期时刻（None = 永不过期）；
         - ``recorded_at``：本地写下这条事实的时刻——「我们何时记下」。
 
-        后端 Mem0 会隐藏过期记忆，本地索引必须记同一份到期时间，否则过期
-        事实会从本地召回/列表回流。
+        这份到期时间是 Thinkback **自己的账**（ADR-0016 §4 之后不再委托给
+        引擎的 TTL）：本地索引据此挡掉过期事实，保留期作业据此做物理清理。
         """
         recorded_at = datetime.now(UTC)
         valid_at = self._parse_source_timestamp(l3_metadata.get("source_timestamp"))
@@ -5924,7 +5921,10 @@ L2 更新 (缓存失效)
         else:
             expiration = None
         if expiration:
-            # Mem0 的 expiration_date 是「这天之后失效」：按当天结束计。
+            # 到期日是「这天结束即过期」（比 mem0 严格一天 —— mem0 的 TTL
+            # 判定是 ``expiration_date < 今日``，到期日当天仍可见）。
+            # ADR-0016 §4 之后这份到期日**只由 Thinkback 自己管**：
+            # 本地索引挡过期、保留期作业按它做物理清理。
             expires_at = datetime.fromisoformat(expiration).replace(tzinfo=UTC) + timedelta(
                 hours=23, minutes=59, seconds=59, microseconds=999999
             )

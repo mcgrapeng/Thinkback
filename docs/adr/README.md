@@ -47,6 +47,7 @@
 | [0025](0025-revised-positioning-verifiable-not-compliance.md) | 定位修订（修订 0020 的商业化论证）：治理是准入条件不是采购项；「可证明」降为信任特征；锚点用 OWASP + GateMem 两个 | 卖点措辞要全面改（不用「合规」）；两个锚点比一个难讲；放弃「GateMem 第一」的话术 |
 | [0026](0026-processing-stopped-erase-state.md) | 擦除新增第五档 `processing_stopped`：「停止除存储外的处理」，这才是 PIPL 第 47 条要求的状态（第四档 `backup_expiry` 不是） | 破坏性契约变更；实现要求召回/摘要/实体/索引每条路径都尊重标记，漏一处即宣称失败；本条只定语义 |
 | [0027](0027-session-erase-misses-sibling-facts.md) | 按会话/按条擦除也必须删掉同源兄弟事实（同一轮抽取出的多条事实中没进 PG 索引的那些），否则 Milvus 向量与 mem0 history 里仍留明文 | 端口要加「按来源引用查引擎侧记录」能力；SESSION 擦除耗时变长；契约脚本要补同源兄弟断言；本条只定语义 |
+| [0028](0028-decay-must-not-block-retention-purge.md) | decay 跳过已到期的行：它抑制（SUPPRESSED）会让保留期作业再也看不到那条记录，数据无限期留存 | decay 候选集变小；已到期记忆在宽限期内状态仍是 ACTIVE（不可达靠过期过滤，不靠状态位） |
 
 ## 契约与存储
 

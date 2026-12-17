@@ -74,7 +74,9 @@ class MemoryTypeSpec:
         该类型的事实」的判定依据。
       conflict: 同槽位新事实是否覆盖旧事实（overwrite / append / none）。
       retention: 保留策略（forever / ttl）。
-      ttl_days: TTL 天数（retention=ttl 时生效，由 Mem0 expiration_date 承担）。
+      ttl_days: TTL 天数（retention=ttl 时生效，由 Thinkback 自己执行过期：
+        到期日落进 metadata["expires_at"]，本地索引挡掉过期事实，保留期
+        作业做物理清理 —— 引擎侧不再有 TTL，ADR-0016 §4）。
       classification: 该类型的敏感级别（语义由 domain/classification.py 统一执行）。
       review_required: 是否需要审批后才能写入。
       recall_budget: 该类型的 token 预算上限（None = 不单独限制）。
@@ -183,7 +185,7 @@ def default_registry() -> MemoryTypeRegistry:
                 retention="ttl",
                 ttl_days=90,
                 classification="personal",
-                description="会过期的状态（过期由 Mem0 expiration_date 承担）",
+                description="会过期的状态（过期由 Thinkback 自己执行：到期先不可达，宽限期满后物理删除）",
             ),
             "commitment": MemoryTypeSpec(
                 name="commitment",

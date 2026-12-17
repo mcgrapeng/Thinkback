@@ -109,7 +109,6 @@ class Mem0EngineAdapter:
         metadata: Mapping[str, Any] | None = None,
         instructions: str | None = None,
         caller_extracted: bool = False,
-        expiration_date: str | None = None,
     ) -> list[WriteEvent]:
         """写入并返回类型化的写入结果。
 
@@ -118,8 +117,13 @@ class Mem0EngineAdapter:
         声明了能力却在实现里忽略它，调用方抽好的事实会被引擎的 LLM 二次抽取，
         而二次抽取的结果不受 Thinkback 的归属校验保护。
 
-        ``expiration_date`` 透传给 mem0 作为 TTL 兜底（ADR-0010：保留期主机制
-        在服务层，引擎侧 TTL 只是兜底）。
+        **不再向 mem0 传 ``expiration_date``**（ADR-0016 §4）：到期日由服务层
+        自己管（``metadata["expires_at"]`` + 本地索引过滤 + 保留期作业）。
+
+        顺带消掉一个语义不一致：mem0 的 TTL 判定是
+        ``expiration_date < 今日``（**到期日当天仍可见**），Thinkback 的本地
+        索引是**到期日当天结束即过期**。两边差一天，对外行为由更严的本地
+        索引决定 —— 所以移除引擎 TTL 不改变对外行为。
         """
         events = self._backend.add(
             [dict(message) for message in messages],
@@ -128,7 +132,6 @@ class Mem0EngineAdapter:
             metadata=dict(metadata) if metadata is not None else None,
             infer=not caller_extracted,
             prompt=instructions,
-            expiration_date=expiration_date,
         )
         return [self._to_write_event(event) for event in events]
 
