@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3709,
+  "count": 3710,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -1349,6 +1349,7 @@
     "tests/unit/test_memory_api.py::test_memory_management_routes_list_get_update_and_hide_internal_fields",
     "tests/unit/test_memory_api.py::test_memory_management_update_missing_memory_returns_404",
     "tests/unit/test_memory_api.py::test_memory_routes_return_200_without_any_authentication_header",
+    "tests/unit/test_memory_api.py::test_recall_carries_requester_and_four_state_action",
     "tests/unit/test_memory_api.py::test_recall_uses_dedicated_worker_pool_when_write_pool_is_full",
     "tests/unit/test_memory_api.py::test_removed_intent_field_is_rejected",
     "tests/unit/test_memory_api.py::test_repository_timeout_returns_503_not_unhandled_500",
