@@ -351,11 +351,13 @@ class RecallMemoryRequest(BaseModel):
     「哪些记忆对这个人可见」。授权模型由调用方提供 —— Thinkback 不内置
     「医疗」「办公」这类领域规则（ADR-0022 §3）。
 
-    **不传 ``requester`` 时准入层不生效**：服务层按「未启用准入」处理，
-    召回结果不受可见性标签约束。这与 ADR-0022 §4 的「作用域缺失必须
-    fail-closed」**不是同一件事** —— 那是「调用方要求了作用域却没给」；
-    这里是「调用方根本没启用准入」。两者的区别要说清：前者是错误，
-    后者是显式的选择。
+    **装了准入层但不传 ``requester`` ⇒ fail-closed**：短路返回空 ``items`` +
+    ``suggested_action: refuse`` + ``degraded``（原因
+    ``admission_requester_missing``），且**不碰引擎** —— 没身份就拼不出过滤
+    条件，发一次查询就是越权召回。
+
+    这与「压根没装准入层」（部署方显式选择不启用，行为不变）是两件事：
+    装了就要求身份，不给就拒绝。
     """
 
     model_config = ConfigDict(extra="forbid")
