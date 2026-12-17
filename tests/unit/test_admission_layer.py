@@ -888,3 +888,108 @@ def test_rejection_carries_a_reason_without_any_content() -> None:
 
     assert result.reason == "visibility_not_granted"
     assert "bob" not in result.reason
+
+
+# ── 默认参数与异常文案的精确值 ──────────────────────────────────────────
+
+
+def test_audience_token_default_identifier_is_empty() -> None:
+    """``audience_token`` 的默认 identifier 是空串（不是别的占位）。
+
+    默认值写成别的值，``audience_token(AudienceKind.USER)`` 会产出
+    ``user:XXXX`` 而不是 ``user:`` —— 那是个谁也对不上的令牌。
+    """
+    assert audience_token(AudienceKind.USER) == "user:"
+    assert audience_token(AudienceKind.GROUP) == "group:"
+
+
+def test_access_grant_rejects_a_blank_group_id_with_the_exact_message() -> None:
+    """group 可见但组标识为空 ⇒ 报错（文案逐字钉死，运维要能搜到它）。"""
+    with pytest.raises(ValueError) as excinfo:
+        AccessGrant(visibility=Visibility.GROUP, group_id="  ")
+
+    assert str(excinfo.value) == "group visibility requires a non-empty group_id"
+
+
+def test_requester_rejects_an_empty_id_with_the_exact_message() -> None:
+    """空 requester_id ⇒ 报错（文案逐字钉死）。"""
+    with pytest.raises(ValueError) as excinfo:
+        Requester(requester_id="")
+
+    assert str(excinfo.value) == "requester_id must be non-empty"
+
+
+def test_failing_layer_has_a_default_error_message() -> None:
+    """``FailingAdmissionLayer()`` 不传异常时用固定文案（演练脚本要能认）。"""
+    with pytest.raises(RuntimeError) as excinfo:
+        FailingAdmissionLayer().admit(requester=Requester(requester_id="a"), candidates=[])
+
+    assert str(excinfo.value) == "admission layer unavailable"
+
+
+def test_redacting_layer_passes_through_fail_closed() -> None:
+    """装饰器要把 ``fail_closed=True`` 传出去（不能因为默认 False 就丢了）。
+
+    ``fail_closed`` 丢了，运维就看不出「判定崩了」——只会看到「全挡住了」。
+    """
+
+    class _FailingLayer:
+        def admit(self, *, requester, candidates):  # type: ignore[no-untyped-def]
+            return AdmissionResult(
+                admitted_ids=frozenset({"m1"}),
+                filtered_out=0,
+                reason="admission_unavailable:RuntimeError",
+                fail_closed=True,
+            )
+
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(_FailingLayer())  # type: ignore[arg-type]
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:alice", "acl_redact": "true"})],
+    )
+
+    assert result.fail_closed is True
+    assert result.reason == "admission_unavailable:RuntimeError"
+
+
+# ── acl_redact 的真值解析（共用一个函数）───────────────────────────────
+
+
+def test_is_redact_marked_accepts_the_three_truthy_spellings() -> None:
+    """``1`` / ``true`` / ``yes`` 都算标记（大小写与空白不影响）。"""
+    from thinkback.domain.admission import is_redact_marked
+
+    for spelling in ("1", "true", "yes", "TRUE", "Yes", " true "):
+        assert is_redact_marked({ACL_REDACT_KEY: spelling}) is True
+
+
+def test_is_redact_marked_rejects_falsy_and_missing() -> None:
+    """``0`` / ``false`` / ``no`` / 空串 / 没写这个键 ⇒ 未标记。"""
+    from thinkback.domain.admission import is_redact_marked
+
+    for spelling in ("0", "false", "no", ""):
+        assert is_redact_marked({ACL_REDACT_KEY: spelling}) is False
+    assert is_redact_marked({}) is False
+
+
+def test_single_candidate_id_is_part_of_the_contract() -> None:
+    """单条判定的占位 ID 是**契约**：自定义准入层据此认出「匿名单条判定」。
+
+    改了这个值，自定义层就认不出来了（而且改动无声）。
+    """
+    from thinkback.domain.admission import SINGLE_CANDIDATE_ID
+
+    seen: list[str] = []
+
+    class _RecordingLayer:
+        def admit(self, *, requester, candidates):  # type: ignore[no-untyped-def]
+            seen.extend(str(memory_id) for memory_id, _ in candidates)
+            return AdmissionResult(admitted_ids=frozenset(), filtered_out=len(candidates))
+
+    context = AdmissionContext(requester=Requester(requester_id="alice"), layer=_RecordingLayer())  # type: ignore[arg-type]
+    context.admit_metadata({"acl_audience": "user:alice"})
+
+    assert seen == [SINGLE_CANDIDATE_ID]
+    assert SINGLE_CANDIDATE_ID == "__single__"

@@ -116,6 +116,30 @@ ACL_VISIBILITY_KEY = "acl_visibility"
 ACL_REDACT_KEY = "acl_redact"
 
 
+#: 真值语义的三种写法（``acl_redact`` 的值）。YAML / JSON / 表单里都见过。
+_TRUTHY = frozenset({"1", "true", "yes"})
+
+#: ``admit_metadata`` 给单条候选的**固定占位 ID**。
+#:
+#: 单条判定的候选没有自然 ID（标识就是 metadata 本身），所以给一个占位。
+#: 它是**契约的一部分**：自定义准入层可以据此认出「这是一次匿名单条判定」
+#: ——而不是某条真实记忆。
+SINGLE_CANDIDATE_ID = "__single__"
+
+
+def is_redact_marked(metadata: Mapping[str, str]) -> bool:
+    """这条记忆是否标了「可见但明细受限」（``acl_redact``）。
+
+    取值按**真值语义**解析（``1`` / ``true`` / ``yes``）：调用方在 YAML /
+    JSON / 表单里写字符串布尔时遇到过大小写与首尾空白，那不该变成「标记
+    没生效」。没写这个键 ⇒ 未标记（不是「标记为假」）。
+    """
+    raw = metadata.get(ACL_REDACT_KEY)
+    if not raw:
+        return False
+    return str(raw).strip().lower() in _TRUTHY
+
+
 def narrowest_audience(audiences: Iterable[str]) -> str:
     """多个受众里**能同时看到全部内容**的那个（交集）。
 
@@ -239,7 +263,9 @@ class Requester:
         """
         tokens = [audience_token(AudienceKind.USER, self.requester_id)]
         tokens.extend(audience_token(AudienceKind.GROUP, group) for group in sorted(self.group_ids))
-        tokens.append(audience_token(AudienceKind.PUBLIC, ""))
+        # PUBLIC 的 identifier 不参与令牌（audience_token 直接返回
+        # "public"）—— 走默认值，别再传一个无用的空串字面量。
+        tokens.append(audience_token(AudienceKind.PUBLIC))
         return tuple(tokens)
 
 
@@ -384,7 +410,9 @@ class DefaultAdmissionLayer:
         allowed: frozenset[str],
         metadata: Mapping[str, str],
     ) -> bool:
-        audience = metadata.get(ACL_AUDIENCE_KEY, "")
+        # 不写默认值：`""` 与 `None` 在这里都走同一条「没有令牌 ⇒ 挡住」
+        # 分支，默认值是不可观测的（写出来只会多一个等价变异体）。
+        audience = metadata.get(ACL_AUDIENCE_KEY)
         if not audience:
             # 没有令牌 = 没打标 ⇒ 挡住（fail-closed）
             return False
@@ -459,8 +487,7 @@ class RedactingAdmissionLayer:
         partial = frozenset(
             memory_id
             for memory_id, metadata in candidates
-            if memory_id in result.admitted_ids
-            and str(metadata.get(ACL_REDACT_KEY, "")).strip().lower() in {"1", "true", "yes"}
+            if memory_id in result.admitted_ids and is_redact_marked(metadata)
         )
         if not partial:
             return result
@@ -527,7 +554,7 @@ class AdmissionContext:
         用于 L1/L2 这类**没有独立标识**的条目：它们的「标识」就是
         metadata 本身。
         """
-        candidate = ("__single__", dict(metadata or {}))
+        candidate = (SINGLE_CANDIDATE_ID, dict(metadata or {}))
         result = self.admit([candidate])
         if not result.admitted_ids:
             self.filtered_out += 1

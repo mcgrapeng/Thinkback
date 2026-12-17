@@ -30,6 +30,7 @@ from thinkback.domain.admission import (
     AdmissionFilter,
     AdmissionLayer,
     SuggestedAction,
+    is_redact_marked,
 )
 from thinkback.domain.attribution import resolve_attribution, verify_grounding
 from thinkback.domain.classification import (
@@ -2325,9 +2326,9 @@ L2 更新 (缓存失效)
             # 标记留在召回项的 metadata 里 —— 正文照给（调用方据此写
             # 高层摘要），但整体动作建议变成 ``answer_redacted``，
             # 调用方就知道**不要**把明细原样说出去。
-            redact = admission is not None and str(
-                item.metadata.get(ACL_REDACT_KEY, "") or ""
-            ).strip().lower() in {"1", "true", "yes"}
+            # 判定口径与服务层其它入口共用同一个函数（``is_redact_marked``）
+            # —— 自己再写一遍真值解析，迟早在某处漏掉一个写法。
+            redact = admission is not None and is_redact_marked(item.metadata)
             # 过期事实不进上下文：后端会隐藏它，本地索引也必须挡住它。
             if memory_is_expired(indexed_memory):
                 continue
