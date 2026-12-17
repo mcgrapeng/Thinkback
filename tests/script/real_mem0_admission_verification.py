@@ -182,6 +182,69 @@ async def main() -> int:
             "私密" not in intruder_response.model_dump_json(),
             "响应里出现了私密内容",
         )
+
+        # ── 不带 requester ⇒ fail-closed（不碰引擎）────────────────────
+        anonymous_response = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"青鸟计划{run_id}",
+            )
+        )
+        check(
+            "没带 requester 时一律拒绝（fail-closed）",
+            not anonymous_response.items,
+            f"实际返回了 {len(anonymous_response.items)} 条",
+        )
+        check(
+            "没带 requester 时动作建议是 refuse",
+            str(anonymous_response.suggested_action) == "refuse",
+            f"实际 {anonymous_response.suggested_action}",
+        )
+
+        # ── 槽位回填路径也不泄漏（不经引擎的那条路）──────────────────
+        # 「我的猫叫什么」命中 pet_name:cat 槽位 ⇒ 走本地精确回填，
+        # 那条路径**不查引擎**，引擎侧的过滤条件救不了它。
+        slot_round_id = f"round-{run_id}-slot"
+        service.append(
+            AppendMemoryRequest(
+                request_id=f"req-{run_id}-slot",
+                user_id=user_id,
+                session_id=session_id,
+                round_id=slot_round_id,
+                messages=[
+                    MemoryMessage(
+                        message_id=f"m-{run_id}-slot",
+                        role=MessageRole.USER,
+                        content=f"用户的猫叫 ZedSecret{run_id}",
+                        timestamp="2026-12-17T10:00:00Z",
+                    )
+                ],
+                source_timestamp="2026-12-17T10:00:00Z",
+                access_grant=AccessGrant(Visibility.PRIVATE, owner_id=user_id),
+            )
+        )
+        slot_intruder = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query="我的猫叫什么",
+                requester=Requester(requester_id=f"other-{run_id}"),
+            )
+        )
+        slot_leaked = [
+            text for text in (item.content for item in slot_intruder.items) if "ZedSecret" in text
+        ]
+        check(
+            "槽位回填路径不泄漏私密内容",
+            not slot_leaked,
+            f"泄漏了 {slot_leaked}",
+        )
+        check(
+            "槽位回填路径的正文不含私密值",
+            f"ZedSecret{run_id}" not in slot_intruder.model_dump_json(),
+            "响应里出现了私密值",
+        )
     finally:
         repository.close()
 
