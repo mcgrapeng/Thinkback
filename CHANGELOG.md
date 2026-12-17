@@ -32,6 +32,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **槽位回填绕过准入（P0，真实泄漏）**：`domain/admission.py` 与
+  `memory/service.py` —— `_backfill_matching_slot_memories` 从本地索引直接追加
+  L3 内容，不经引擎、不做准入判定，于是 private 记忆被原文回填给越权请求者，
+  且 `suggested_action` 错报 `answer`。现在回填候选同样用本地索引的受众标签判定。
+- **生产接线从未安装准入层（P0，fail-open）**：`api/dependencies.py` 构造
+  MemoryService 时没传 `admission_layer`，`requester` 在生产上是装饰字段。
+  新增配置项 `memory_admission_enabled`（默认关：存量数据没有受众标签，打开会
+  看起来像「记忆全丢了」），打开时装上 `DefaultAdmissionLayer`。
+- **「没传 requester」改为 fail-closed**：已声明按身份过滤的部署，不传身份就放行
+  等于给了一条绕过准入的旁路。现在短路返回空 items + refuse + degraded，
+  且**不碰引擎**（没身份拼不出过滤条件，发查询就是一次越权召回）。
 - **列表键盘导航按错行**（P0）：导航以 DOM 焦点为准，不再信任 `selectedIndex`。
   旧实现只在 `move()` 里更新 state，Tab 进列表或鼠标点某行都不经过 `move()`，
   state 与真实焦点脱钩 —— 焦点在第 6 行按 `j` 会落到第 1 行，焦点在第 9 行的
@@ -84,6 +95,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **中文文案标点混用**：41 处半角标点与汉字相邻，统一为全角，并加
   `chinese-punctuation.test.ts` 锁住约定。
 - **分段淡入的最长延迟 650ms**：最后一个区块要等 1.29s 才出现，压缩到 280ms。
+
+### Added
+
+- **gRPC 响应契约补四态与计数**：请求方向接了 `requester`，响应方向却没接 ——
+  gRPC 客户端看不到四态语义。`proto` 补 `suggested_action` / `filtered_out`。
+- **`answer_redacted` 从不可达变为可达**（ADR-0023）：默认准入层只有可见 / 不可见
+  两分，必然产生不了这一态。新增 `AccessGrant.redact` 与 `acl_redact` 标记 ——
+  写入方说「这条能给高层摘要，明细受限」。
+- **召回准入层进变异审计范围**（`domain/admission.py`）：此前该模块零变异体，
+  「无新增存活」对它是空的 —— 那不是覆盖证据。受众令牌的比较方向反了、
+  fail-closed 分支写成放行、无标签当成公开，每一条都是真实越权。
 
 ### Changed
 
