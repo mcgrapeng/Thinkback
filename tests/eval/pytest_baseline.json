@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3685,
+  "count": 3686,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -2472,6 +2472,7 @@
     "tests/unit/test_recall_admission_e2e.py::test_filtered_out_is_zero_when_nothing_was_blocked",
     "tests/unit/test_recall_admission_e2e.py::test_group_memory_is_visible_to_group_members_only",
     "tests/unit/test_recall_admission_e2e.py::test_grpc_append_contract_carries_the_access_grant",
+    "tests/unit/test_recall_admission_e2e.py::test_grpc_append_contract_carries_the_owner_id_for_a_private_grant",
     "tests/unit/test_recall_admission_e2e.py::test_grpc_append_contract_rejects_an_unknown_visibility",
     "tests/unit/test_recall_admission_e2e.py::test_l2_summary_also_passes_the_admission_check",
     "tests/unit/test_recall_admission_e2e.py::test_l2_summary_with_an_unlabeled_round_is_not_visible_to_anyone",
