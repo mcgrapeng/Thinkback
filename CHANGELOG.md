@@ -5,6 +5,79 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] - 2026-12-17
+
+### Fixed
+
+- **混合标签下 L2 摘要泄漏未打标轮次（P0，真实泄漏）**：`narrowest_audience` 用
+  `{a for a in audiences if a}` 把空串受众过滤掉了 —— 等于「未打标的那一轮不参与
+  求交」。于是 `narrowest_audience(['public', ''])` 返回 `'public'`，未打标内容通过
+  摘要流给所有人。这正是 ADR-0022 §4 引的 OpenViking `bypass_acl=True` 聚合泄漏。
+  空串在其它地方都意味着「谁都看不到」（fail-closed），聚合时必须一致：任何一个
+  空受众直接把整个交集压成空串。
+- **外部写入契约打不了可见性标签（P0，功能按文档不可用）**：`AppendEventRequest`
+  （HTTP `/v2/memory/events`、gRPC `AppendEvent`、MCP `append_memory`）没有
+  `access_grant`，而 `service.append` 会剔除 metadata 里的 `acl_*` 键。于是准入
+  一旦开启，经任何公开契约写入的记忆都是未打标 ⇒ 对所有人不可见。而
+  `docs/API.md` 与 `docs/GRPC.md` 当时写着「写入侧可以打标」—— 与实现相反。
+  补上 `AppendEventRequest.access_grant`、proto 的 `optional AccessGrant
+  access_grant = 9`、gRPC 转换器与 MCP `append_memory` 的 `access_grant` 参数；
+  非法 `visibility` 直接报错，不静默落成默认可见性。
+- **MCP 召回拿不到请求者身份（P0）**：`recall_memories` 的参数表里没有 `requester`，
+  准入层一启用每次召回都 fail-closed，MCP 这条接入面永远读不到记忆。补
+  `requester` 参数（dict → `Requester`，`group_ids` 转 `frozenset`）。
+- **`answer_redacted` 只在 L3 生效（P0）**：同一条标了 `redact` 的记忆走 L1、L2、
+  槽位回填仍返回 `answer` + 明文。三条路径补齐 `acl_redacted` 标记与
+  `mark_partial`：L1 读 `entry.request_metadata`；槽位回填读本地索引行的
+  metadata；L2 新增 `SummaryEntry.acl_redact` / `CurrentSummaryRecord.acl_redact`，
+  聚合口径是「任意一轮 redact ⇒ 整份摘要 redact」，配迁移 `20261217_0018`。
+- **越权召回被报成 `no_memory`（P0）**：准入条件拼进引擎查询（ADR-0022 §2 要求
+  过滤在 ANN 前），被挡条目根本不返回服务层，服务层无从计数，于是「存在且被拒」
+  被说成「我没有」。补一次本地索引探测（只计数不返回内容，相关性与槽位回填同
+  口径），经 `add_filtered` 一次性补计数；能力位缺失时不探测（否则与逐条计数
+  双计），并对账扣除循环已计过的条数。
+- **MCP 写入路径的 `AccessGrant` 字符串炸掉（P0）**：MCP 参数是 dict，
+  `AccessGrant(**dict)` 里的 `visibility` 是字符串而不是 `Visibility` 枚举 ——
+  `as_metadata()` 的 `.value` 在写入路径上抛 `AttributeError`
+  （`'str' object has no attribute 'value'`）。HTTP 请求体经 Pydantic 校验时会转成
+  枚举，所以只有 MCP 这条路中招。在 `__post_init__` 里统一归一：visibility 字符串
+  （含大小写/空白）、redact 字符串布尔；非法值直接报错。
+- **私有记忆的 `owner_id` 漏传（P1）**：变异审计报 `converters._to_access_grant` 的
+  `owner_id` 赋值有 2 个存活体 —— 原来的 gRPC 断言只覆盖了 group 场景，把
+  `owner_id` 改成 `None` 或删掉都拓不到回退。落掉 `owner_id` 会让受众令牌变成
+  `user:`，属主自己也拿不到自己的记忆（fail-closed 的误伤）。
+
+### Changed
+
+- **品牌视觉重做**：字标改用 Caveat Brush 400（手写笔刷），界面拉丁文字改用
+  transitional serif（Fraunces），ID / 时间戳 / 代码保留 Geist Mono。Logo 保留
+  三角语义与节点坐标（源 `6,6` / `18,6`，汇聚 `12,18`），但形态重做为**折叠色带
+  三角**：一条连续色带绕三角一圈，边向外弓、转角圆角，环路起点与终点都落在右边
+  那条边上 —— 那里带宽收到 42%、色调从最暗一档翻回最浅一档，这一翻就是丝带
+  翻面。带宽 3.8 → 2.4、节点半径 2.8/3.5 → 1.7/2.1（细带 + 小节点，让丝带本身
+  成为主体）。汇聚节点用 `evenodd` 圆环挖孔，不把 logo 所在底色硬编进去。
+- **色带按主题分档**：图形要过 WCAG 1.4.11 的 3:1。亮色侧栏要求色标 Y ≤ 0.263，
+  暗色侧栏要求 Y ≥ 0.117 —— 单值同时满足两头只剩 1.47:1 的窗口，渐变幅度被压到
+  看不见。这与 `--brand-ink` 按主题取档是同一条理由。亮色档最弱 3.12:1、跨度
+  3.17:1；暗色档最弱 3.24:1、跨度 4.26:1；静态资源坐在 navy 上用第三套
+  （最弱 3.19:1、跨度 3.74:1）。全部色标同色相 220、饱和度 64%。
+
+### Added
+
+- **准入层的变异覆盖补齐**：`domain/admission.py` 此前一个变异体都没有，所以
+  「mutation-audit 无新增存活」对它是空的 —— 那不是覆盖证据。受众令牌的比较方向
+  反了、fail-closed 分支写成放行、无标签当成公开，每一条都是真实越权。进范围后
+  37 个存活变异体全部杀死（ADR-0029）。
+- **准入层端到端契约测试**（426 行）：HTTP / gRPC / MCP 三条写入路径的
+  `access_grant` 契约、混合标签的 L2 摘要不泄漏（含「两轮真进了 journal」的前置
+  断言）、`private` 的 `owner_id` 透传、`add_filtered` 累计计数。
+- **真实栈准入验证脚本**（159 行）：三轮独立审核，每轮逐条修完 P0 再跑真实栈
+  （10/10 → 14/14 → 20/20）。第一版测试用错了 scope 导致空跑，被变异验证抓出来。
+- **外部契约的请求者身份与四态动作文档**：`docs/MCP.md`、`docs/GRPC.md`、
+  `docs/SDK.md` 补 `requester` 参数与四态动作（`answer` / `no_memory` /
+  `filtered_out` / `answer_redacted`）的说明；`docs/schemas.py` 的 docstring 漂移
+  修正（此前漏写「没传 requester 是 fail-closed」）。
+
 ## [0.1.7] - 2026-12-17
 
 ### Added
