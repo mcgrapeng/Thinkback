@@ -179,16 +179,17 @@ def test_engine_filter_covers_every_allowed_audience() -> None:
 
 
 def test_no_requester_means_no_engine_filter() -> None:
-    """没启用准入时，引擎查询**不带**过滤条件。
+    """没带 requester 时，**引擎完全不被查询**。
 
-    带一个空过滤会让 mem0 走 ``_create_filter`` 产出空表达式 ——
-    语义可能与「不过滤」不同。
+    身份缺失时拼不出任何过滤条件，发一次「不带过滤条件」的查询 =
+    一次越权召回（引擎会把 top-k 名额浪费在所有人可见的记录上）。
+    所以这条路径在服务层就短路了，引擎一次都没被碰。
     """
     service, fake = _service(admission_layer=DefaultAdmissionLayer())
 
     _recall(service)
 
-    assert fake.searched[-1].get("filters") is None
+    assert fake.searched == []
 
 
 def test_engine_without_the_capability_bit_gets_no_filter() -> None:
@@ -364,8 +365,14 @@ def test_deny_all_layer_blocks_everything() -> None:
     assert response.suggested_action is SuggestedAction.REFUSE
 
 
-def test_no_requester_means_admission_is_not_applied() -> None:
-    """没启用准入时，private 记忆照常召回（那是调用方的显式选择）。"""
+def test_no_requester_is_fail_closed_not_admission_off() -> None:
+    """装了准入层却没带 requester ⇒ fail-closed（不给任何内容）。
+
+    **不能**当成「没启用准入」放行：装了准入层的部署已经声明
+    「这个服务按请求者身份过滤」，这时任何调用方只要不传 requester
+    就能拿到全部记忆 —— 那是一条绕过准入的旁路。ADR-0022 §4 要求
+    「作用域过滤不能是可选参数：缺失必须 fail-closed」。
+    """
     service, _ = _service(admission_layer=DefaultAdmissionLayer())
     _write(
         service,
@@ -376,8 +383,10 @@ def test_no_requester_means_admission_is_not_applied() -> None:
 
     response = _recall(service)
 
-    assert any("青鸟计划" in item.content for item in response.items)
-    assert response.filtered_out == 0
+    assert not any("青鸟计划" in item.content for item in response.items)
+    assert response.suggested_action is SuggestedAction.REFUSE
+    assert response.degraded is True
+    assert "admission_requester_missing" in response.degradation_reasons
 
 
 # ── 聚合产物同样过准入（ADR-0022 §4）──────────────────────────────────────
@@ -554,11 +563,16 @@ def test_a_request_with_an_empty_requester_id_is_rejected() -> None:
         )
 
 
-def test_a_request_without_a_requester_is_explicitly_not_admission() -> None:
-    """没传 requester ⇒ **没启用**准入（不是「作用域缺失」）。
+def test_a_request_without_a_requester_is_fail_closed() -> None:
+    """没传 requester ⇒ fail-closed（不是「没启用准入」）。
 
-    两者要分清：前者是调用方的显式选择，后者是错误。混淆两者会让
-    「没启用准入」看起来像「出了故障」。
+    **身份缺失**与**没启用准入**是两件事：
+
+    - 没启用准入：服务层根本没装准入层（显式安装的选择）。
+    - 身份缺失：装了准入层，调用方没证明自己是谁。
+
+    两者都不是「判定失败」，但**后果不同**：前者照常召回，后者一律
+    拒绝。混淆两者会让「忘传身份」看起来像「服务坏了」。
     """
     service, _ = _service(admission_layer=DefaultAdmissionLayer())
     _write(
@@ -570,7 +584,29 @@ def test_a_request_without_a_requester_is_explicitly_not_admission() -> None:
 
     response = _recall(service)
 
-    assert response.filtered_out == 0
+    assert response.items == []
+    assert response.suggested_action is SuggestedAction.REFUSE
+    assert "admission_requester_missing" in response.degradation_reasons
+
+
+def test_no_admission_layer_means_no_admission_at_all() -> None:
+    """**没装**准入层时，召回不受影响（既有行为，不是回归）。
+
+    没装准入层是**显式安装的选择** —— 那种部署不假装自己有隔离。
+    这条与上一条的区别：「装了但没传身份」是 fail-closed，
+    「压根没装」是压根没这回事。
+    """
+    service, _ = _service(admission_layer=None)
+    _write(
+        service,
+        round_id="round-no-layer",
+        content="青鸟计划的公开部分",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = _recall(service)
+
+    assert any("青鸟计划" in item.content for item in response.items)
     assert response.suggested_action is SuggestedAction.ANSWER
 
 
@@ -580,7 +616,7 @@ def test_a_round_without_an_audience_label_is_blocked_when_admission_is_on() -> 
     这条覆盖的是「升级前写入的历史轮次」—— 它们没有 ACL 标签。按
     「没打标 ⇒ 可见」处理会把它们全部放行，等于准入形同虚设。
 
-    反过来看：没启用准入时（没传 requester），它们照常可见 ——
+    反过来看：没装准入层时（压根没这回事），它们照常可见 ——
     那是既有行为，不是回归。
     """
     service, _ = _service(admission_layer=DefaultAdmissionLayer())
@@ -590,6 +626,127 @@ def test_a_round_without_an_audience_label_is_blocked_when_admission_is_on() -> 
     blocked = _recall(service, requester=Requester(requester_id="alice"))
     assert not any("历史轮次" in item.content for item in blocked.items)
 
-    # 没启用准入时照常可见
-    visible = _recall(service)
+    # 没装准入层时照常可见
+    no_layer, _ = _service(admission_layer=None)
+    _write(no_layer, round_id="round-legacy-2", content="历史轮次的内容")
+    visible = _recall(no_layer)
     assert any("历史轮次" in item.content for item in visible.items)
+
+
+# ── 本地槽位回填也过准入（ADR-0022 §2）──────────────────────────────────
+#
+# 这条路径**不经过引擎**：它从本地索引直接取内容。引擎侧的过滤条件在
+# 这里完全不起作用 —— 漏掉判定就是一条绕过准入的旁路。
+#
+# 复现（修复前）：private 记忆被原文回填给越权请求者，
+# ``suggested_action`` 错报 ``answer``。
+
+
+def test_slot_backfill_does_not_leak_private_content() -> None:
+    """槽位回填**不返回**越权内容（ADR-0022 §2）。
+
+    「我的猫叫什么」命中 ``pet_name:cat`` 槽位 ⇒ 走本地精确回填路径。
+    这条路径不查引擎，所以引擎的过滤条件救不了它。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-cat",
+        content="用户的猫叫 ZedSecretAlias",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-1",
+            query="我的猫叫什么",
+            requester=Requester(requester_id="attacker"),
+        )
+    )
+
+    assert not any("ZedSecretAlias" in item.content for item in response.items)
+    assert response.suggested_action is SuggestedAction.REFUSE
+
+
+def test_slot_backfill_still_serves_the_owner() -> None:
+    """属主自己问，同一条槽位回填**照常给出**（防回归成「一律不给」）。
+
+    准入是为了挡住越权者，不是为了让属主也拿不到自己的记忆。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-cat-owner",
+        content="用户的猫叫 ZedSecretAlias",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-1",
+            query="我的猫叫什么",
+            requester=Requester(requester_id="user-1"),
+        )
+    )
+
+    assert any("ZedSecretAlias" in item.content for item in response.items)
+    assert response.suggested_action is SuggestedAction.ANSWER
+
+
+# ── answer_redacted 可触发（ADR-0023 §验证）────────────────────────────
+
+
+def test_answer_redacted_is_reachable() -> None:
+    """``answer_redacted`` 不是摆设 —— 它有触发路径。
+
+    写入方用 ``AccessGrant(redact=True)`` 说「这条能给高层摘要，明细受限」。
+    准入层判定可见 ⇒ 内容给出去，但动作建议降为 ``answer_redacted``，
+    调用方就知道**不要**把明细原样说出去。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-redacted",
+        content="青鸟计划的预算是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1", redact=True),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-1",
+            query="青鸟计划",
+            requester=Requester(requester_id="user-1"),
+        )
+    )
+
+    assert any("青鸟计划" in item.content for item in response.items)
+    assert response.suggested_action is SuggestedAction.ANSWER_REDACTED
+
+
+def test_answer_redacted_does_not_leak_to_an_unauthorized_requester() -> None:
+    """``answer_redacted`` 不改变可见性：越权者照样看不到。
+
+    装饰器只把「可见」降级为「部分可见」，不把「不可见」变成可见。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-redacted-private",
+        content="青鸟计划的预算是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1", redact=True),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-1",
+            query="青鸟计划",
+            requester=Requester(requester_id="attacker"),
+        )
+    )
+
+    assert not any("4200" in item.content for item in response.items)
+    assert response.suggested_action is SuggestedAction.REFUSE

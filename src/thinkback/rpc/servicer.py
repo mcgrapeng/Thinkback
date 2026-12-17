@@ -176,6 +176,10 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
                 degraded=resp.degraded,
                 degradation_reasons=resp.degradation_reasons,
                 items=items,
+                # 四态动作语义与准入计数（ADR-0023）：gRPC 客户端也要能看到，
+                # 否则这条契约在 gRPC 面上等于不存在。
+                suggested_action=str(resp.suggested_action),
+                filtered_out=resp.filtered_out,
             )
         except Exception as exc:
             logger.bind(rpc="Recall", error=str(exc)).warning("grpc recall failed")

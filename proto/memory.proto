@@ -160,6 +160,12 @@ message RecallResponse {
   bool degraded = 2;
   repeated string degradation_reasons = 3;
   repeated MemoryItem items = 4;
+  // 建议的作答动作（ADR-0023）：answer / answer_redacted / refuse / no_memory。
+  // 字符串而不是枚举：它不是服务端判定的结果，是**给调用方的建议**，
+  // 枚举会把建议读成裁决。
+  string suggested_action = 5;
+  // 因准入被挡掉的条数（只含条数，不含内容）。
+  int32 filtered_out = 6;
 }
 
 message DeleteRequest {

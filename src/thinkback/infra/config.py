@@ -123,6 +123,19 @@ class Settings(BaseSettings):
     # 适用场景：embedding-only endpoint、LLM 暂不可用、生产灰度观察。
     memory_infer_facts: bool = True
 
+    # ── 召回准入（ADR-0022）────────────────────────────────────────────
+    #
+    # 开启后，服务层装上默认准入层：请求带 ``requester`` 时，可见性按
+    # 写入时落的受众标签判定；不带的请求**一律拒绝**（fail-closed）。
+    #
+    # 为什么默认关闭而不是默认开：
+    # - 开启后，**没有受众标签的历史数据一律不可见**（fail-closed）。
+    #   存量库直接打开会看起来像「记忆全丢了」。
+    # - 开启后，一次召回会变成 N 次引擎查询（N = 请求者受众数）。
+    #
+    # 所以默认关，由接入方在确认数据已带标签后显式打开。
+    memory_admission_enabled: bool = False
+
     # ── 写入调度 ──────────────────────────────────────────────────────
     memory_l3_write_mode: Literal["sync", "async"] = "async"
     memory_l3_executor_workers: int = 16
