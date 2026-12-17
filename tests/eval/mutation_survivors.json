@@ -371,7 +371,8 @@
     "thinkback.rpc.ratelimit.xǁGrpcRateLimiterǁ__init____mutmut_2": "等价变异（死赋值）：`self.rate_limit_per_minute` 从来没被读过 —— 只用构造参数建桶，这个属性只是把参数又存了一份。",
     "thinkback.rpc.ratelimit.xǁGrpcRateLimiterǁ__init____mutmut_3": "等价变异（死赋值）：`self.burst` 从来没被读过 —— 只用构造参数建桶，这个属性只是把参数又存了一份。",
     "thinkback.memory.l2_refresh.xǁL2BackgroundRefresherǁ__init____mutmut_6": "等价变异：只改 ValueError 的消息文本（前后加 XX），不改变「refresh_interval_rounds < 1 就抛错」的行为。",
-    "thinkback.memory.l2_refresh.xǁL2BackgroundRefresherǁdrain__mutmut_19": "等价变异：把 remaining 的类型标注初值从 None 改成 \"\"。下一行 remaining = max(0.0, ...) 无条件覆盖它，初值不可观察。"
+    "thinkback.memory.l2_refresh.xǁL2BackgroundRefresherǁdrain__mutmut_19": "等价变异：把 remaining 的类型标注初值从 None 改成 \"\"。下一行 remaining = max(0.0, ...) 无条件覆盖它，初值不可观察。",
+    "thinkback.domain.admission.xǁAdmissionContextǁadd_filtered__mutmut_1": "等价变异：`count > 0` 改成 `count >= 0` —— count 为 0 时走进去执行 `filtered_out += 0`，结果与不进去完全一致；负数仍被挡住（不小于 0 的只有 0）。"
   },
   "accepted_no_tests": {},
   "accepted_timeouts": {},
