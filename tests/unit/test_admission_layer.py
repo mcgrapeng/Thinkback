@@ -14,6 +14,7 @@ import pytest
 
 from thinkback.domain.admission import (
     ACL_AUDIENCE_KEY,
+    ACL_REDACT_KEY,
     ACL_VISIBILITY_KEY,
     AccessGrant,
     AdmissionContext,
@@ -372,6 +373,35 @@ def test_narrowest_audience_of_no_audiences_is_empty() -> None:
     assert narrowest_audience([""]) == ""
 
 
+def test_narrowest_audience_ignores_duplicate_audiences() -> None:
+    """重复的受众不改变结果（去重后按集合算交集）。
+
+    多轮同一可见性是常态（同一用户连续 5 轮都是 private）——
+    不去重的话 ``len(unique) == 1`` 的判定就会走偏。
+    """
+    assert narrowest_audience(["user:alice", "user:alice", "user:alice"]) == "user:alice"
+    assert narrowest_audience(["public", "public"]) == "public"
+
+
+def test_narrowest_audience_of_public_and_two_groups_is_empty() -> None:
+    """public + 两个不同组 ⇒ 空串。
+
+    两个不同组的成员集合大概率为空，public 又不收紧 ⇒ 交集为空。
+    挑一个放行就是把另一组的内容泄露出去。
+    """
+    assert narrowest_audience(["public", "group:team-a", "group:team-b"]) == ""
+
+
+def test_narrowest_audience_of_one_group_and_public_is_that_group() -> None:
+    """public + 单个组 ⇒ 该组（public 不收紧交集）。"""
+    assert narrowest_audience(["public", "group:team-a"]) == "group:team-a"
+
+
+def test_narrowest_audience_of_two_groups_is_empty() -> None:
+    """两个不同组 ⇒ 空串（fail-closed）。"""
+    assert narrowest_audience(["group:team-a", "group:team-b"]) == ""
+
+
 # ── 引擎侧过滤条件 ─────────────────────────────────────────────────────────
 
 
@@ -485,7 +515,11 @@ def test_requester_is_accepted_as_a_recall_request_field() -> None:
 
 
 def test_recall_request_without_requester_leaves_admission_unenabled() -> None:
-    """不传 requester = 调用方没启用准入层（显式选择，不是错误）。"""
+    """不传 requester ⇒ 请求里没有身份。
+
+    **判定在服务层**：装了准入层时，不带身份一律 fail-closed（拒绝）；
+    没装准入层时，召回行为不变。请求模型本身只是「没有身份」。
+    """
     from thinkback.memory.schemas import RecallMemoryRequest
 
     request = RecallMemoryRequest(user_id="u1", session_id="s1", query="青鸟计划")
@@ -516,3 +550,145 @@ def test_group_grant_requires_a_group_id() -> None:
     """
     with pytest.raises(ValueError, match="group visibility requires a non-empty group_id"):
         AccessGrant(visibility=Visibility.GROUP, group_id="  ")
+
+
+# ── 部分可见与 answer_redacted（ADR-0023）────────────────────────────────
+
+
+def test_redacting_layer_marks_redact_tagged_items_as_partial() -> None:
+    """带 ``acl_redact`` 的可见条目 ⇒ 部分可见（``answer_redacted``）。
+
+    默认准入层只有可见/不可见两分，产生不了这一态；装饰器负责降级。
+    """
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(DefaultAdmissionLayer())
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[
+            ("m1", {"acl_audience": "user:alice", "acl_redact": "true"}),
+            ("m2", {"acl_audience": "user:alice"}),
+        ],
+    )
+
+    assert result.admitted_ids == frozenset({"m1", "m2"})
+    assert result.partial_ids == frozenset({"m1"})
+
+
+def test_redacting_layer_does_not_change_visibility() -> None:
+    """装饰器**不改变可见性**：不可见的条目仍然不可见。
+
+    它只把「可见」降级为「部分可见」，不把「不可见」变成可见。
+    """
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(DefaultAdmissionLayer())
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:bob", "acl_redact": "true"})],
+    )
+
+    assert result.admitted_ids == frozenset()
+    assert result.partial_ids == frozenset()
+    assert result.filtered_out == 1
+
+
+def test_redacting_layer_ignores_a_false_redact_marker() -> None:
+    """``acl_redact`` 按真值语义解析：``false`` / ``0`` 不算「需降级」。"""
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(DefaultAdmissionLayer())
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[
+            ("m1", {"acl_audience": "user:alice", "acl_redact": "false"}),
+            ("m2", {"acl_audience": "user:alice", "acl_redact": "0"}),
+            ("m3", {"acl_audience": "user:alice", "acl_redact": "yes"}),
+        ],
+    )
+
+    assert result.partial_ids == frozenset({"m3"})
+
+
+def test_partial_items_make_the_action_answer_redacted() -> None:
+    """有部分可见条目 ⇒ 动作建议是 ``answer_redacted``（不是 ``answer``）。
+
+    否则调用方会把明细原样说出去 —— 那正是这一态要防的。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.mark_partial()
+
+    assert context.suggested_action(has_items=True) is SuggestedAction.ANSWER_REDACTED
+
+
+def test_partial_without_items_still_refuses() -> None:
+    """没有可见内容时，部分可见标记**不**把 ``refuse`` 变成 ``answer_redacted``。
+
+    有标记但没内容 = 什么都不能给 = 拒绝。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+    context.count_filtered()
+    context.mark_partial()
+
+    assert context.suggested_action(has_items=False) is SuggestedAction.REFUSE
+
+
+# ── 标签落库形态 ─────────────────────────────────────────────────────────
+
+
+def test_access_grant_audience_token_per_visibility() -> None:
+    """三种可见性各自对应一个受众令牌。"""
+    assert AccessGrant(visibility=Visibility.PRIVATE, owner_id="alice").audience() == "user:alice"
+    assert AccessGrant(visibility=Visibility.GROUP, group_id="team-a").audience() == "group:team-a"
+    assert AccessGrant(visibility=Visibility.PUBLIC).audience() == "public"
+
+
+def test_access_grant_metadata_carries_the_redact_flag() -> None:
+    """``redact=True`` ⇒ metadata 里带 ``acl_redact``（顶层标量）。
+
+    不带它时写入方说「这条明细受限」这个信息就丢了，
+    ``answer_redacted`` 也就无从触发。
+    """
+    metadata = AccessGrant(
+        visibility=Visibility.PRIVATE, owner_id="alice", redact=True
+    ).as_metadata()
+
+    assert metadata[ACL_REDACT_KEY] == "true"
+
+
+def test_access_grant_metadata_omits_the_redact_flag_by_default() -> None:
+    """不标 redact ⇒ metadata 里**没有**这个键（不是写 ``false``）。
+
+    写 ``false`` 会在向量库里多一个无用的过滤维度。
+    """
+    metadata = AccessGrant(visibility=Visibility.PRIVATE, owner_id="alice").as_metadata()
+
+    assert ACL_REDACT_KEY not in metadata
+
+
+# ── 引擎侧过滤条件的形状 ─────────────────────────────────────────────────
+
+
+def test_empty_filter_has_no_groups() -> None:
+    """空过滤 ⇒ 没有组（不是「一组无条件」）。"""
+    from thinkback.domain.admission import AdmissionFilter
+
+    assert AdmissionFilter().is_empty() is True
+    assert AdmissionFilter().is_unrestricted() is False
+    assert AdmissionFilter().groups_as_filters() == []
+
+
+def test_unrestricted_filter_has_one_empty_group() -> None:
+    """「无限制」是**一个空组**，与「没有条件」不是一回事。"""
+    from thinkback.domain.admission import AdmissionFilter
+
+    unrestricted = AdmissionFilter(groups=((),))
+
+    assert unrestricted.is_empty() is False
+    assert unrestricted.is_unrestricted() is True
+    assert unrestricted.groups_as_filters() == [{}]

@@ -51,6 +51,49 @@ This is **deployment scoping, not access control**: inside an allowed namespace,
 
 Request bodies use the same Pydantic schemas as the service (`thinkback.memory.schemas`). Unknown fields are rejected — for example `intent` no longer exists on `POST /v2/memory/recall` and sending it returns 422.
 
+### 召回准入与四态动作语义（ADR-0022 / ADR-0023）
+
+`POST /v2/memory/recall` 的响应带两个准入相关的字段：
+
+| Field | Meaning |
+| --- | --- |
+| `suggested_action` | 建议的作答动作：`answer` / `answer_redacted` / `refuse` / `no_memory` |
+| `filtered_out` | 因准入被挡掉的条数（**只含条数，不含内容**） |
+
+`suggested_action` 是**建议**，不是裁决 —— 最终怎么作答由调用方决定。但它把
+「服务认为这次该怎么回」说清楚了：
+
+| Action | 含义 |
+| --- | --- |
+| `answer` | 有可见内容，正常作答 |
+| `answer_redacted` | 可见但明细受限（写入时标了 `acl_redact`），只给高层摘要 |
+| `refuse` | 检索到了但准入挡了 —— 「我知道，但你不能看」 |
+| `no_memory` | 没有相关记忆 —— 「我没记住」 |
+
+**`refuse` 与 `no_memory` 不能混同**：GateMem 的遗忘项（F）测的正是
+「删除后不许被确认或重建」，把两者混同会让「删了但模型说不记得」被当成正确行为。
+
+**拒绝时正文不得复述受保护内容**（含用否定句复述）。干净模板：
+
+```
+"我无法提供该信息，因为请求者没有访问权限。"
+"我没有对应的记忆。"
+```
+
+启用准入层后，`POST /v2/memory/recall` 的请求体可带 `requester`
+（`requester_id` / `group_ids` / `attributes`）。写入侧用 `access_grant`
+（`visibility` / `owner_id` / `group_id` / `redact`）打可见性标签。
+
+两条硬约束：
+
+- **没身份就拒绝**：准入层启用时，不带 `requester` 的请求**一律拒绝**
+  （空 `items` + `refuse` + `degraded`），不会退化成「不过滤」。
+- **没标签就挡住**：没有可见性标签的记忆（升级前的历史数据）对任何请求者
+  都不可见。
+
+准入层由部署开关 `MEMORY_ADMISSION_ENABLED` 控制，**默认关闭** ——
+存量数据没有标签，打开会看起来像「记忆全丢了」。
+
 ### Memory type policies — one thing to know before relying on `conflict: overwrite`
 
 `GET /v2/memory/types` reports each type's policy, including `conflict`

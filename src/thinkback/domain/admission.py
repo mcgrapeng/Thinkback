@@ -144,9 +144,11 @@ def narrowest_audience(audiences: Iterable[str]) -> str:
     # 有多个不同受众：只有当它们**指向同一个可见集合**时才能用单一
     # 受众表达。``public`` 与任何其它受众并存时，可见集合由最严的
     # 那个决定（public 不收紧，但也不放宽）。
+    #
+    # 注意：``unique`` 至少有 2 个元素，所以 ``non_public`` 至少有 1 个
+    # —— 「全是 public」的情形在上面 ``len(unique) == 1`` 就返回了。
+    # （这里没有「返回 public」的分支：那会是不可达代码。）
     non_public = unique - {"public"}
-    if not non_public:
-        return "public"
     if len(non_public) == 1:
         # 唯一那个非 public 受众就是交集（public 与它求交仍是它）。
         return next(iter(non_public))
