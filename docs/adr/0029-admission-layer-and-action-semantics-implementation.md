@@ -234,6 +234,22 @@ gRPC 客户端拿不到 `suggested_action` 与 `filtered_out`，
 对它而言是**空的**：那不构成覆盖证据。受众令牌比较方向反了、
 fail-closed 分支写成放行、无标签当成公开 —— 每一条都是真实越权。
 
+进范围后第一轮跑了 200 个变异体：**174 个「no tests」**（用例没进
+mutmut 的选择集）、**37 个存活**。后者逐类处理完：
+
+- 哨兵字符串（`mark_partial()` 原来记 `"__partial__"`）⇒ 改成记**真实
+  memory_id**。哨兵必然产出「换个哨兵也一样」的等价变异。
+- `dict.get(key, "")` 的默认值不可观测（`""` 与 `None` 走同一分支）
+  ⇒ 不写默认值。
+- `acl_redact` 的真值解析在两处各写一遍 ⇒ 收敛成 `is_redact_marked()`。
+- `admit_metadata` 的占位 ID 提成常量 `SINGLE_CANDIDATE_ID` ——
+  它是**契约**（自定义准入层据此认出匿名单条判定）。
+- 补上真缺口：fail-closed 的 `reason`/`fail_closed`/`filtered_out`、
+  `filtered_out` 累加（写成赋值或 ×2 都会让它失真）、`partial_ids`
+  跨调用取并集、装饰器透传计数器。
+
+结果：**admission.py 的变异体全部杀死（37 存活 → 0）**。
+
 ## 代价
 
 - **查询次数**：标量等值后端上准入会让一次召回变成 N 次引擎查询
