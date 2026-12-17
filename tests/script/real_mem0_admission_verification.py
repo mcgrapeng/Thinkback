@@ -23,6 +23,7 @@ from thinkback.domain.admission import (
     AccessGrant,
     DefaultAdmissionLayer,
     Requester,
+    SuggestedAction,
     Visibility,
 )
 from thinkback.infra.config import Settings
@@ -314,6 +315,94 @@ async def main() -> int:
             "外部契约写入的私密记忆越权者看不到",
             not any(f"PublicContract{run_id}" in item.content for item in contract_other.items),
             f"实际 {[item.content[:40] for item in contract_other.items]}",
+        )
+        # ── P0-3（第三轮）：跨 session 越权 ⇒ refuse，不是 no_memory ──
+        #
+        # L1/L2 按 session 隔离，所以换一个 session 就只有 L3 可能命中；
+        # 而 L3 的准入条件拼进了引擎查询（过滤在 ANN 之前），被挡条目
+        # 根本不返回服务层 —— 服务层无从计数，于是「存在且被拒」会被
+        # 说成「我没有」。这里必须看到 refuse + filtered_out >= 1。
+        cross_intruder = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=f"{session_id}-other-{run_id}",
+                query=f"PublicContract{run_id}",
+                requester=Requester(requester_id=f"attacker-{run_id}"),
+            )
+        )
+        check(
+            "跨 session 越权召回是 refuse 而不是 no_memory",
+            cross_intruder.suggested_action is SuggestedAction.REFUSE,
+            f"实际 {cross_intruder.suggested_action}",
+        )
+        check(
+            "跨 session 越权召回有被挡计数",
+            cross_intruder.filtered_out >= 1,
+            f"实际 filtered_out={cross_intruder.filtered_out}",
+        )
+        check(
+            "跨 session 越权召回的正文不含受保护内容",
+            f"PublicContract{run_id}" not in cross_intruder.model_dump_json(),
+            "响应里出现了受保护内容",
+        )
+        cross_owner = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=f"{session_id}-other-{run_id}",
+                query=f"PublicContract{run_id}",
+                requester=Requester(requester_id=user_id),
+            )
+        )
+        check(
+            "跨 session 的属主自己仍能召回",
+            any(f"PublicContract{run_id}" in item.content for item in cross_owner.items),
+            f"实际 {[item.content[:40] for item in cross_owner.items]}",
+        )
+
+        # ── P0-4（第三轮）：redact 标记在 L1/L2/回填路径同样降级 ─────
+        #
+        # 同一条标了 acl_redact 的记忆，只在 L3 上给 answer_redacted
+        # 等于没做 —— 调用方拿到 answer 就会把明细原样说出去。
+        redacted_round_id = f"round-{run_id}-redacted"
+        redacted_request = AppendEventRequest(
+            request_id=f"req-{run_id}-redacted",
+            user_id=user_id,
+            session_id=session_id,
+            event=SourceEvent(
+                event_id=redacted_round_id,
+                source="chat_round",
+                role="user",
+                payload=f"受限明细 RedactedDetail{run_id} 我的编号是 R-{run_id}",
+                occurred_at=datetime(2026, 12, 17, 11, tzinfo=UTC),
+            ),
+            access_grant={
+                "visibility": "private",
+                "owner_id": user_id,
+                "redact": True,
+            },
+        )
+        service.append(redacted_request.to_internal())
+        redacted_recall = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"RedactedDetail{run_id}",
+                requester=Requester(requester_id=user_id),
+            )
+        )
+        check(
+            "受限记忆在 L1 路径上也给 answer_redacted",
+            redacted_recall.suggested_action is SuggestedAction.ANSWER_REDACTED,
+            f"实际 {redacted_recall.suggested_action}",
+        )
+        check(
+            "受限记忆的召回项带 acl_redacted 标记",
+            any(
+                item.metadata.get("acl_redacted") == "true"
+                for item in redacted_recall.items
+                if item.layer in {"L1", "L2"}
+            ),
+            f"实际 {[(i.layer, i.metadata.get('acl_redacted')) for i in redacted_recall.items]}",
         )
     finally:
         repository.close()
