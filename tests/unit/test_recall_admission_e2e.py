@@ -909,7 +909,38 @@ def test_grpc_append_contract_carries_the_access_grant() -> None:
 
     assert converted.access_grant is not None
     assert converted.access_grant.audience() == "group:team-a"
+    assert converted.access_grant.group_id == "team-a"
     assert converted.access_grant.redact is True
+
+
+def test_grpc_append_contract_carries_the_owner_id_for_a_private_grant() -> None:
+    """private 的 ``owner_id`` 必须透传（丢了就没有属主，谁都看不到。
+
+    转换器落掉 owner_id 会让受众令牌变成 ``user:`` —— 谁也对不上，
+    属主自己也拿不到自己的记忆。只断言 group 场景拓不出这个回退。
+    """
+    from thinkback.rpc import memory_pb2 as pb
+    from thinkback.rpc.converters import to_append_event_request
+
+    converted = to_append_event_request(
+        pb.AppendEventRequest(
+            request_id="req-private",
+            user_id="u",
+            session_id="s",
+            event=pb.SourceEvent(
+                event_id="e-private",
+                source="chat_round",
+                role=pb.MESSAGE_ROLE_USER,
+                payload="hello",
+                occurred_at="2026-05-04T10:00:00+00:00",
+            ),
+            access_grant=pb.AccessGrant(visibility="private", owner_id="alice"),
+        )
+    )
+
+    assert converted.access_grant is not None
+    assert converted.access_grant.owner_id == "alice"
+    assert converted.access_grant.audience() == "user:alice"
 
 
 def test_grpc_append_contract_rejects_an_unknown_visibility() -> None:
