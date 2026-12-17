@@ -17,6 +17,7 @@ from typing import Any
 
 from loguru import logger
 
+from thinkback.domain.admission import DefaultAdmissionLayer
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.domain.memory_types import (
     MemoryTypeRegistry,
@@ -293,6 +294,13 @@ def get_memory_service() -> MemoryService:
                     # 心跳必须显著快于孤儿回收阈值：否则健康的长任务会被
                     # 误判成孤儿并被标成 failed。
                     task_heartbeat_seconds=max(5.0, settings.task_orphan_running_seconds / 3.0),
+                    # 召回准入层（ADR-0022）。默认关（存量数据没有受众标签，
+                    # 打开会看起来像「记忆全丢了」）；接入方确认数据已带标签后
+                    # 显式打开。开了之后请求必须带 requester —— 不带的请求
+                    # 一律 fail-closed 拒绝。
+                    admission_layer=(
+                        DefaultAdmissionLayer() if settings.memory_admission_enabled else None
+                    ),
                 )
                 service_log.info("memory service initialized")
     return _memory_service

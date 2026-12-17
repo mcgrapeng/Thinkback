@@ -24,6 +24,7 @@ from loguru import logger
 
 from thinkback.domain.admission import (
     ACL_AUDIENCE_KEY,
+    ACL_REDACT_KEY,
     ACL_VISIBILITY_KEY,
     AdmissionContext,
     AdmissionFilter,
@@ -168,6 +169,7 @@ _RESERVED_METADATA_KEYS = frozenset(
         # ``custom_metadata``（那里是嵌套子字典，向量库过滤不了）。
         ACL_AUDIENCE_KEY,
         ACL_VISIBILITY_KEY,
+        ACL_REDACT_KEY,
     }
 )
 
@@ -297,6 +299,25 @@ def _memory_valid_sort_key(memory: Any) -> float:
     if valid_at is None:
         return 0.0
     return float(valid_at.timestamp())
+
+
+def _audience_metadata(memory: Any) -> dict[str, str]:
+    """取本地索引行的受众标签（ADR-0022）。
+
+    写入时受众令牌落在索引行的 ``metadata`` 里（顶层标量）。**没找到
+    标签就返回空 dict** —— 准入层会把「没有令牌」当**挡住**处理
+    （fail-closed），而不是「当成公开」。
+
+    这条路径不经引擎（本地精确回填），所以引擎侧的过滤条件在这里完全
+    不起作用 —— 漏掉判定就是一条绕过准入的旁路。
+    """
+    metadata = getattr(memory, "metadata", None)
+    if not isinstance(metadata, dict):
+        return {}
+    audience = metadata.get(ACL_AUDIENCE_KEY)
+    if not audience:
+        return {}
+    return {ACL_AUDIENCE_KEY: str(audience)}
 
 
 class _RebuildDeleteCutoffs:
@@ -572,18 +593,59 @@ class MemoryService:
     def _admission_context(self, request: RecallMemoryRequest) -> AdmissionContext | None:
         """本次召回的准入上下文；不启用准入时返回 ``None``。
 
-        **不启用**的两种情形：
+        **三种情形，只有第一种是「不启用」**：
 
-        - 请求里没带 ``requester`` —— 调用方没要求准入（显式选择）。
-        - 服务层没配准入层 —— 没装这个组件。
+        - 服务层没配准入层 ⇒ 没装这个组件 ⇒ 不启用（返回 ``None``）。
+          这是**显式安装**的选择：没装准入层的部署不假装自己有隔离。
+        - 配了准入层、请求带了 ``requester`` ⇒ 启用准入。
+        - **配了准入层、请求没带 ``requester`` ⇒ fail-closed**，
+          由调用方用 :meth:`_recall_without_requester` 短路（见下）。
 
-        两者都不是「判定失败」。判定失败是第三种情形：配了准入层、
-        请求带了 requester，但判定过程抛异常 —— 那时
-        :class:`AdmissionContext` 内部 fail-closed（返回空集）。
+        第三种为什么必须 fail-closed：装了准入层的部署已经声明
+        「这个服务会按请求者身份过滤」。这时一个不带身份的请求如果
+        被当成「不启用准入」放行，就等于给了一条绕过准入的旁路 ——
+        任何调用方只要不传 requester 就能拿到全部记忆。ADR-0022 §4
+        要求「作用域过滤不能是可选参数：缺失必须 fail-closed，
+        不能退化为不过滤」。
+
+        但 fail-closed 不等于「报错」：正确的响应是**空的可见集合 +
+        ``refuse``**（我知道，但你没证明你是谁）。调用方看到空包与
+        ``refuse``，就知道要带上身份重试；看到 500 就只知道服务坏了。
         """
-        if request.requester is None or self.admission_layer is None:
+        if self.admission_layer is None:
+            return None
+        if request.requester is None:
+            # 装了准入层却没带身份 ⇒ fail-closed：调用方走短路路径。
             return None
         return AdmissionContext(requester=request.requester, layer=self.admission_layer)
+
+    def _recall_without_requester(self) -> RecallMemoryResponse:
+        """装了准入层但请求没带身份时的 fail-closed 响应。
+
+        **不碰引擎**：查询条件需要请求者的受众令牌，没有身份就拼不出
+        任何过滤条件。此时发一次「不带过滤条件」的查询 = 一次越权召回
+        （引擎会把 top-k 名额浪费在所有人可见的记录上，再由服务层裁剪
+        —— 而这里根本没有可裁剪的子集）。所以直接短路。
+
+        响应形态：空 items + ``refuse`` + ``degraded=True``。
+        ``degraded=True`` 是因为**服务没能完成这次请求**（身份缺失），
+        不是因为「没有记忆」—— 后者该是 ``no_memory``。
+        """
+        LOGGER_MEMORY.completed(
+            "recall",
+            "refused",
+            item_count=0,
+            degraded=True,
+            degradation_reason_count=1,
+        )
+        return RecallMemoryResponse(
+            status="ok",
+            degraded=True,
+            degradation_reasons=["admission_requester_missing"],
+            items=[],
+            suggested_action=SuggestedAction.REFUSE,
+            filtered_out=0,
+        )
 
     def _engine_delete_one(self, memory_id: str) -> None:
         """删一条引擎侧记录。
@@ -848,7 +910,7 @@ L2 更新 (缓存失效)
         # 原始 metadata 里若自带 ACL 键，一律剔除：那是绕过校验的路径 ——
         # 比如「group 可见但不带 group_id」会静默把这条记忆藏给所有人，
         # 而调用方以为它可见。标签只有一个入口。
-        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY):
+        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY, ACL_REDACT_KEY):
             effective_metadata.pop(acl_key, None)
         # 分类取「请求」与「类型策略」中更严格的一级：调用方不能把策略
         # 定成 sensitive 的类型降级成 normal 后写入。
@@ -2122,6 +2184,11 @@ L2 更新 (缓存失效)
         # 准入上下文（ADR-0022）。请求带 requester 且服务配了准入层 ⇒
         # 启用准入；否则不启用（未启用 ≠ 判定失败）。
         admission = self._admission_context(request)
+        # 装了准入层却没带 requester ⇒ fail-closed（ADR-0022 §4）。
+        # 短路在这里发生，**不碰引擎**：没有身份就拼不出任何过滤条件，
+        # 此时发查询 = 一次越权召回。
+        if admission is None and self.admission_layer is not None:
+            return self._recall_without_requester()
         # 与重建/摘要同口径：已删/被取代/被遗忘事实的来源轮次不进召回。
         # delete 只 clear_l1 不墓碑 journal（多事实共享轮次时保留原文），
         # 但 get_l1 冷缓存会回源 journal —— 不过滤就等于把已删除事实原文复活。
@@ -2200,6 +2267,7 @@ L2 更新 (缓存失效)
                 query=request.query,
                 active_memories=active_memories,
                 query_slots=query_slots,
+                admission=admission,
             )
             recalled_entries.extend(backfilled)
         # 语义检索始终执行：命中固定槽位只是「可能问到哪条事实」的提示，
@@ -2248,6 +2316,13 @@ L2 更新 (缓存失效)
                 else {}
             ):
                 continue
+            # 「可见但明细受限」的条目（ADR-0023 ``answer_redacted``）：
+            # 标记留在召回项的 metadata 里 —— 正文照给（调用方据此写
+            # 高层摘要），但整体动作建议变成 ``answer_redacted``，
+            # 调用方就知道**不要**把明细原样说出去。
+            redact = admission is not None and str(
+                item.metadata.get(ACL_REDACT_KEY, "") or ""
+            ).strip().lower() in {"1", "true", "yes"}
             # 过期事实不进上下文：后端会隐藏它，本地索引也必须挡住它。
             if memory_is_expired(indexed_memory):
                 continue
@@ -2263,6 +2338,10 @@ L2 更新 (缓存失效)
                 and self._memory_conflict_slot(indexed_memory.memory_text) != primary_slot
             ):
                 continue
+            l3_metadata = self._recall_l3_metadata(item.metadata)
+            if redact:
+                # 标记透传给调用方：它据此写高层摘要而不是明细。
+                l3_metadata["acl_redacted"] = "true"
             items.append(
                 MemoryItem(
                     layer="L3",
@@ -2270,7 +2349,7 @@ L2 更新 (缓存失效)
                     source="mem0",
                     memory_id=indexed_memory.memory_id,
                     score=item.score,
-                    metadata=self._recall_l3_metadata(item.metadata),
+                    metadata=l3_metadata,
                     recall_count=getattr(indexed_memory, "recall_count", 0) or 0,
                     last_recalled_at=getattr(indexed_memory, "last_recalled_at", None),
                     valid_at=getattr(indexed_memory, "valid_at", None),
@@ -2278,6 +2357,10 @@ L2 更新 (缓存失效)
             )
             recalled_entries.append(indexed_memory)
             l3_accepted += 1
+            if redact and admission is not None:
+                # 部分可见（ADR-0023）：内容给了，但动作建议降为
+                # ``answer_redacted``。
+                admission.mark_partial()
 
         clipped_items = self._dedupe_and_clip(items, request.token_budget, namespace=l3_scope_id)
         # 预算比最便宜的一条记忆还小 → 物理上装不下任何一条 → 召回返回空包。
@@ -5289,11 +5372,17 @@ L2 更新 (缓存失效)
         query: str,
         active_memories: list[Any],
         query_slots: list[str] | None = None,
+        admission: AdmissionContext | None = None,
     ) -> list[Any]:
         """本地精确回填：按请求涉及的每个槽位各取一条最新事实。
 
         复合查询（位置 + 饮食）必须把两个槽位都回填：只填第一个会让
         降级模式（后端不可用）少一半答案。
+
+        **准入同样适用**（ADR-0022 §2）：这条路径**不经过引擎**，它直接从
+        本地索引取内容。引擎侧的过滤条件在这里完全不起作用 —— 漏掉判定
+        就等于给了一条绕过准入的旁路（实测：private 记忆会被原文回填给
+        越权请求者）。所以每条候选都要用本地索引里的受众标签判定。
         """
         slots = list(query_slots or [])
         if not slots:
@@ -5316,6 +5405,12 @@ L2 更新 (缓存失效)
                 if not self._memory_context_allowed(memory, query):
                     continue
                 if self._memory_conflict_slot(memory.memory_text) != query_slot:
+                    continue
+                # 准入判定：本地索引行带受众标签（写入时落的），
+                # 判据与服务层其它路径一致。
+                if admission is not None and not admission.admit_metadata(
+                    _audience_metadata(memory)
+                ):
                     continue
                 candidates.append(memory)
             if not candidates:
@@ -6701,7 +6796,7 @@ L2 更新 (缓存失效)
         # 不能进 ``custom_metadata`` —— 那是嵌套子字典，向量库的过滤条件
         # 表达不了它；准入条件就拼不进 ANN 前的检索查询，准入退化成
         # 「取回后裁剪」（吃掉 top-k 名额）。
-        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY):
+        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY, ACL_REDACT_KEY):
             acl_value = request_metadata.get(acl_key)
             if acl_value:
                 metadata[acl_key] = str(acl_value)

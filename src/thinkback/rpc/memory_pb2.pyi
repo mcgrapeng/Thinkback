@@ -345,21 +345,34 @@ class MemoryItem(_message.Message):
     ) -> None: ...
 
 class RecallResponse(_message.Message):
-    __slots__ = ("status", "degraded", "degradation_reasons", "items")
+    __slots__ = (
+        "status",
+        "degraded",
+        "degradation_reasons",
+        "items",
+        "suggested_action",
+        "filtered_out",
+    )
     STATUS_FIELD_NUMBER: _ClassVar[int]
     DEGRADED_FIELD_NUMBER: _ClassVar[int]
     DEGRADATION_REASONS_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
+    SUGGESTED_ACTION_FIELD_NUMBER: _ClassVar[int]
+    FILTERED_OUT_FIELD_NUMBER: _ClassVar[int]
     status: str
     degraded: bool
     degradation_reasons: _containers.RepeatedScalarFieldContainer[str]
     items: _containers.RepeatedCompositeFieldContainer[MemoryItem]
+    suggested_action: str
+    filtered_out: int
     def __init__(
         self,
         status: _Optional[str] = ...,
         degraded: bool = ...,
         degradation_reasons: _Optional[_Iterable[str]] = ...,
         items: _Optional[_Iterable[_Union[MemoryItem, _Mapping]]] = ...,
+        suggested_action: _Optional[str] = ...,
+        filtered_out: _Optional[int] = ...,
     ) -> None: ...
 
 class DeleteRequest(_message.Message):

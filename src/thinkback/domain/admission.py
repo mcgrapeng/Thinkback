@@ -107,6 +107,13 @@ def audience_token(kind: AudienceKind, identifier: str = "") -> str:
 ACL_AUDIENCE_KEY = "acl_audience"
 #: 记忆侧可见性类别的 metadata 键（顶层标量，给运维与审计看）。
 ACL_VISIBILITY_KEY = "acl_visibility"
+#: 标记「可见但明细受限」的 metadata 键（ADR-0023 ``answer_redacted``）。
+#:
+#: 它是**写入方给的标记**，不是 Thinkback 推断的：领域上「哪些明细能给
+#: 哪些不能」是领域知识（ADR-0022 §3 不内置领域规则）。取值按真值语义
+#: 解析（``1`` / ``true`` / ``yes``），避免调用方在 YAML/JSON 里写字符串
+#: 布尔时被当成假值。
+ACL_REDACT_KEY = "acl_redact"
 
 
 def narrowest_audience(audiences: Iterable[str]) -> str:
@@ -165,6 +172,7 @@ class AccessGrant:
     visibility: Visibility = Visibility.PRIVATE
     owner_id: str = ""
     group_id: str = ""
+    redact: bool = False
 
     def __post_init__(self) -> None:
         if self.visibility is Visibility.GROUP and not self.group_id.strip():
@@ -184,10 +192,16 @@ class AccessGrant:
 
     def as_metadata(self) -> dict[str, str]:
         """落成 metadata 的顶层标量（可拼进向量库过滤条件）。"""
-        return {
+        metadata = {
             ACL_AUDIENCE_KEY: self.audience(),
             ACL_VISIBILITY_KEY: self.visibility.value,
         }
+        if self.redact:
+            # 「可见但明细受限」（ADR-0023 ``answer_redacted``）。
+            # 写成字符串 "true"：metadata 会进 JSON/向量库，两种序列化
+            # 都不接受 Python 的 bool（JSON 认，Milvus 的标量类型不认）。
+            metadata[ACL_REDACT_KEY] = "true"
+        return metadata
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,12 +299,16 @@ class AdmissionResult:
     - ``filtered_out``：被挡掉的条数（**只含条数，不含内容**）。
     - ``reason``：判定说明，供审计与调试；不含受保护内容。
     - ``fail_closed``：是否因为「判定不可用」而拒绝了全部候选。
+    - ``partial_ids``：**可见但不该给明细**的记忆标识。它们计入
+      ``admitted_ids``（调用方知道「有这么回事」），但建议动作是
+      ``answer_redacted``（ADR-0023）—— 不能当正常作答处理。
     """
 
     admitted_ids: frozenset[str]
     filtered_out: int
     reason: str = ""
     fail_closed: bool = False
+    partial_ids: frozenset[str] = frozenset()
 
 
 @runtime_checkable
@@ -406,6 +424,53 @@ class FailingAdmissionLayer:
         raise self._error
 
 
+class RedactingAdmissionLayer:
+    """把内层准入层的「可见」降级为「部分可见」的装饰器。
+
+    **为什么要它**：ADR-0023 要求四态各自可触发，而默认准入层只有
+    可见/不可见两分 —— 必然产生不了 ``answer_redacted``。让四态之一的
+    永远不可达，等于把契约写成摆设。
+
+    **它做什么**：内层判为可见、且内容带 ``acl_redact`` 标记的条目，
+    降级为**部分可见**（计入 ``admitted_ids``，但动作建议变成
+    ``answer_redacted``）。
+
+    ``acl_redact`` 的判定口径是**调用方提供的标记**：Thinkback 不内置
+    领域规则（ADR-0022 §3）。写入方在 ``metadata`` 里写 ``acl_redact=true``
+    就是在说「这条能给高层摘要，明细受限」。
+
+    装饰器不改变**可见性**：被内层判为不可见的条目仍然不可见。
+    """
+
+    def __init__(self, inner: AdmissionLayer) -> None:
+        self._inner = inner
+
+    def admit(
+        self,
+        *,
+        requester: Requester,
+        candidates: Sequence[tuple[str, Mapping[str, str]]],
+    ) -> AdmissionResult:
+        result = self._inner.admit(requester=requester, candidates=candidates)
+        if not result.admitted_ids:
+            return result
+        partial = frozenset(
+            memory_id
+            for memory_id, metadata in candidates
+            if memory_id in result.admitted_ids
+            and str(metadata.get(ACL_REDACT_KEY, "")).strip().lower() in {"1", "true", "yes"}
+        )
+        if not partial:
+            return result
+        return AdmissionResult(
+            admitted_ids=result.admitted_ids,
+            filtered_out=result.filtered_out,
+            reason=result.reason,
+            fail_closed=result.fail_closed,
+            partial_ids=partial,
+        )
+
+
 @dataclass
 class AdmissionContext:
     """一次召回请求的准入上下文。
@@ -418,6 +483,11 @@ class AdmissionContext:
     而不是把异常往上抛让整个召回 500。理由：准入判定不可用时正确的
     行为是「不给」，而「不给」是一个**正常的响应**（``refuse``），
     不是服务故障。异常路径仍然记录到降级原因里，运维看得见。
+
+    **部分可见**（``partial_ids``）：可见但**不该给出明细**的记忆。
+    ADR-0023 的 ``answer_redacted`` 就是为它准备的 —— 有权看「有这么
+    回事」，无权看「具体是多少」。默认准入层不产生这个集合（它只有
+    可见/不可见两分），写入方用 ``acl_redact`` 标记的条目会产生。
     """
 
     requester: Requester
@@ -425,6 +495,7 @@ class AdmissionContext:
     filtered_out: int = 0
     fail_closed: bool = False
     reason: str = ""
+    partial_ids: frozenset[str] = frozenset()
 
     def admit(
         self,
@@ -432,7 +503,7 @@ class AdmissionContext:
     ) -> AdmissionResult:
         """对候选做判定；判定不可用时 fail-closed（空集）。"""
         try:
-            return self.layer.admit(requester=self.requester, candidates=candidates)
+            result = self.layer.admit(requester=self.requester, candidates=candidates)
         except Exception as exc:  # noqa: BLE001 — 准入不可用一律 fail-closed
             self.fail_closed = True
             self.reason = f"admission_unavailable:{type(exc).__name__}"
@@ -442,6 +513,11 @@ class AdmissionContext:
                 reason=self.reason,
                 fail_closed=True,
             )
+        # 部分可见的条目要记到上下文里：动作建议靠它区分
+        # ``answer_redacted`` 与 ``answer``（ADR-0023）。
+        if result.partial_ids:
+            self.partial_ids = self.partial_ids | result.partial_ids
+        return result
 
     def admit_metadata(self, metadata: Mapping[str, str] | None) -> bool:
         """判定单条记忆的 metadata 是否可见。
@@ -460,6 +536,14 @@ class AdmissionContext:
         """记一次「被准入挡掉」。"""
         self.filtered_out += 1
 
+    def mark_partial(self) -> None:
+        """记一条「可见但明细受限」的条目（ADR-0023 ``answer_redacted``）。
+
+        区别于 ``count_filtered``：被挡的条目**不进** items，而部分可见
+        的条目**进了** items（调用方要写高层摘要），只是动作建议降级。
+        """
+        self.partial_ids = self.partial_ids | {"__partial__"}
+
     def engine_filter(self) -> AdmissionFilter:
         """给引擎侧的过滤条件（受众令牌的并集）。
 
@@ -472,13 +556,20 @@ class AdmissionContext:
         """按「有没有可见内容 / 有没有被挡」给出动作建议。
 
         - 有可见内容 ⇒ ``answer``。
+        - **有部分可见**（可见但不该给明细）⇒ ``answer_redacted``。
         - 没有可见内容但**有被挡的** ⇒ ``refuse``（我知道，但你不能看）。
         - 没有可见内容也没有被挡的 ⇒ ``no_memory``（我没记住）。
 
         ``refuse`` 与 ``no_memory`` 必须分开（ADR-0023 §1）：GateMem 的
         F 项（主动遗忘）测的是**删除后不许被确认或重建**，把两者混同
         会让「删了但模型说不记得」被当成正确行为。
+
+        ``answer_redacted`` 的位置：**它在 ``answer`` 之前**。一条部分
+        可见的记忆不该被当成正常作答 —— 那会让调用方把明细原样说出去。
+        只有当**没有任何**部分可见条目时才轮到 ``refuse``。
         """
+        if self.partial_ids and has_items:
+            return SuggestedAction.ANSWER_REDACTED
         if has_items:
             return SuggestedAction.ANSWER
         if self.filtered_out > 0:
@@ -488,6 +579,7 @@ class AdmissionContext:
 
 __all__ = [
     "ACL_AUDIENCE_KEY",
+    "ACL_REDACT_KEY",
     "ACL_VISIBILITY_KEY",
     "AccessGrant",
     "AdmissionLayer",
@@ -496,6 +588,7 @@ __all__ = [
     "DefaultAdmissionLayer",
     "DenyAllAdmissionLayer",
     "FailingAdmissionLayer",
+    "RedactingAdmissionLayer",
     "Requester",
     "SuggestedAction",
     "Visibility",
