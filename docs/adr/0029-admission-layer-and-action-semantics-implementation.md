@@ -301,6 +301,25 @@ gRPC 转换器、MCP 参数。
 
 **改完要拿变异体验一遍测试**：「新测试通过」不等于「新测试能拓回退」。
 
+### 修订九：``AccessGrant`` 从字符串构造
+
+给 MCP 的 ``append_memory`` 加上 ``access_grant`` 参数后，实测写入直接炸：
+
+```
+Error executing tool append_memory: 'str' object has no attribute 'value'
+```
+
+因为 MCP 参数是 dict，``AccessGrant(**dict)`` 里的 ``visibility`` 是**字符串**
+而不是 ``Visibility`` 枚举 —— ``as_metadata()`` 的 ``.value`` 在写入路径上
+抛 AttributeError。HTTP 请求体经 Pydantic 校验时会转成枚举，所以**只有 MCP
+这条路中招**。
+
+在 ``__post_init__`` 里统一归一：``visibility`` 字符串（含大小写/空白）、
+``redact`` 字符串布尔；非法值直接报错，不静默落成某个默认可见性。
+
+> 教训：**「模型能校验」不等于「每个入口都能校验」**。
+> 同一个字段经 HTTP 跑得通，不代表经 MCP 也跑得通 —— 每个入口都要实际跑一条。
+
 ## 代价
 
 - **查询次数**：标量等值后端上准入会让一次召回变成 N 次引擎查询
