@@ -5,6 +5,95 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-17
+
+### Added
+
+- **管理台渲染层回归测试层**（Playwright + mock）：新增 `web/tests/behaviour/`，
+  在真实 Chromium 里验证渲染后的行为而非源码文本。覆盖审计确认的 17 条断言：
+  焦点行选择、选中条命中区、同 tick 仅 1 个 POST、唯一 operation ID、
+  在途 `aria-busy` / live 反馈、滚动恢复、End 焦点可见、浮层回焦、
+  44px 9×9 采样、200% 根字号无横向溢出、Sheet 背景不滚动、对比差异不用错误红。
+  配套 CI job（`web-gates`）与 `make test-behaviour` target（浏览器缺失时跳过）。
+- **管理台离线外壳**（Service Worker）：外壳 stale-while-revalidate，
+  API network-first 失败回退缓存并标记来源。运维人员常在网络不稳的环境里
+  （跳板机 / VPN 抖动）打开这个台子，此前离线刷新直接是浏览器的
+  `ERR_INTERNET_DISCONNECTED` 错误页，连上次看到的数据都拿不到。
+- **快捷键列表面板**：引导页一直列着「? 打开快捷键列表」，但全站没有任何
+  `?` 的 keydown 处理 —— 按 ? 什么都不发生。现在它真的能打开，且清单改为
+  单一真源（引导页与面板引用同一份），以后加快捷键只改一处。
+- **记忆详情展示「到期时刻」**：后端一直返回 `expires_at`，但前端类型里没这个
+  字段，于是从不展示。治理人员此前看不到 TTL 已过而状态仍是有效的情况
+  （后端有意保留过期条目以便事后查看与擦除）。
+- **高对比度与情境性能力**：`prefers-contrast: more` 的 token 覆盖、
+  `forced-colors` 下的可见边界与焦点环、`text-wrap: balance / pretty`。
+- **`<noscript>` 降级**：此前无 JavaScript 时是空白页，用户连「打不开」的原因
+  都看不到。
+
+### Fixed
+
+- **列表键盘导航按错行**（P0）：导航以 DOM 焦点为准，不再信任 `selectedIndex`。
+  旧实现只在 `move()` 里更新 state，Tab 进列表或鼠标点某行都不经过 `move()`，
+  state 与真实焦点脱钩 —— 焦点在第 6 行按 `j` 会落到第 1 行，焦点在第 9 行的
+  checkbox 按 `x` 选中的却是第 1 行。
+- **方向键在 checkbox 上失效**：焦点在行内 checkbox 按 `j` 完全没反应 ——
+  方向键在 checkbox / 链接上没有原生语义，让路只会让键盘流整条断掉。现在
+  `j/k` 接管，且移动后焦点保持同类控件（否则下一步按空格会从「切换选中」
+  变成「打开详情」）。
+- **选中条盖住分页器与侧栏**（P0）：选中条与侧栏宽度改为同源
+  （`--sidebar-w`）。旧实现写死 `md:left-64`（256px），而侧栏是 64px / 208px ——
+  收起时右移 192px，展开时反向盖住侧栏 48px；`main` 的 `padding-bottom` 规则
+  被 utilities 覆盖（实测 32px 而非 96px），分页器底部 13px/44px 的命中区被
+  选中条吃掉。
+- **治理操作同一 tick 双发**（P0）：三道确认各自有 disable 逻辑，但同一 tick
+  内 state 还没更新 —— 三次确认产生 3 个 POST、3 个不同 operation_id，其中两个
+  `request_id` 相同。现在用同步闩锁（`useRef`）挡住重复提交，确认按钮在途禁用
+  并显示「提交中…」，pending 指示移到卡片，`request_id` 改用
+  `crypto.randomUUID()`（原先是 `admin-${Date.now()}`，同毫秒会撞）。
+- **滚动快照跨页错配**：快照在 scroll 事件发生时捕获页面 key。旧实现在 150ms
+  debounce 回调里才求 key，那时 location 已是新页面 —— 滚到 1500 后同 tick
+  导航，缓存里只有新页面的条目，旧页面从未保存。
+- **浮层关闭后焦点丢失**：命令面板与记忆对比 Sheet 关闭后焦点掉到 `body`。
+  Radix 的 `triggerRef` 只在用 `<SheetTrigger>` 时才被填上，本项目的浮层都是
+  受控 state 打开。现在自记并归还焦点。
+- **热区侵占邻居**：移除用负 margin 扩大热区的做法（`-m-4` 正是侵占的根因），
+  改用触屏专用 `.touch-target`，并修 audit summary、Select item、govern 与
+  overview 内联链接、tasks 按钮的触达尺寸。
+- **移动端抽屉背景滚动穿透**：Radix 只锁 `body`，真正滚动的 `html` 仍是
+  `visible` —— 抽屉打开时背景还能继续滚。现在同步锁 `html` 并给背景加
+  `aria-hidden`。
+- **200% 根字号横向溢出**：7 个页面全部 `scrollWidth > clientWidth`（最大
+  637px）。根因是移动顶栏的 nowrap 品牌行（`truncate` 对嵌套 inline 不生效）、
+  页头操作组不换行、以及长标识符在 flex 里没有 `min-w-0` 约束。
+- **FLIP 与 grid 过渡冲突**：删除 `use-flip-list.ts`。展开时 grid 平滑推开下一行，
+  收起时 FLIP 的 transform 只写一帧就出现约 150ms 的内容重叠。
+- **常驻定时重绘**：数据新鲜度指示仅在显示文本变化时更新；全局进度条只在
+  query / mutation 实际运行时渲染（此前空闲页仍有一个名为 `fetch-bar` 的
+  running animation）。
+- **审计日志读噪音**：真实后端 168 条里 `list` 占 145 条、`source` 占 14 条
+  （94.6%），且 `memory.erase` 不在标签表里、原样显示英文。现在前端增加
+  「写操作」聚合分面并补中文标签。
+- **高亮误报**：泛词（如「用户」「记忆」）不再被当作用户输入高亮。
+- **对比面板把「不同」标成错误**：状态、分类、用户与文本差异都用错误红 ——
+  那是人工核验哪条记忆对的场景，不是报错场景。改用中性强调色 + 图标。
+- **搜索框文案撒谎**：placeholder 承诺记忆 ID 与 scope，实际只发送 `user_id`。
+- **深色主题首屏闪烁**：主题预绘从 React 的 `useEffect`（提交之后，必然闪一帧）
+  移到 `index.html` 的内联脚本。
+- **`color-scheme` 跟随操作系统而非应用主题**：`.dark` 已生效时 computed 值仍是
+  `light dark`，原生滚动条与表单控件仍为浅色。
+- **中文文案标点混用**：41 处半角标点与汉字相邻，统一为全角，并加
+  `chinese-punctuation.test.ts` 锁住约定。
+- **分段淡入的最长延迟 650ms**：最后一个区块要等 1.29s 才出现，压缩到 280ms。
+
+### Changed
+
+- 治理操作在移动端保持禁用（破坏性操作只允许在桌面做），相关渲染层断言
+  只在 desktop project 跑。
+- `config` 页搜索的 URL 同步加 300ms 防抖 —— 此前每击键一次 `replaceState`，
+  连续输入会往历史里塞多条记录。
+- 12px 说明性正文（错误提示、段落说明、分布条描述）升到 15px；表头、徽章、
+  代码、时间戳等低层级信息保持 12px。
+
 ## [0.1.6] - 2026-12-15
 
 ### Added
