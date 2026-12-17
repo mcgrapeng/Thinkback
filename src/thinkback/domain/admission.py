@@ -538,13 +538,16 @@ class AdmissionContext:
         """记一次「被准入挡掉」。"""
         self.filtered_out += 1
 
-    def mark_partial(self) -> None:
+    def mark_partial(self, memory_id: str) -> None:
         """记一条「可见但明细受限」的条目（ADR-0023 ``answer_redacted``）。
 
         区别于 ``count_filtered``：被挡的条目**不进** items，而部分可见
         的条目**进了** items（调用方要写高层摘要），只是动作建议降级。
+
+        记的是**真实 ID**（而不是一个哨兵）：将来要按 ID 过滤掉不该给
+        明细的那几条时，哨兵会嵌不入。
         """
-        self.partial_ids = self.partial_ids | {"__partial__"}
+        self.partial_ids = self.partial_ids | {memory_id}
 
     def engine_filter(self) -> AdmissionFilter:
         """给引擎侧的过滤条件（受众令牌的并集）。
