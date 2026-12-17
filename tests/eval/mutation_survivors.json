@@ -235,7 +235,6 @@
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ__init____mutmut_30": "等价变异：float('-INF') 与 float('-inf') 同值。",
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ__init____mutmut_31": "等价变异：_sweeping 只在布尔语境读取（if 判定 / 布尔返回），None 与 False 同为 falsy；仅 `is False` 身份断言可区分，那是钉实现不是钉行为。",
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ__init____mutmut_7": "覆盖缺口：异常文案的字面量没钉死 —— 只断言了关键片段，正则仍能匹配上「加 XX / 改大小写」那几种变体（文案本身不影响行为）。",
-    "thinkback.memory.decay.xǁMemoryDecaySweeperǁ_is_decay_candidate__mutmut_39": "等价变异：last_recalled_at 同上 —— dataclass 字段必然存在，去掉 getattr 的缺省值不改变行为。",
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ_run_sweep__mutmut_11": "覆盖缺口：日志文案/字段随调优变动，不影响行为（刻意不钉死）。",
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ_run_sweep__mutmut_12": "覆盖缺口：日志文案/字段随调优变动，不影响行为（刻意不钉死）。",
     "thinkback.memory.decay.xǁMemoryDecaySweeperǁ_run_sweep__mutmut_13": "覆盖缺口：日志文案/字段随调优变动，不影响行为（刻意不钉死）。",

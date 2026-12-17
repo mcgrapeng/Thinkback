@@ -462,7 +462,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |
-| [docs/adr/](docs/adr/) | 27 条架构决策记录，每条写清决定、理由与代价 |
+| [docs/adr/](docs/adr/) | 28 条架构决策记录，每条写清决定、理由与代价 |
 
 ### 社区
 

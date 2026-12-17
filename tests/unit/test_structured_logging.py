@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 from loguru import logger
@@ -28,9 +29,26 @@ from thinkback.infra.structured_logging import (
 
 @pytest.fixture()
 def sink() -> Generator[list[str], None, None]:
-    """收集所有级别的日志行（``{level}|{message}|{extra}``）。"""
+    """收集 ``StructuredLogger`` 产生的日志行（``{level}|{message}|{extra}``）。
+
+    **只收集带 ``[PREFIX]`` 的行**：这个测试文件断言的是 ``StructuredLogger``
+    的输出格式，而服务内部还有大量裸 ``logger.info(...)``（后台线程的
+    「memory l3 background slot released」之类）。那些行与本文件无关，
+    但它们会在**随机顺序**下落到某个用例的 fixture 生效期间 —— 于是
+    ``_only`` 看到两条而不是一条，用例变成随机失败。
+
+    筛掉它们不是放水：断言本来就只针对 ``StructuredLogger``。
+    """
     records: list[str] = []
-    handler_id = logger.add(records.append, level="DEBUG", format="{level}|{message}|{extra}")
+
+    def _collect(message: Any) -> None:
+        # 格式是 "{level}|{message}|{extra}"；StructuredLogger 的 message
+        # 一定以 "[PREFIX]" 开头（见 StructuredLogger.__init__ 的 prefix）。
+        parts = str(message).split("|", 2)
+        if len(parts) >= 2 and parts[1].startswith("["):
+            records.append(str(message))
+
+    handler_id = logger.add(_collect, level="DEBUG", format="{level}|{message}|{extra}")
     try:
         yield records
     finally:

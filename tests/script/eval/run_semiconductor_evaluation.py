@@ -426,14 +426,23 @@ def _run_ttl_case(
     repository: Any,
     run_token: str,
 ) -> CaseResult:
-    """TTL 类型必须把过期日期交给引擎（Mem0 expiration_date）。"""
+    """TTL 类型必须算出到期日并随写入传下去。
+
+    ADR-0016 §4 之后到期日**不再交给引擎**（端口不接受 ``expiration_date``）
+    —— 它落在 ``metadata["expires_at"]`` 里，那是 Thinkback 自己的账：本地
+    索引据此挡掉过期事实，保留期作业据此做物理清理（ADR-0010 的三段）。
+
+    判据跟着载体一起改：到期日**存在且格式正确**才算通过。
+    """
     started = time.perf_counter()
     service, backend, _repository = _make_service(real, repository)
     captured: dict[str, Any] = {}
     original_add = backend.add
 
     def capturing_add(messages, **kwargs):  # type: ignore[no-untyped-def]
-        captured["expiration_date"] = kwargs.get("expiration_date")
+        metadata = kwargs.get("metadata") or {}
+        captured["expiration_date"] = metadata.get("expires_at")
+        captured["engine_expiration_date"] = kwargs.get("expiration_date")
         return original_add(messages, **kwargs)
 
     backend.add = capturing_add
@@ -448,12 +457,14 @@ def _run_ttl_case(
         metadata={"memory_type": case["memory_type"]},
     )
     expiration = captured.get("expiration_date")
-    passed = isinstance(expiration, str) and len(expiration) == 10
+    # 引擎侧不该再收到到期日（保留期是 Thinkback 自己的治理语义）
+    engine_expiration = captured.get("engine_expiration_date")
+    passed = isinstance(expiration, str) and len(expiration) == 10 and engine_expiration is None
     return CaseResult(
         case["name"],
         case["category"],
         passed,
-        f"expiration_date={expiration}",
+        f"expires_at={expiration} engine_expiration_date={engine_expiration}",
         (time.perf_counter() - started) * 1000,
         None if passed else "mechanism_violation",
     )

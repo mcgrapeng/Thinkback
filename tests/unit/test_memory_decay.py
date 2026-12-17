@@ -34,6 +34,7 @@ def _add(
     valid_at: datetime | None = None,
     source_type: str = "chat_round",
     recorded_at: datetime | None = None,
+    expires_at: datetime | None = None,
 ) -> Any:
     """播种一条本地索引行。
 
@@ -54,6 +55,7 @@ def _add(
         valid_at=valid_at,
         recorded_at=recorded_at if recorded_at is not None else valid_at,
         source_type=source_type,
+        expires_at=expires_at,
     )
 
 
@@ -190,6 +192,95 @@ def test_decay_candidate_tolerates_rows_without_timestamp_attributes() -> None:
     result = sweeper._is_decay_candidate(row, datetime.now(UTC), datetime.now(UTC))
 
     assert result is False
+
+
+# ── 到期行不参与 decay（ADR-0028）──────────────────────────────────────
+#
+# 保留期作业只查 ACTIVE 行。decay 把一条**已到期**的记忆置成 SUPPRESSED，
+# 它就永远不在保留期作业的视野里 —— 数据无限期留存，而到期日明明已经过了。
+#
+# 到期记忆的正确定归宿是保留期作业：到期先不可达，宽限期满后物理清理。
+
+
+def test_decay_skips_expired_memories() -> None:
+    """已到期的行不是 decay 候选 —— 那是保留期作业的活。
+
+    反过来做（把已到期行也抑制掉）会让保留期作业再也看不到它。
+    """
+    repository = InMemoryMemoryRepository()
+    _add(
+        repository,
+        backend_id="expired-tail",
+        text="User is reading a book about sailing",
+        valid_at=OLD,
+        expires_at=datetime(2026, 2, 1, tzinfo=UTC),
+    )
+
+    sweeper = make_sweeper(repository)
+    row = repository.active_memories("user-1", "thinkback")[0]
+
+    assert (
+        sweeper._is_decay_candidate(  # noqa: SLF001
+            row, datetime.now(UTC) - timedelta(days=90), datetime.now(UTC) - timedelta(days=60)
+        )
+        is False
+    )
+    assert sweeper.sweep_now("user-1", "thinkback") == 0
+    # 状态仍是 ACTIVE —— 保留期作业要能看到它
+    assert len(repository.active_memories("user-1", "thinkback")) == 1
+
+
+def test_decay_still_suppresses_unexpired_old_memories() -> None:
+    """对照组：**没到期**的老记忆照常被抑制。
+
+    上面那条不能靠「decay 整体坏了」来通过 —— 没到期的必须仍可被抑制。
+    """
+    repository = InMemoryMemoryRepository()
+    _add(
+        repository,
+        backend_id="live-tail",
+        text="User is reading a book about sailing",
+        valid_at=OLD,
+        expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+    )
+
+    sweeper = make_sweeper(repository)
+    row = repository.active_memories("user-1", "thinkback")[0]
+
+    assert (
+        sweeper._is_decay_candidate(  # noqa: SLF001
+            row, datetime.now(UTC) - timedelta(days=90), datetime.now(UTC) - timedelta(days=60)
+        )
+        is True
+    )
+    assert sweeper.sweep_now("user-1", "thinkback") == 1
+
+
+def test_decay_candidate_tolerates_rows_without_last_recalled_attribute() -> None:
+    """有 recorded_at 但**没有 last_recalled_at 属性**的行：不抛异常。
+
+    ``getattr`` 的默认值正是这道边界。上面那条用例里的行连 recorded_at
+    都没有，会在更早的分支就 ``return False`` —— 走不到 last_recalled_at
+    那一行，所以它的默认值删掉也不会被发现。
+    """
+    sweeper = make_sweeper(InMemoryMemoryRepository())
+    row = SimpleNamespace(
+        backend_memory_id="backend-1",
+        source_type="chat_round",
+        memory_text="User plays chess online",
+        recorded_at=datetime(2020, 1, 1, tzinfo=UTC),
+        expires_at=None,
+    )
+
+    # 够老、没召回过 ⇒ 是候选；缺 last_recalled_at 视为「从未召回」
+    assert (
+        sweeper._is_decay_candidate(  # noqa: SLF001
+            row,
+            datetime.now(UTC) - timedelta(days=90),
+            datetime.now(UTC) - timedelta(days=60),
+        )
+        is True
+    )
 
 
 # ── 阈值边界（变异审计暴露的覆盖缺口）────────────────────────────────

@@ -346,7 +346,6 @@ class MemoryEngine(Protocol):
         metadata: Mapping[str, Any] | None = None,
         instructions: str | None = None,
         caller_extracted: bool = False,
-        expiration_date: str | None = None,
     ) -> list[WriteEvent]:
         """写入若干条消息，返回引擎侧的写入结果。
 
@@ -361,9 +360,14 @@ class MemoryEngine(Protocol):
         会让调用方抽好的事实被引擎的 LLM 二次抽取（结果不是「多抽了一点」，
         是**抽出来的内容不受归属校验保护**）。
 
-        ``expiration_date`` 是引擎侧的 TTL 兜底。**它不是保留期的主机制**
-        （保留期由服务层管，ADR-0010）——引擎侧 TTL 只是兜底，
-        所以引擎不支持时应当忽略该参数而不是报错。
+        **端口不接受 ``expiration_date``**（ADR-0016 §4）：保留期是治理语义，
+        「到期先不可达、宽限期满后物理删除」由服务层与保留期作业执行
+        （ADR-0010）。委托给引擎等于把治理承诺外包 —— 各引擎的 TTL 语义
+        完全不同（mem0 只 hide 不 delete、Hindsight 没有 per-memory TTL），
+        而「到期」在 Thinkback 侧是**当天结束即过期**（比 mem0 严格一天）。
+
+        到期日仍然随 ``metadata`` 落库（``metadata["expires_at"]``）——
+        那是 Thinkback 自己的账，本地索引、召回过滤与保留期作业都读它。
         """
         ...
 

@@ -69,7 +69,6 @@ class LegacyBackendEngine:
         metadata: Mapping[str, Any] | None = None,
         instructions: str | None = None,
         caller_extracted: bool = False,
-        expiration_date: str | None = None,
     ) -> list[WriteEvent]:
         events = self._backend.add(
             [dict(message) for message in messages],
@@ -78,7 +77,9 @@ class LegacyBackendEngine:
             metadata=dict(metadata) if metadata is not None else None,
             infer=not caller_extracted,
             prompt=instructions,
-            expiration_date=expiration_date,
+            # **不传 expiration_date**（ADR-0016 §4）：保留期由服务层管，
+            # 引擎侧 TTL 语义各不相同，委托给引擎等于外包治理承诺。
+            expiration_date=None,
         )
         return [_to_write_event(event) for event in events]
 
