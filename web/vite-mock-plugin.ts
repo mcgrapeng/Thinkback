@@ -114,26 +114,52 @@ const HEALTH = {
   },
 };
 
+/**
+ * 造 50 条记忆。
+ *
+ * 为什么是 50 条而不是原来的 2 条：渲染层回归测试要验证「列表里第 6 行按 j
+ * 落到第 7 行」「焦点在第 9 行按 x 选中第 9 行」这类**跨行**行为 ——
+ * 2 条数据让这些断言永远无法成立，等于没有护栏。
+ * 真实后端一页也是 50 条，条数对齐才能让测试反映真实布局。
+ */
+function buildMemories(count: number) {
+  const seeds = [
+    { text: "用户偏好使用极简暗色主题的代码编辑器。", cls: "personal", type: "preference" },
+    { text: "用户对海鲜过敏，特别是贝类。", cls: "sensitive", type: "fact" },
+    { text: "用户每周三下午三点有固定的团队同步会。", cls: "normal", type: "event" },
+    { text: "用户使用 pnpm 作为包管理器，不用 npm。", cls: "normal", type: "preference" },
+    { text: "用户的通勤路线通常是地铁 2 号线转 11 号线。", cls: "personal", type: "fact" },
+  ];
+  const statuses = ["ACTIVE", "ACTIVE", "ACTIVE", "SUPERSEDED", "DELETED", "SUPPRESSED"];
+  return Array.from({ length: count }, (_, i) => {
+    const seed = seeds[i % seeds.length]!;
+    const status = statuses[i % statuses.length]!;
+    const day = String((i % 28) + 1).padStart(2, "0");
+    return {
+      memory_id: `mem_${String(i + 1).padStart(3, "0")}`,
+      backend_memory_id: `be_${String(i + 1).padStart(3, "0")}`,
+      user_id: `u_${8000 + i * 17}`,
+      memory_scope_id: i % 3 === 0 ? "scope_b" : "scope_a",
+      memory_status: status,
+      memory_type: seed.type,
+      data_classification: seed.cls,
+      memory_text: seed.text,
+      source_refs:
+        i % 4 === 0
+          ? [{ session_id: `sess_${i}`, round_id: `round_${i}` }]
+          : [],
+      valid_at: `2026-09-${day}T10:20:33`,
+      invalid_at: status === "DELETED" ? `2026-10-${day}T12:00:00` : null,
+      expires_at: i % 5 === 0 ? `2026-12-${day}T00:00:00` : null,
+      last_recalled_at: `2026-09-${day}T16:45:11`,
+      recall_count: (i * 7) % 50,
+      conflict_slot: i % 3 === 0 ? "dietary" : null,
+    };
+  });
+}
+
 const MEMORIES = {
-  items: [
-    {
-      memory_id: "mem_001", backend_memory_id: "be_001", user_id: "u_8421",
-      memory_scope_id: "scope_a", memory_status: "ACTIVE", memory_type: "preference",
-      data_classification: "personal",
-      memory_text: "用户偏好使用极简暗色主题的代码编辑器。",
-      source_refs: [{ session_id: "sess_001", round_id: "round_001" }],
-      valid_at: "2026-09-28T14:32:11", invalid_at: null,
-      last_recalled_at: "2026-10-01T08:15:22", recall_count: 47, conflict_slot: null,
-    },
-    {
-      memory_id: "mem_002", backend_memory_id: "be_002", user_id: "u_1980",
-      memory_scope_id: "scope_a", memory_status: "ACTIVE", memory_type: "fact",
-      data_classification: "sensitive",
-      memory_text: "用户对海鲜过敏，特别是贝类。",
-      source_refs: [], valid_at: "2026-09-15T10:20:33", invalid_at: null,
-      last_recalled_at: "2026-09-29T16:45:11", recall_count: 12, conflict_slot: "dietary",
-    },
-  ],
+  items: buildMemories(50),
   total: 8247, limit: 50, offset: 0,
 };
 
