@@ -214,6 +214,24 @@ class AccessGrant:
     redact: bool = False
 
     def __post_init__(self) -> None:
+        # 容错：从 dict / JSON 构造时（MCP 参数、HTTP 请求体手解）
+        # ``visibility`` 是字符串。在这里统一归一成枚举 —— 否则
+        # ``as_metadata`` 的 ``.value`` 会在写入路径上抛 AttributeError。
+        if not isinstance(self.visibility, Visibility):
+            try:
+                coerced = Visibility(str(self.visibility).strip().lower())
+            except ValueError as exc:
+                raise ValueError(
+                    f"visibility must be one of private/group/public: {self.visibility!r}"
+                ) from exc
+            object.__setattr__(self, "visibility", coerced)
+        if not isinstance(self.redact, bool):
+            # 字符串布尔（"true" / "1"）也要认 —— 调用方从 YAML/JSON 传过来。
+            object.__setattr__(
+                self,
+                "redact",
+                str(self.redact).strip().lower() in _TRUTHY,
+            )
         if self.visibility is Visibility.GROUP and not self.group_id.strip():
             raise ValueError("group visibility requires a non-empty group_id")
 

@@ -1018,3 +1018,43 @@ def test_narrowest_audience_with_any_unlabeled_round_is_empty() -> None:
     """只要有一轮未打标，不管其余轮是什么 ⇒ 空串。"""
     assert narrowest_audience(["public", "public", ""]) == ""
     assert narrowest_audience(["user:alice", "user:alice", ""]) == ""
+
+
+# ── AccessGrant 从 dict / JSON 构造时的归一化 ──────────────────────────
+#
+# MCP 参数与 HTTP 请求体手解时，``visibility`` 是字符串而不是枚举。
+# 不在构造时归一，``as_metadata()`` 的 ``.value`` 会在写入路径上抛
+# AttributeError —— 实测 MCP append_memory 带 access_grant 就是这样炸的。
+
+
+def test_access_grant_accepts_a_string_visibility() -> None:
+    """``AccessGrant(visibility="private")`` 要能构造并产出正确受众。
+
+    从 dict / JSON 构造是常态（MCP 参数、HTTP 手解请求体）。
+    """
+    grant = AccessGrant(visibility="private", owner_id="alice")
+
+    assert grant.visibility is Visibility.PRIVATE
+    assert grant.audience() == "user:alice"
+    assert grant.as_metadata()[ACL_VISIBILITY_KEY] == "private"
+
+
+def test_access_grant_normalizes_visibility_case_and_whitespace() -> None:
+    """``" GROUP "`` 这样的写法也要归一（调用方从 YAML/表单传过来）。"""
+    grant = AccessGrant(visibility=" GROUP ", group_id="team-a")
+
+    assert grant.visibility is Visibility.GROUP
+    assert grant.audience() == "group:team-a"
+
+
+def test_access_grant_rejects_an_unknown_visibility() -> None:
+    """非法 visibility 要报错，不能静默落成某个默认可见性。"""
+    with pytest.raises(ValueError, match="visibility must be one of"):
+        AccessGrant(visibility="secret")
+
+
+def test_access_grant_accepts_a_string_redact_flag() -> None:
+    """字符串布尔（``"true"`` / ``"1"``）也要认 —— JSON/YAML 里没有 bool。"""
+    assert AccessGrant(visibility="public", redact="true").redact is True
+    assert AccessGrant(visibility="public", redact="1").redact is True
+    assert AccessGrant(visibility="public", redact="false").redact is False
