@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3708,
+  "count": 3709,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -44,6 +44,7 @@
     "tests/unit/test_admission_layer.py::test_access_grant_normalizes_visibility_case_and_whitespace",
     "tests/unit/test_admission_layer.py::test_access_grant_rejects_a_blank_group_id_with_the_exact_message",
     "tests/unit/test_admission_layer.py::test_access_grant_rejects_an_unknown_visibility",
+    "tests/unit/test_admission_layer.py::test_add_filtered_accumulates_over_existing_count",
     "tests/unit/test_admission_layer.py::test_add_filtered_adds_the_whole_batch_once",
     "tests/unit/test_admission_layer.py::test_add_filtered_never_subtracts_or_adds_zero",
     "tests/unit/test_admission_layer.py::test_add_filtered_turns_a_blocked_only_recall_into_refuse",
