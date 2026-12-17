@@ -250,6 +250,57 @@ mutmut 的选择集）、**37 个存活**。后者逐类处理完：
 
 结果：**admission.py 的变异体全部杀死（37 存活 → 0）**。
 
+## 审核后的修订（第二轮，2026-12-17）
+
+上面六条修完后又过了一轮独立审核，审核又找出**两个 P0**。
+
+### 修订七：空串受众不得被交集丢弃
+
+`narrowest_audience` 用 ``{a for a in audiences if a}`` 把空串受众 filter 掉了
+—— 等于「**未打标的那一轮不参与求交**」。于是：
+
+```
+narrowest_audience(['public', ''])  ==  'public'   # 错
+```
+
+未打标轮次的内容通过摘要流给了所有人。这正是 ADR-0022 §4 引的 OpenViking
+`bypass_acl=True` 聚合泄漏。
+
+**空串在其它地方都意味着「谁都看不到」（fail-closed），聚合时必须一致**：
+任何一个空受众直接把整个交集压成空串。
+
+> 教训：「求交时忽略空元素」看起来是「宽容/不增加噪声」，实际是
+> **把 fail-closed 的语义反了**。求交的每一步都必须只能收紧，不能放宽。
+
+### 修订八：外部写入契约能打可见性标签
+
+`AppendEventRequest`（HTTP `/v2/memory/events`、gRPC `AppendEvent`、
+MCP `append_memory`）**没有** `access_grant` 字段，而 `service.append`
+会把 metadata 里的 `acl_*` 键剔掉。于是准入一旦开启，经**任何公开契约**
+写入的记忆都是未打标 ⇒ 对所有人不可见 ⇒ 功能按文档根本用不起来。
+
+（当时 `docs/API.md` 与 `docs/GRPC.md` 还写着「写入侧可以打标」—— 与实现相反。）
+
+补上：`AppendEventRequest.access_grant`（HTTP/MCP 共用）、proto 的
+`optional AccessGrant access_grant = 9` 与 `message AccessGrant`、
+gRPC 转换器、MCP 参数。
+
+非法的 `visibility` 在转换器里**直接报错**，不静默落成某个默认可见性。
+
+> 教训：**只接内部模型不算接口接完了**。审核报的第一个 P0（槽位回填）
+> 是「漏了一条召回路」，这一次是「漏了一条写入路」—— 两个方向都得按
+> 「所有路径」枚举。
+
+### 测试自己的教训
+
+修订七的端到端用例第一版**空跑**：它用了 `memory_scope_id="thinkback"`，
+而 L1/L2 journal 的 `memory_scope_id` 就是 session_id —— 查不到轮次，
+`rounds` 为空，摘要受众当然是空串，测试通过但什么都没验。
+是拿「把旧实现放回去」的变异验证拓出来的。现在用例先断言
+「两轮真进了 journal」与「标签确实是 `['', 'public']`」再断言结果。
+
+**改完要拿变异体验一遍测试**：「新测试通过」不等于「新测试能拓回退」。
+
 ## 代价
 
 - **查询次数**：标量等值后端上准入会让一次召回变成 N 次引擎查询
