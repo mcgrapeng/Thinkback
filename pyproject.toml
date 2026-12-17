@@ -333,6 +333,13 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_query_slot_contract.py",
     "tests/unit/test_memory_grpc.py",
     "tests/unit/test_rpc_converters_contract.py",
+    # 召回准入层（domain/admission）：受众令牌的生成与比较、聚合产物的
+    # 受众交集、fail-closed 分支、四态动作建议。
+    # 不选它，admission 的变异体会因为「选择集里没有能杀它的用例」而
+    # 全部存活 —— 门禁看到的是一片红，实际是用例没被选中。
+    # 这个模块决定**会不会泄漏**，所以它的用例必须进选择集。
+    "tests/unit/test_admission_layer.py",
+    "tests/unit/test_recall_admission_e2e.py",
     # 质量打分口径（content_quality）与槽位支持口径（slots/support）：
     # 不选对应用例，这两个模块的变异体会因为「选择集里没有能杀它的用例」
     # 而全部存活 —— 门禁看到的是一片红，实际是用例没被选中。

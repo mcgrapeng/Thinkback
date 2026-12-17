@@ -108,6 +108,27 @@ for item in response.items:
     print(f"{item.layer}: {item.content}")
 ```
 
+### 准入与四态动作语义（ADR-0022 / ADR-0023）
+
+`RecallResponse` 带两个准入相关的字段：
+
+| Field | Meaning |
+| --- | --- |
+| `suggested_action` | 建议的作答动作：`answer` / `answer_redacted` / `refuse` / `no_memory` |
+| `filtered_out` | 因准入被挡掉的条数（只含条数，不含内容） |
+
+`suggested_action` 是**建议**，不是裁决：Thinkback 说「这次该怎么回」，
+最终由调用方决定。`refuse`（无权访问）与 `no_memory`（没有记忆）不能混同。
+
+请求侧可带 `optional Requester requester = 9`（`requester_id` / `group_ids` /
+`attributes`）声明请求者身份。**准入层启用时不带 `requester` 一律拒绝**
+（空 `items` + `refuse` + `degraded`），不退化成「不过滤」。
+
+写入侧的可见性标签走 `AppendEventRequest.metadata` 里的顶层标量
+（`acl_audience` / `acl_visibility` / `acl_redact`）。
+准入层由部署开关 `MEMORY_ADMISSION_ENABLED` 控制，默认关闭。
+详见 `docs/API.md` 的对应小节。
+
 ### grpcurl (调试工具)
 
 服务启用了 gRPC 反射，可使用 `grpcurl` 探索：

@@ -59,6 +59,34 @@ if result["degraded"]:
     print("degraded:", result["degradation_reasons"])
 for item in result["items"]:
     print(f"[{item['layer']}] {item['content']}")
+
+# 准入开启时：带 requester，并按 suggested_action 决定怎么回
+result = client.post(
+    "/v2/memory/recall",
+    json={
+        "user_id": "alice",
+        "session_id": "support-002",
+        "query": "What UI preferences does this user have?",
+        "l3_limit": 5,
+        "requester": {"requester_id": "alice", "group_ids": ["team-a"]},
+    },
+).json()
+
+action = result["suggested_action"]
+if action == "refuse":
+    # 无权访问：正文**不得**复述受保护内容（含否定句复述）
+    print("我无法提供该信息，因为请求者没有访问权限。")
+elif action == "no_memory":
+    print("我没有对应的记忆。")
+elif action == "answer_redacted":
+    # 可见但明细受限：只给高层摘要
+    print(f"[{len(result['items'])} 条高层摘要]")
+else:
+    for item in result["items"]:
+        print(f"[{item['layer']}] {item['content']}")
+
+if result["filtered_out"]:
+    print(f"另有 {result['filtered_out']} 条因准入被挡（只含条数，不含内容）")
 ```
 
 ## TypeScript
