@@ -301,23 +301,31 @@ def _memory_valid_sort_key(memory: Any) -> float:
     return float(valid_at.timestamp())
 
 
-def _audience_metadata(memory: Any) -> dict[str, str]:
-    """取本地索引行的受众标签（ADR-0022）。
+def _audience_from_mapping(metadata: Any) -> dict[str, str]:
+    """从一份 metadata 里取受众标签（ADR-0022）。
 
-    写入时受众令牌落在索引行的 ``metadata`` 里（顶层标量）。**没找到
-    标签就返回空 dict** —— 准入层会把「没有令牌」当**挡住**处理
+    **没找到标签就返回空 dict** —— 准入层把「没有令牌」当**挡住**处理
     （fail-closed），而不是「当成公开」。
 
-    这条路径不经引擎（本地精确回填），所以引擎侧的过滤条件在这里完全
-    不起作用 —— 漏掉判定就是一条绕过准入的旁路。
+    这是 L1 / L2 / L3 / 槽位回填四条路径**共用的唯一判定入口**：
+    判定口径分散在四处，迟早会有一处漏掉（漏掉的那处就是绕过准入的旁路）。
     """
-    metadata = getattr(memory, "metadata", None)
     if not isinstance(metadata, dict):
         return {}
     audience = metadata.get(ACL_AUDIENCE_KEY)
     if not audience:
         return {}
     return {ACL_AUDIENCE_KEY: str(audience)}
+
+
+def _audience_metadata(memory: Any) -> dict[str, str]:
+    """取本地索引行的受众标签（ADR-0022）。
+
+    写入时受众令牌落在索引行的 ``metadata`` 里（顶层标量）。
+    这条路径不经引擎（本地精确回填），所以引擎侧的过滤条件在这里完全
+    不起作用 —— 漏掉判定就是一条绕过准入的旁路。
+    """
+    return _audience_from_mapping(getattr(memory, "metadata", None))
 
 
 class _RebuildDeleteCutoffs:
@@ -2217,8 +2225,7 @@ L2 更新 (缓存失效)
             )
             # L1 逐轮过准入：轮次自带 request_metadata（含受众标签）。
             if admission is not None and not admission.admit_metadata(
-                entry.request_metadata.get(ACL_AUDIENCE_KEY)
-                and {ACL_AUDIENCE_KEY: str(entry.request_metadata[ACL_AUDIENCE_KEY])}
+                _audience_from_mapping(entry.request_metadata)
             ):
                 continue
             items.append(MemoryItem(layer="L1", content=content, source=entry.round_id))
@@ -2231,7 +2238,7 @@ L2 更新 (缓存失效)
             summary
             and admission is not None
             and not admission.admit_metadata(
-                {ACL_AUDIENCE_KEY: summary.acl_audience} if summary.acl_audience else {}
+                _audience_from_mapping({"acl_audience": summary.acl_audience})
             )
         ):
             summary = None
@@ -2311,9 +2318,7 @@ L2 更新 (缓存失效)
             # 限制表达得更窄（mem0 的 Milvus 只认顶层标量等值），
             # 服务层这一遍才是最终判定。
             if admission is not None and not admission.admit_metadata(
-                {ACL_AUDIENCE_KEY: str(item.metadata.get(ACL_AUDIENCE_KEY) or "")}
-                if item.metadata.get(ACL_AUDIENCE_KEY)
-                else {}
+                _audience_from_mapping(item.metadata)
             ):
                 continue
             # 「可见但明细受限」的条目（ADR-0023 ``answer_redacted``）：
