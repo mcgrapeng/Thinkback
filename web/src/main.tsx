@@ -83,7 +83,8 @@ const rootRoute = createRootRoute({
 const MEMORY_STATUSES = ["ALL", "ACTIVE", "SUPERSEDED", "DELETED", "SUPPRESSED"] as const;
 const TASK_TABS = ["all", "running", "failed", "dead_letter"] as const;
 const GOVERN_TABS = ["delete", "update", "rebuild"] as const;
-const AUDIT_ACTIONS = ["all", "delete", "update", "rebuild", "list", "source"] as const;
+// 「write」是前端聚合分面（后端 _AUDIT_ACTIONS 不接受它，传过去会 400）。
+const AUDIT_ACTIONS = ["all", "write", "delete", "update", "rebuild", "list", "source"] as const;
 
 const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -228,16 +229,25 @@ if (typeof window !== "undefined") {
   };
 
   // 滚动时防抖写快照：150ms 内不再滚才写，避免每帧写 sessionStorage
+  //
+  // key 必须在 **scroll 事件发生时**捕获，不能在定时器触发时才求值：
+  // 旧实现 `writeScrollCache(sessionStorage, currentKey(), ...)` 在 setTimeout
+  // 回调里调 currentKey()，而回调触发时 location 已经是新页面了 —— 于是快照
+  // 被写到新页面的 key 下，旧页面根本没被记下。
+  // 实测：滚到 1500 后同一 tick 点导航链接 → 缓存里只有
+  // {"/tasks":{scrollY:0}}，/memories 从未保存；后退时落到 5862（上次残留）。
+  // 对照（等 400ms 再导航）→ 正确恢复 1500。
   let saveTimer: number | undefined;
   window.addEventListener(
     "scroll",
     () => {
+      // 事件发生时就记住「这是哪个页面的滚动」
+      const key = currentKey();
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
       window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(() => {
-        writeScrollCache(sessionStorage, currentKey(), {
-          scrollX: window.scrollX,
-          scrollY: window.scrollY,
-        });
+        writeScrollCache(sessionStorage, key, { scrollX, scrollY });
       }, 150);
     },
     { passive: true },
@@ -271,6 +281,24 @@ const queryClient = new QueryClient({
     queries: { retry: 1, staleTime: 15_000 },
   },
 });
+
+// ── Service Worker 注册（离线外壳）────────────────────────────────
+// 为什么：运维人员常在网络不稳的环境里（跳板机 / VPN 抖动）打开这个台子。
+// 旧实现没有任何离线能力，离线刷新直接是浏览器的 ERR_INTERNET_DISCONNECTED
+// 错误页 —— 连「上次看到的数据」都拿不到。
+//
+// 策略细节在 public/sw.js：外壳 stale-while-revalidate，API network-first
+// 失败回退缓存（并加 X-Thinkback-Offline-Cache 头，前端据此说明「这是缓存」）。
+//
+// 只在生产构建注册：dev 下 SW 会缓存住旧模块，改代码却看不到变化，
+// 是开发体验的灾难（Vite 官方文档也是这么建议的）。
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => {
+      // 注册失败不该影响主流程：没有离线能力，但在线时一切正常。
+    });
+  });
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

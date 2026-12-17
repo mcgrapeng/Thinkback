@@ -1,8 +1,8 @@
-/** P5 审计日志:Editorial Premium 时间轴视图。
+/** P5 审计日志：Editorial Premium 时间轴视图。
  *
- * 每条记录是一条时间轴节点:左侧时间(竖向刻度) + 右侧操作内容(操作者/动作/目标/详情)。 */
+ * 每条记录是一条时间轴节点：左侧时间（竖向刻度） + 右侧操作内容（操作者/动作/目标/详情）。 */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, ScrollText } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +28,12 @@ import { useDocumentTitle } from "@/lib/document-title";
 
 const ACTION_OPTIONS = [
   { value: "all", label: "全部动作" },
+  // 「写操作」聚合分面：旧实现的筛选只有 6 个单动作，没有「只看写操作」的入口。
+  // 实测真实后端 168 条审计里 list=145 + source=14 = 94.6% 是读操作，
+  // 写操作（delete/update/rebuild）常常一条都没有 —— 操作员真正要找的
+  // 「谁改了数据」被埋在读噪音里。
+  // 这个分面在前端聚合（见 filterByAction），不需要后端改白名单。
+  { value: "write", label: "写操作" },
   { value: "delete", label: "删除" },
   { value: "update", label: "更新" },
   { value: "rebuild", label: "重建" },
@@ -41,6 +47,10 @@ const ACTION_LABELS: Record<string, string> = {
   rebuild: "重建",
   list: "读取",
   source: "读原文",
+  // memory.erase：擦除操作。后端 service.py 会写这个 action，但它不在后端
+  // _AUDIT_ACTIONS 白名单里，所以旧实现直接显示裸英文（实测真实后端页面
+  // 上出现「memory.erase」字样）。
+  "memory.erase": "擦除",
 };
 
 const ACTION_TONE: Record<string, "error" | "info" | "neutral"> = {
@@ -49,7 +59,25 @@ const ACTION_TONE: Record<string, "error" | "info" | "neutral"> = {
   rebuild: "neutral",
   list: "neutral",
   source: "neutral",
+  "memory.erase": "error",
 };
+
+/** 写操作集合（治理动作，会改变数据）。 */
+const WRITE_ACTIONS = new Set(["delete", "update", "rebuild", "memory.erase"]);
+
+/**
+ * 按 action 过滤审计条目。
+ *
+ * 「write」是前端聚合分面（后端白名单不支持它，传给后端会 400）。
+ */
+export function filterByAction<T extends { action: string }>(
+  items: T[],
+  action: string,
+): T[] {
+  if (!action || action === "all") return items;
+  if (action === "write") return items.filter((item) => WRITE_ACTIONS.has(item.action));
+  return items.filter((item) => item.action === action);
+}
 
 const PAGE_SIZE = 50;
 
@@ -60,7 +88,7 @@ function FieldHint({ text }: { text: string }) {
         <button
           type="button"
           aria-label="字段说明"
-          className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+          className="touch-target inline-flex size-11 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         >
           <Info aria-hidden="true" className="size-3" />
         </button>
@@ -93,7 +121,7 @@ function TimelineNode({
       // 640ms 时长），新出现的行有近 0.6s 不可见。入场动画只留给路由切换。
       className="relative flex gap-4 pb-6"
     >
-      {/* 左侧:时间 + 时间轴竖线 */}
+      {/* 左侧：时间 + 时间轴竖线 */}
       <div className="flex w-20 shrink-0 flex-col items-end pt-0.5">
         <time className="font-mono text-xs tabular-nums text-foreground-emphasis" dateTime={createdAt}>
           {new Date(createdAt).toLocaleTimeString("zh-CN", {
@@ -110,7 +138,7 @@ function TimelineNode({
           })}
         </time>
       </div>
-      {/* 中心:圆点 + 竖线 */}
+      {/* 中心：圆点 + 竖线 */}
       <div className="relative flex flex-col items-center">
         {/* 圆点用 bg-neutral 而非 bg-neutral-strong：亮色 --neutral-strong (#98a2b3)
             对卡面实测 2.51:1，低于 WCAG 1.4.11 的 3:1；--neutral (#364153) 对卡面
@@ -128,7 +156,7 @@ function TimelineNode({
           <span className="absolute top-4 h-full w-px bg-border" />
         )}
       </div>
-      {/* 右侧:内容卡 */}
+      {/* 右侧：内容卡 */}
       <div className="flex-1 min-w-0">
         {/* 静态卡片不对指针有反应（F14）：旧实现带 hover:shadow-md，但卡本身不可点
             （实测 tabIndex=-1 / role=null）—— 悬停暗示「可点」却没有任何动作。
@@ -140,7 +168,18 @@ function TimelineNode({
             </Badge>
             {/* 说明性文字升正文 15px；时间戳 / 徽章 / 代码块保留 12px。 */}
             <span className="text-body text-foreground-muted">
-              由 <span className="max-w-[16ch] truncate font-mono text-foreground-emphasis" title={operator}>{operator}</span> 执行
+              由{" "}
+              {/* inline-block：max-w-[16ch] 对 inline 元素不生效（max-width
+                  不适用于非替换元素的 inline 盒），所以 truncate 也不会生效 ——
+                  实测 200% 根字号下 admin@thinkback.io 撑到 right=637，
+                  整页横向溢出 247px。改成 inline-block 后宽度约束才成立。 */}
+              <span
+                className="inline-block max-w-[16ch] truncate font-mono text-foreground-emphasis"
+                title={operator}
+              >
+                {operator}
+              </span>{" "}
+              执行
             </span>
             <span className="ml-auto">
               <FieldHint text="审计日志是只读留痕,所有治理操作都会自动记录到这里,不可篡改。" />
@@ -165,8 +204,11 @@ function TimelineNode({
           </button>
           {Object.keys(detail).length > 0 ? (
             <details className="mt-2 group">
-              <summary className="cursor-pointer text-body text-foreground-muted hover:text-foreground-emphasis select-none">
-                详情 <span className="text-foreground-soft">({Object.keys(detail).length} 字段)</span>
+              {/* min-h-11：旧实现只有 24px 高（实测 50 个 <summary> 全部
+                  1154×24），远低于 44px 触达指引，且这是审计页唯一的详情入口。
+                  inline-flex + items-center 让文字在 44px 盒里垂直居中。 */}
+              <summary className="flex min-h-11 cursor-pointer items-center text-body text-foreground-muted hover:text-foreground-emphasis select-none">
+                详情 <span className="text-foreground-soft">（{Object.keys(detail).length} 字段）</span>
               </summary>
               <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-xs text-foreground-emphasis">
                 {JSON.stringify(detail, null, 2)}
@@ -187,9 +229,12 @@ export function AuditPage() {
   const [action, setAction] = useState(search.action);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const { data, isPending, isError, error, isFetching, dataUpdatedAt, refetch } = useAudit({
-    action: action === "all" ? undefined : action,
+    // 「write」是前端聚合分面，后端不认（传过去会 400），所以拉全量再本地筛。
+    action: action === "all" || action === "write" ? undefined : action,
     limit,
   });
+  // 本地聚合筛选：写操作分面在这里生效。
+  const visibleItems = useMemo(() => filterByAction(data ?? [], action), [data, action]);
   // 旧实现在此调 useListKeyboardNavigation 拿 selectedIndex（用于节点高亮），但审计
   // 节点没有任何键盘行为 —— hook 只是无条件吞掉 j/k/方向键/空格。已移除。
 
@@ -210,7 +255,7 @@ export function AuditPage() {
         title="审计日志"
         description="治理台操作留痕 · 只读不可篡改"
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
             {/* Select 回传 string；选项集合与路由白名单同源（ACTION_OPTIONS），且 URL
                 侧 validateSearch 会再夹一次。 */}
@@ -239,7 +284,7 @@ export function AuditPage() {
       <section className="animate-editorial-fade-up flex flex-wrap items-baseline gap-3">
         <p className="section-label label-latin">FILTERED BY</p>
         <p className="text-sm text-foreground-emphasis">
-          {action === "all" ? "全部动作" : ACTION_LABELS[action] ?? action}
+          {action === "all" ? "全部动作" : action === "write" ? "写操作" : ACTION_LABELS[action] ?? action}
         </p>
       </section>
 
@@ -263,10 +308,10 @@ export function AuditPage() {
             </div>
           ))}
         </div>
-      ) : data && data.length > 0 ? (
+      ) : visibleItems.length > 0 ? (
         <>
           <ol className="relative" aria-label="审计时间轴">
-            {data.map((item, i) => (
+            {visibleItems.map((item, i) => (
               <TimelineNode
                 key={item.audit_id}
                 createdAt={item.created_at}
@@ -274,7 +319,7 @@ export function AuditPage() {
                 target={item.target}
                 operator={item.operator}
                 detail={item.detail}
-                isLast={i === data.length - 1}
+                isLast={i === visibleItems.length - 1}
               />
             ))}
           </ol>
@@ -283,7 +328,7 @@ export function AuditPage() {
             aria-live="polite"
           >
             <span>
-              已显示 <span className="font-mono tabular-nums">{data.length}</span> 条
+              已显示 <span className="font-mono tabular-nums">{visibleItems.length}</span> 条
               {isFull ? " · 可能还有更多" : " · 已到底"}
             </span>
             <div className="flex items-center gap-3">
@@ -295,7 +340,7 @@ export function AuditPage() {
                   onClick={() => setLimit((n) => n + 50)}
                   aria-label="加载更多审计记录"
                 >
-                  加载更多(+50)
+                  加载更多（+50）
                 </Button>
               ) : null}
             </div>

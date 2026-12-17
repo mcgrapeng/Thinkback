@@ -34,6 +34,13 @@
      滚动锚定必须避开它：旧实现 scroll-mt-6(24px) 让结果区 top=24px 压在
      顶栏（bottom=57px）下 33px（实测）。桌面没有顶栏，用 md:scroll-mt-6。 */
   --header-h: 57px;
+  /* ── 侧栏宽度（唯一真源）────────────────────────────────
+     收起 64px（图标栏）/ 展开 208px。侧栏本体与记忆页底部选中条都读这个变量：
+     旧实现选中条写死 `md:left-64`（256px），而侧栏实际是 64px / 208px ——
+     收起时选中条左缘比主区左缘右移 192px（中间一块空洞），展开时又反向
+     盖住侧栏 48px（实测 barLeft=256 / mainLeft=64，overhang=192）。
+     两处宽度必须同源，否则改了一处另一处就错位。 */
+  --sidebar-w: 64px;
   /* ── 动效 token（C5 / F7）────────────────────────────────
      旧实现散落 7 种时长（150/200/360/640/180/280/1100ms）与 4 种缓动，各自为政。
      统一成四档时长 + 三条缓动：exits 比 entrances 短（离场不该抢戏）。
@@ -119,6 +126,18 @@
      对 --background-subtle（logo 所在面）亮色 4.41:1、暗色 4.07:1，均 ≥ 3:1
      （WCAG 1.4.11 非文字对比）。单值跨主题共用 —— 品牌色不该随主题变色。 */
   --brand: #3b6fd4;
+
+  /* ── 高对比度偏好（prefers-contrast: more）──────────────
+     这些值只在 @media (prefers-contrast: more) 里被引用；
+     平时不生效，定义在这里是为了避开「token 块之外不得有裸 hex」这条约束。 */
+  --hc-foreground: #1a1a18;
+  --hc-foreground-muted: #3d3d39;
+  --hc-border: #6e6e6a;
+  --hc-border-strong: #1a1a18;
+  --hc-foreground-dark: #f5f5f2;
+  --hc-foreground-muted-dark: #d4d4cf;
+  --hc-border-dark: #6e6e6a;
+  --hc-border-strong-dark: #fafafa;
 }
 
 /* ── 暗色：近黑仪器舱（2026-12-14）────────────────────────────
@@ -272,9 +291,16 @@
   }
   html {
     scroll-behavior: smooth;
-    /* 原生控件（滚动条 / 表单 / 日期选择器）跟随主题。旧实现未声明，
-       暗色下原生部件仍是浅色。 */
-    color-scheme: light dark;
+    /* 原生控件（滚动条 / 表单 / 日期选择器）跟随主题。
+       旧实现写死 `light dark` —— 那意思是「跟随操作系统」，而不是「跟随应用」。
+       实测：应用切到 .dark 后 computed color-scheme 仍是 `light dark`，
+       而 prefers-color-scheme 是 false（系统是浅色）→ 原生滚动条、表单控件
+       仍然是浅色，与深色界面割裂。
+       现在由 .dark 类显式声明。 */
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
   }
   body {
     background-color: var(--background);
@@ -298,11 +324,8 @@
   #main:focus-visible {
     outline: none;
   }
-  /* 记忆页底部选中条出现时给主区补底部内边距：旧实现底栏直接盖住最后一行的
-     分页按钮（600px 高时压住「下一页」1px，实测）。 */
-  main[data-has-selection-bar="true"] {
-    padding-bottom: 6rem;
-  }
+  /* 记忆页底部选中条的内边距规则在 @layer utilities 末尾（见文件末尾）——
+     它必须在 utilities 层才能压过 `p-4 md:p-6 lg:p-8`，写在 base 层会被整条盖掉。 */
   /* 自定义滚动条:暖色 + 圆角 + hover 增亮。颜色走 token —— 旧实现硬编码
      #d6cfbe / #99a1af，暗色下是两条亮杠。 */
   * {
@@ -782,6 +805,47 @@
     font-weight: 500 !important;
     font-size: 0.75rem !important;
   }
+
+  /* 记忆页底部选中条出现时给主区补底部内边距。
+     必须放在 utilities 层末尾：写在 @layer base 里会被 Tailwind utilities 层的
+     `p-4 md:p-6 lg:p-8` 整条压掉 —— 实测属性挂上了
+     （data-has-selection-bar="true"），computed padding-bottom 仍是 32px，
+     遍历样式表找不到任何命中 main 的 paddingBottom 规则。
+     后果：选中条（fixed bottom-0，69px 高）盖住分页按钮底部 13px
+     （实测 coveredPx=13，按钮 44px 高的 30%）。改成 96px 后 coveredPx 归零。
+     同层同优先级时后写的赢，所以这条必须排在 utilities 层最后。 */
+  main[data-has-selection-bar="true"] {
+    padding-bottom: 6rem;
+  }
+
+  /* ── 触控热区扩展（.touch-target）────────────────────────────────
+     旧实现用 `-m-4`（负 margin）把 44px 热区往外撑：负 margin 让**元素本身的
+     盒子**变大，于是它占掉了布局空间，也抢走了邻居的点击。
+     实测（9×9 点阵 elementFromPoint 采样）：
+       - /govern 「用户 ID 字段说明」被自己的输入框抢走 19% 的热区
+       - /tasks  任务 ID 复制按钮被相邻的「重试 N」徽章抢走 20%
+       - /memories 行首 checkbox 被 section-label 抢走 7%
+     touch-targets.test.ts 甚至断言 `-m-4` 必须存在 —— 护栏本身在固化缺陷。
+
+     现在：去掉 `-m-4`（元素盒子恢复原尺寸，不再抢邻居），触屏上用 ::after
+     伪元素补足命中高度。扩展**只在触屏生效**（@media (pointer: coarse)）——
+     桌面鼠标的精确指向不需要 44px，而触屏没有 hover 提示，误触代价高得多。
+     伪元素只纵向扩（上下各 8px），横向不扩：撞上邻居的正是横向那 16px。 */
+  .touch-target {
+    position: relative;
+  }
+  @media (pointer: coarse) {
+    .touch-target::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      /* 命中区至少 44px 高，且以元素中心为轴对称。 */
+      min-height: 44px;
+      transform: translateY(-50%);
+    }
+  }
 }
 
 /* C1 / F8：触屏上的悬停样式由两处守卫处理，本文件末尾不再需要复位块。
@@ -800,3 +864,74 @@
    为什么不用 `@custom-variant hover (@media (hover: hover) { &:hover })` 一次性覆盖：
    Tailwind v4.3.3 不支持在 custom-variant 选择器里嵌 @media —— 实测四种写法生成的
    hover: 规则数都是 0（等于把悬停整体删掉）。现在也不需要了：内置变体已自带守卫。 */
+
+/* ── 排版与情境性能力（补充）────────────────────────────────
+   旧实现对这两组能力零覆盖（grep text-wrap / forced-colors / prefers-contrast
+   全部 0 命中）。 */
+
+/* 标题与多行文本的断行优化：
+   - text-wrap: balance —— 标题、卡片标题等多行文本，避免最后一行只剩一两个
+     字（「视觉重量」章节要求）。
+   - text-wrap: pretty —— 正文段落，避免行尾出现孤字。
+   两者都是渐进增强：不支持的浏览器忽略即可。 */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+}
+
+/* 高对比度模式（Windows「强制颜色」）：
+   浏览器会接管背景与文字色，此时我们自己的 token 全部失效，
+   而依赖背景色区分的装饰（状态点、左侧边框、分布条）会变成不可见。
+   规则：把关键边界改成 currentColor（浏览器保证可见），并保留 border-width。 */
+@media (forced-colors: active) {
+  /* 状态点：背景色被接管后改用边框圈出 */
+  [class*="rounded-full"][class*="bg-"][class*="size-1"],
+  [class*="rounded-full"][class*="bg-"][class*="size-1.5"] {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  /* 所有可交互元素保留可见边界（forced-colors 下 border-color 被接管，
+     但 border-width 保留 —— 显式声明，避免有的元素靠 border-color 区分时消失）。 */
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  summary,
+  [role="checkbox"],
+  [role="button"] {
+    border-color: ButtonText;
+  }
+
+  /* 焦点环：forced-colors 下系统会接管 outline，但显式声明更稳。 */
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* 用户偏好的更高对比度（macOS「增加对比度」/ Windows「对比主题」）：
+   把前景色推到最高档、边框加粗一档。
+   值写成 token（--hc-foreground 等）而不是裸 hex —— index.css.test.ts 有一条
+   「token 块之外没有裸 hex 颜色」的断言，而且硬编码颜色确实容易漂。 */
+@media (prefers-contrast: more) {
+  :root {
+    --foreground: var(--hc-foreground);
+    --foreground-muted: var(--hc-foreground-muted);
+    --border: var(--hc-border);
+    --border-strong: var(--hc-border-strong);
+  }
+  .dark {
+    --foreground: var(--hc-foreground-dark);
+    --foreground-muted: var(--hc-foreground-muted-dark);
+    --border: var(--hc-border-dark);
+    --border-strong: var(--hc-border-strong-dark);
+  }
+}

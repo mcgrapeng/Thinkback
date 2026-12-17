@@ -1,9 +1,9 @@
 import { cn } from "@/lib/utils";
 
-/** 骨架占位(加载态);配合 aria-busy 由使用方声明。
+/** 骨架占位（加载态）；配合 aria-busy 由使用方声明。
  *
- * Skeleton: 单行占位(任意宽高,rounded)。
- * SkeletonLines: 多行占位,自动按 100% / 85% / 70% / 55% 错位,模拟真实文本行。 */
+ * Skeleton: 单行占位（任意宽高，rounded）。
+ * SkeletonLines: 多行占位，自动按 100% / 85% / 70% / 55% 错位，模拟真实文本行。 */
 function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

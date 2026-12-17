@@ -10,6 +10,21 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 
+/**
+ * 轮询间隔：页面不可见时暂停。
+ *
+ * 旧实现是写死的 `refetchInterval: 30_000`，不看标签页可见性：
+ * 后台标签页仍在每 30s 发一次请求，回到前台就看到数据已经「偷偷」变了。
+ * 而且每次轮询都会触发顶部进度条闪烁（实测：overview 每 30s 一次 SHOWN→
+ * hidden，约 25ms）—— 用户没做任何操作，注意力却被抢走。
+ *
+ * 用函数形式：返回 false 即暂停该次轮询（TanStack Query 5 的语义）。
+ */
+function pollInterval(ms: number): number | false {
+  if (typeof document !== "undefined" && document.hidden) return false;
+  return ms;
+}
+
 export type MemoryFilters = {
   user_id?: string;
   memory_scope_id?: string;
@@ -21,7 +36,7 @@ export function useOverview() {
   return useQuery({
     queryKey: ["admin", "overview"],
     queryFn: ({ signal }) => api.overview(signal),
-    refetchInterval: 30_000,
+    refetchInterval: () => pollInterval(30_000),
     // 30s 轮询里一次失败不该把整个仪表盘换成错误态。旧实现没有 placeholderData：
     // 实测有数据时 abort 一次轮询 → hero 数字消失、4 张 pulse 卡全没、整页变成
     // 「无法加载总览数据」。保留上一次的数据，错误用顶部条幅提示。
@@ -33,7 +48,7 @@ export function useHealthDetail() {
   return useQuery({
     queryKey: ["admin", "health-detail"],
     queryFn: ({ signal }) => api.healthDetail(signal),
-    refetchInterval: 30_000,
+    refetchInterval: () => pollInterval(30_000),
     placeholderData: keepPreviousData,
   });
 }
@@ -64,7 +79,7 @@ export function useTasks(statuses: string | undefined, page = 1) {
         },
         signal,
       ),
-    refetchInterval: 30_000,
+    refetchInterval: () => pollInterval(30_000),
     placeholderData: keepPreviousData,
   });
 }
@@ -85,6 +100,11 @@ export function useMemories(filters: MemoryFilters) {
         },
         signal,
       ),
+    // 记忆列表也轮询：治理台改了记忆，浏览器列表要能看到变化。
+    // 旧实现没有 refetchInterval，页面也没有刷新按钮、没有新鲜度指示 ——
+    // 用户看着一份可能已经过期的列表而毫无察觉（实测：提交删除后
+    // /admin/api/memories 请求计数不变，staleTime 15s 内回去拿到旧数据）。
+    refetchInterval: () => pollInterval(30_000),
     placeholderData: keepPreviousData,
   });
 }

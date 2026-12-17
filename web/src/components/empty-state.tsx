@@ -1,4 +1,4 @@
-/** 通用空/错状态组件:大图标 + 标题 + 描述 + 可选操作。
+/** 通用空/错状态组件：大图标 + 标题 + 描述 + 可选操作。
  * 取代各页面的 "暂无" 灰白文本。 */
 
 import type { LucideIcon } from "lucide-react";
@@ -31,7 +31,7 @@ export function EmptyState({
   icon,
   action,
   className,
-  /** 错误专用:详细错误信息(可折叠/红色文本) */
+  /** 错误专用：详细错误信息（可折叠/红色文本） */
   detail,
 }: {
   variant?: Variant;

@@ -25,6 +25,34 @@ export class ApiError extends Error {
  *  用户拿不到任何解释。加了上限后超时会抛 ApiError(408)，页面错误态可重试。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
+/* ── 离线缓存标记 ──────────────────────────────────────────────
+ * Service Worker 断网时会用缓存里的旧响应顶上，并加
+ * `X-Thinkback-Offline-Cache: 1`。页面必须能说清楚「这是缓存数据」——
+ * 否则用户会以为看到的是实时状态（比如「有效记忆 1,203」其实是半小时前的）。
+ *
+ * 标志放在模块级（而不是 context）：所有 API 请求都经过这里，
+ * 而 OfflineBanner 在 Layout 顶层，需要跨组件读取。
+ */
+let servingFromCache = false;
+const cacheListeners = new Set<(value: boolean) => void>();
+
+export function setServingFromCache(value: boolean): void {
+  if (servingFromCache === value) return;
+  servingFromCache = value;
+  for (const listener of cacheListeners) listener(value);
+}
+
+/** 当前是否有请求正在返回离线缓存数据。 */
+export function isServingFromCache(): boolean {
+  return servingFromCache;
+}
+
+/** 订阅离线缓存状态变化（返回取消订阅函数）。 */
+export function subscribeServingFromCache(listener: (value: boolean) => void): () => void {
+  cacheListeners.add(listener);
+  return () => cacheListeners.delete(listener);
+}
+
 /** 超时错误：与 HTTP 错误同构，便于页面统一处理。 */
 export class ApiTimeoutError extends ApiError {
   constructor(path: string) {
@@ -79,6 +107,9 @@ async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal
     throw error;
   }
   timedOut();
+  // Service Worker 在断网时会用缓存里的旧响应顶上，并打上这个 header。
+  // 标记出来是为了让页面能说清楚「这是缓存数据」而不是假装是实时的。
+  setServingFromCache(response.headers.get("X-Thinkback-Offline-Cache") === "1");
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || response.statusText);
@@ -187,6 +218,13 @@ export interface AdminMemoryItem {
   source_refs: Array<{ session_id?: string; round_id?: string }>;
   valid_at: string | null;
   invalid_at: string | null;
+  /** TTL 到期时刻（None = 永不过期）。
+   *
+   * 旧实现前端类型里没这个字段，所以后端明明返回了（schemas.py 的
+   * AdminMemoryItem.expires_at）却从不展示 —— 治理人员看不到一条记忆
+   * 什么时候会过期，也看不出「已过期但状态仍是 ACTIVE」的情况
+   * （后端有意保留过期条目以便查看与擦除，状态不会自动变 DELETED）。 */
+  expires_at: string | null;
   last_recalled_at: string | null;
   recall_count: number;
   conflict_slot: string | null;

@@ -25,7 +25,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { findHighlightSegments } from "@/lib/highlight";
-import { formatTime } from "@/lib/utils";
+import { cn, formatTime } from "@/lib/utils";
 import { AppLink } from "@/components/app-link";
 
 function HighlightedText({
@@ -78,7 +78,7 @@ function Field({
               <button
                 type="button"
                 aria-label={`${label} 字段说明`}
-                className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+                className="touch-target inline-flex size-11 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
               >
                 <Info aria-hidden="true" className="size-3" />
               </button>
@@ -94,6 +94,9 @@ function Field({
 
 export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
   const source = useMemorySource(memory.memory_id);
+  // TTL 是否已过。后端有意保留过期条目以便事后查看与擦除（状态不会自动变
+  // DELETED），所以「已过期但状态仍是有效」是需要人能看出来的情形。
+  const expired = memory.expires_at ? new Date(memory.expires_at).getTime() < Date.now() : false;
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <SheetHeader className="space-y-3 border-b border-border-muted p-8 pb-6">
@@ -150,6 +153,20 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
               >
                 {formatTime(memory.invalid_at)}
               </Field>
+              {/* 到期时刻：后端一直返回 expires_at（schemas.py 的
+                  AdminMemoryItem.expires_at），但旧实现的前端类型里没这个字段，
+                  于是从不展示 —— 治理人员看不到一条记忆什么时候过期，也看不到
+                  「TTL 已过但状态仍是 ACTIVE」的情况（后端有意保留过期条目
+                  以便查看与擦除，状态不会自动变 DELETED）。 */}
+              <Field
+                label="到期时刻"
+                hint="TTL 到期时刻;为空表示永不过期。已过期时状态不会自动变成已删除(便于事后查看与擦除),需要自己判断是否仍然有效。"
+              >
+                <span className={cn(expired && "text-warning")}>
+                  {formatTime(memory.expires_at)}
+                  {expired ? "（已过期）" : ""}
+                </span>
+              </Field>
               <Field
                 label="最近召回"
                 hint="最近一次被模型在生成回复时引用到此记忆的本地时间。"
@@ -196,7 +213,7 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
               </Alert>
             ) : !source.data || source.data.rounds.length === 0 ? (
               <p className="py-6 text-center text-sm text-foreground-muted">
-                无 journal 原文反链(可能来自本地槽位回填或历史数据)
+                无 journal 原文反链（可能来自本地槽位回填或历史数据）
               </p>
             ) : (
               source.data.rounds.map((round) => (
@@ -241,7 +258,7 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
 
           <TabsContent value="ops" className="mt-0 space-y-3">
             <p className="text-sm text-foreground-muted">
-              治理操作(删除 / 更新)在治理操作台执行,操作将记录审计。
+              治理操作（删除 / 更新）在治理操作台执行，操作将记录审计。
             </p>
             <Button asChild variant="outline" size="sm">
               <AppLink
@@ -264,7 +281,7 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
                     toast.success("已复制记忆 ID");
                   },
                   () => {
-                    toast.error("复制失败:浏览器拒绝访问剪贴板");
+                    toast.error("复制失败：浏览器拒绝访问剪贴板");
                   },
                 );
               }}

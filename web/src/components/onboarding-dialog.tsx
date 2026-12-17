@@ -1,6 +1,6 @@
-/** 首次引导:产品 tour + 记忆治理知识卡。
+/** 首次引导：产品 tour + 记忆治理知识卡。
  *
- * 首次访问(localStorage 无标记)自动弹出;点击任意按钮后关闭并记住。
+ * 首次访问（localStorage 无标记）自动弹出；点击任意按钮后关闭并记住。
  * 也可通过 sidebar 的 ? 按钮重新打开。 */
 
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SHORTCUTS } from "@/components/shortcuts-dialog";
 
 const STORAGE_KEY = "thinkback-onboarding-done";
 
@@ -22,57 +23,57 @@ const PAGES = [
   {
     icon: Brain,
     title: "总览",
-    desc: "一目了然看系统健康:有效记忆、失败任务、队列水位。",
-    tip: "KPI 旁的 sparkline 是过去 24h 趋势;下方热力图是 5min 粒度。",
+    desc: "一目了然看系统健康：有效记忆、失败任务、队列水位。",
+    tip: "KPI 旁的 sparkline 是过去 24h 趋势；下方热力图是 5min 粒度。",
   },
   {
     icon: Database,
     title: "记忆浏览器",
-    desc: "搜索、筛选、查看每条记忆的来源反链(journal 原文)。",
-    tip: "点击任意记忆行打开详情;ⓘ 图标解释每个字段含义。",
+    desc: "搜索、筛选、查看每条记忆的来源反链（journal 原文）。",
+    tip: "点击任意记忆行打开详情；ⓘ 图标解释每个字段含义。",
   },
   {
     icon: ListTodo,
     title: "任务监控",
-    desc: "查看后台任务:运行中/失败/死信,展开行看错误。",
+    desc: "查看后台任务：运行中 / 失败 / 死信，展开行看错误。",
     tip: "失败任务的重试次数 5 次后自动进入死信队列。",
   },
   {
     icon: ShieldAlert,
     title: "治理操作",
-    desc: "删除/更新/重建记忆。所有操作审计留痕。",
-    tip: "用户全局删除需要复述 user_id 确认,不可逆。",
+    desc: "删除 / 更新 / 重建记忆。所有操作审计留痕。",
+    tip: "用户全局删除需要复述 user_id 确认，不可逆。",
   },
   {
     icon: FileSearch,
     title: "审计日志",
-    desc: "所有治理操作的完整时间轴记录,只读。",
+    desc: "所有治理操作的完整时间轴记录，只读。",
     tip: "每条记录可展开查看操作详情 JSON。",
   },
   {
     icon: Settings,
     title: "系统配置",
-    desc: "运行时配置只读视图,敏感值已脱敏。",
-    tip: "搜索支持别名:搜「数据库」命中 PostgreSQL。",
+    desc: "运行时配置只读视图，敏感值已脱敏。",
+    tip: "搜索支持别名：搜「数据库」命中 PostgreSQL。",
   },
 ];
 
 const KNOWLEDGE = [
   {
     q: "什么是「记忆」?",
-    a: "AI 从对话中自动抽取的用户事实、偏好或事件。每条记忆有生命周期(有效/已取代/已删除/已抑制)。",
+    a: "AI 从对话中自动抽取的用户事实、偏好或事件。每条记忆有生命周期（有效 / 已取代 / 已删除 / 已抑制）。",
   },
   {
-    q: "「来源反链」是什么?",
-    a: "每条记忆都可以追溯到生成它的原始对话轮次,确保记忆有据可查。",
+    q: "「来源反链」是什么？",
+    a: "每条记忆都可以追溯到生成它的原始对话轮次，确保记忆有据可查。",
   },
   {
-    q: "「冲突槽位」怎么理解?",
-    a: "同类偏好归类位置(如 dietary=饮食偏好)。新记忆会替换槽位中的旧记忆,旧的标为「已取代」。",
+    q: "「冲突槽位」怎么理解？",
+    a: "同类偏好归类位置（如 dietary=饮食偏好）。新记忆会替换槽位中的旧记忆，旧的标为「已取代」。",
   },
   {
-    q: "「L2 / L3」是什么?",
-    a: "L2 = 记忆的浓缩摘要(供模型快速理解上下文);L3 = 长期向量索引(供语义检索)。",
+    q: "「L2 / L3」是什么？",
+    a: "L2 = 记忆的浓缩摘要（供模型快速理解上下文）；L3 = 长期向量索引（供语义检索）。",
   },
 ];
 
@@ -197,7 +198,7 @@ export function OnboardingDialog() {
           </p>
         </div>
 
-        {/* 步骤 0:页面导览 */}
+        {/* 步骤 0：页面导览 */}
         {step === 0 ? (
           <div className="px-8 pb-6">
             <div className="grid grid-cols-2 gap-3">
@@ -220,7 +221,7 @@ export function OnboardingDialog() {
           </div>
         ) : null}
 
-        {/* 步骤 1:知识卡 */}
+        {/* 步骤 1：知识卡 */}
         {step === 1 ? (
           <div className="px-8 pb-6 space-y-3">
             {KNOWLEDGE.map((k) => (
@@ -232,26 +233,28 @@ export function OnboardingDialog() {
           </div>
         ) : null}
 
-        {/* 步骤 2:快捷键 */}
+        {/* 步骤 2：快捷键 */}
         {step === 2 ? (
           <div className="px-8 pb-6 space-y-3">
             <div className="rounded-2xl border border-border p-4">
               <p className="text-sm font-semibold text-foreground-intense mb-2">键盘快捷键</p>
               <div className="space-y-1.5 text-xs text-foreground-muted">
-                {[
-                  ["⌘K / Ctrl+K", "命令面板（搜索 + 跳转）"],
-                  ["?", "打开快捷键列表"],
-                  ["j / ↓", "列表中下移"],
-                  ["k / ↑", "列表中上移"],
-                  ["Enter", "打开选中项详情"],
-                  ["x / Space", "选中/取消选中（记忆浏览器）"],
-                  ["Esc", "关闭弹窗/清除选中"],
-                ].map(([key, desc]) => (
-                  <div key={key} className="flex items-center gap-3">
+                {/* 引用 ShortcutsDialog 的清单（唯一真源）。
+                    旧实现在这里手写了一份表，其中列着「? 打开快捷键列表」——
+                    但全站没有任何 ? 的 keydown 处理，实测按 ? 什么都不发生。
+                    那是反复告诉用户一个不存在的功能。现在 ? 真的能打开面板，
+                    而且两处清单同源，不会再漂移。 */}
+                {SHORTCUTS.map((shortcut) => (
+                  <div key={shortcut.keys} className="flex items-center gap-3">
                     <kbd className="inline-flex min-w-[80px] justify-center rounded-md border border-border bg-background-muted px-2 py-0.5 font-mono text-xs">
-                      {key}
+                      {shortcut.keys}
                     </kbd>
-                    <span>{desc}</span>
+                    <span>
+                      {shortcut.desc}
+                      {shortcut.scope ? (
+                        <span className="text-foreground-soft">（{shortcut.scope}）</span>
+                      ) : null}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -299,7 +302,7 @@ export function OnboardingDialog() {
   );
 }
 
-/** 在 layout 中调用:重新打开引导 */
+/** 在 layout 中调用：重新打开引导 */
 export function openOnboarding() {
   localStorage.removeItem(STORAGE_KEY);
   window.dispatchEvent(new CustomEvent("open-onboarding"));

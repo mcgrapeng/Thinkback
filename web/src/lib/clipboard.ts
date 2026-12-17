@@ -25,6 +25,6 @@ export async function copyText(text: string): Promise<CopyOutcome> {
 /** 失败时的用户可读原因。 */
 export function copyFailureMessage(outcome: CopyOutcome): string {
   return outcome === "unavailable"
-    ? "复制失败:当前浏览器不支持剪贴板"
-    : "复制失败:浏览器拒绝访问剪贴板";
+    ? "复制失败：当前浏览器不支持剪贴板"
+    : "复制失败：浏览器拒绝访问剪贴板";
 }
