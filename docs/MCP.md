@@ -75,6 +75,13 @@ thinkback-mcp --namespace semiconductor --user-id u-1024
   `access_grant` 参数带 `visibility` / `owner_id` / `group_id` / `redact`。
   不传 = 未打标；准入层开启时未打标记忆**对所有人不可见**（fail-closed）。
   注意：直接写 `metadata` 的 `acl_*` 键是**无效**的 —— 服务层会剔除它们。
+- **准入开启时必须给 `requester`**（ADR-0022）。`recall_memories` 的
+  `requester` 参数带 `requester_id` / `group_ids` / `attributes`。
+  不传 ⇒ 短路返回空 `items` + `suggested_action: refuse`（**不碰引擎**），
+  所以「装了准入层却没传身份」不会变成静默放行。
+  返回的 `suggested_action` 是四态（`answer` / `answer_redacted` /
+  `refuse` / `no_memory`，见 ADR-0023）：`refuse` 是「我知道但你不能看」，
+  `no_memory` 是「我没有」；`filtered_out` 只给被挡条数，不复述内容。
 - **别指望 `conflict: overwrite` 对企业事实生效**，除非该类型配了抽取指令
   （要求 LLM 写成「属性名：值」）。没配指令的类型只认 9 个中文个人槽位
   （昵称/宠物/生日/住址/饮品/食物/睡眠/工作状态/沟通偏好），槽位之外的事实
