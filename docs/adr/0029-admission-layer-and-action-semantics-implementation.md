@@ -320,6 +320,73 @@ Error executing tool append_memory: 'str' object has no attribute 'value'
 > 教训：**「模型能校验」不等于「每个入口都能校验」**。
 > 同一个字段经 HTTP 跑得通，不代表经 MCP 也跑得通 —— 每个入口都要实际跑一条。
 
+## 审核后的修订（第三轮，2026-12-17）
+
+### 修订十：MCP 召回拿不到请求者身份
+
+准入层装上之后，MCP 的 ``recall_memories`` 参数表里只有
+``session_id / query / token_budget / l3_limit / l3_score_threshold / user_id``
+—— **没有请求者身份**。于是准入一启用，MCP 这条接入面的每次召回都走
+「装了准入层但没传 requester」的 fail-closed 分支：**永远读不到记忆**。
+
+契约测试当时只覆盖了 HTTP：host 传了 requester，但 MCP 这一个入口没人跑过
+（与修订九的教训同型：HTTP 跑得通不等于 MCP 跑得通）。
+
+补 ``requester: dict | None`` 参数，构造 ``Requester`` 时把 ``group_ids``
+转成 ``frozenset``。三条 MCP 契约测试钉住：无身份 ⇒ ``refuse`` + 空 items；
+属主身份 ⇒ ``answer`` + 内容；别人的身份 ⇒ ``refuse`` + ``filtered_out >= 1``。
+
+### 修订十一：``answer_redacted`` 只在 L3 生效（三条路径漏标）
+
+同一条标了 ``acl_redact`` 的记忆，L3 命中时动作建议是
+``answer_redacted``，但走 L1、L2、槽位回填时仍是 ``answer`` + 明文 ——
+**降级只在一条路径上生效，等于没生效**（调用方拿到 ``answer`` 就会
+把明细原样说出去）。
+
+三条路径补齐：
+
+- **L1**：轮次记录里带着写入时的 ``request_metadata``（含 ``acl_redact``），
+  据此写 ``metadata["acl_redacted"] = "true"`` 并 ``mark_partial(round_id)``。
+- **槽位回填**：这条路径不经引擎，读本地索引行的 metadata
+  （新增 ``_index_metadata()`` 统一取法），命中 redact 就同样标记 + ``mark_partial``。
+- **L2**：摘要由多轮原文合成，所以**任意一轮标了 redact ⇒ 整份摘要算 redact**
+  （聚合口径是「或」，与受众的交集口径相反）。新增
+  ``SummaryEntry.acl_redact`` / ``CurrentSummaryRecord.acl_redact``
+  （``Boolean, server_default=false``），迁移 ``20261217_0018``。
+
+四条路径如今动作建议一致，且非 redact 的记忆仍是 ``answer``（防「一律降级」回归）。
+
+### 修订十二：越权召回被报成 ``no_memory``（ANN 前过滤的代价）
+
+审核实测：``private`` 记忆写在 session-1，请求者从 session-2 以越权身份召回，
+得到 ``no_memory`` + ``filtered_out = 0`` —— **存在且被拒**被说成**我没有**。
+这正是 ADR-0023 要区分的两种语义。
+
+根因是实现方式的必然结果，不是疏忽：**过滤发生在 ANN 之前**（ADR-0022 §2），
+被挡条目根本不返回给服务层，服务层「看不到」它们也就不会逐条计数。
+
+修法：在 L3 段补一次**本地索引探测**（``_count_blocked_l3_memories``），
+数「本作用域内有多少条相关但被挡的记忆」，经 ``add_filtered`` 一次性补上计数。
+四条约束：
+
+- **只计数，不返回内容**（ADR-0023 §4）；
+- **相关性判据与槽位回填完全一致**（过期/失效/上下文词/单槽位）—— 否则
+  任何空召回都会被报成 ``refuse``，``no_memory`` 就永远出不来；
+- 探测走 ``is_admitted_metadata``（**纯判定**，不计数、不改 ``partial_ids``），
+  记账由调用方决定加在哪，避免同一批被计两次；
+- **只在过滤条件真的交给了引擎时才探测**（能力位缺失时引擎会把被挡条目
+  原样返回，循环里已经逐条计过数），并对账扣除循环已计过的条数
+  （防「声明了能力位却仍返回被挡条目」的引擎造成双计）。
+
+四条契约测试钉住：跨 session 越权 ⇒ ``refuse`` + ``filtered_out >= 1``；
+属主同一路径 ⇒ ``answer``；上下文词无交集的查询 ⇒ 仍 ``no_memory``
+（不把「不相关」算成「被挡」）；计数探测的响应里不含任何受保护内容。
+
+> 教训：**「判定对了」不等于「调用方能分辨判定的结果」**。
+> 准入判定与四态动作必须一起做，而四态里的 ``refuse`` 依赖一个计数 ——
+> 计数从哪来，取决于过滤发生在哪一层。过滤前移到 ANN 之前换来了正确性，
+> 代价是服务层失去了观测点，必须显式补回来。
+
 ## 代价
 
 - **查询次数**：标量等值后端上准入会让一次召回变成 N 次引擎查询
