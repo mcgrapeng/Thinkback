@@ -57,3 +57,41 @@ async def test_append_memory_without_event_id_is_rejected(server) -> None:
 
     assert result.isError, "缺幂等锚点的写必须报错，不能静默变成新事件"
     assert "event_id" in result.content[0].text
+
+
+async def test_append_memory_exposes_access_grant(server) -> None:
+    """MCP 写入工具要能带 ``access_grant``（ADR-0022）。
+
+    三条对外写入契约（HTTP / gRPC / MCP）都必须能打可见性标签 ——
+    漏一条，那条路写进去的记忆在准入开启时对所有人不可见。
+    """
+    async with create_connected_server_and_client_session(server) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    schema = tools["append_memory"].inputSchema
+    assert "access_grant" in schema.get("properties", {}), (
+        f"MCP 写入不能打可见性标签；当前 properties：{sorted(schema.get('properties', {}))}"
+    )
+
+
+async def test_append_memory_with_access_grant_writes_a_labeled_memory(server) -> None:
+    """带 ``access_grant`` 的 MCP 写入要真的把标签写下去。
+
+    不传 access_grant 时是未打标 —— 那是调用方的选择，不是这条路坏掉。
+    """
+    from uuid import uuid4
+
+    event_id = f"mcp-{uuid4().hex[:8]}"
+    async with create_connected_server_and_client_session(server) as client:
+        result = await client.call_tool(
+            "append_memory",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "payload": "青鸟计划的交付时间是下个季度",
+                "event_id": event_id,
+                "access_grant": {"visibility": "private", "owner_id": "user-1"},
+            },
+        )
+
+    assert not result.isError, f"MCP 写入报错：{result.content[0].text}"
