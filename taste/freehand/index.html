@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Freehand 手写丝带</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat+Brush&family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* The canvas around the pieces, never the pieces themselves. */
+  :root { --canvas: #e9e9ec; --canvas-ink: #6e6e73; }
+  /* The taste's values, named by role. Pieces use these, so they can be lifted in one go. */
+  :root {
+    --taste-ground: #ffffff;
+    --taste-ink: #25282e;
+    --taste-ink-soft: #737373;
+    --taste-line: #ecf2f9;
+    --taste-rule: #e7edf6;
+    --taste-accent: #ff7c31;
+    --taste-sans: "Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --taste-script: "Caveat Brush", "Inter", sans-serif;
+    --taste-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --taste-gradient: linear-gradient(90deg, #ff7c31 0%, #ff5b41 18%, #ff4e7d 38%, #f74c9c 50%, #e151c6 62%, #904af4 80%, #4471ff 100%);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · FREEHAND 手写丝带
+Source:   用户粘贴的导航截图（Freehand / AgentOpt series / Microsoft），2032×544 · 2026-12-17 采集（taste/freehand/source.png）
+Feels:    白底坐标纸上一句手写的谢谢：黑色马克笔字 + 一段橙到蓝的丝带渐变；导航是灰字，只有 logo 是彩的
+Rules:    - 手写字 400 一个字重，笔宽约为 x 高的 1/4，倾斜约 12°；字号越大越好看，低于 24px 笔触糊成一团
+          - 一句话里只有**一个词**上渐变，其余保持近黑 #25282e；渐变横向贯穿整个词，橙 #ff7c31 → 蓝 #4471ff
+          - 渐变七档在 0/18/38/50/62/80/100%，中段粉紫区占 40% —— 少于五档会变成廉价的双色
+          - 底是纯白 #ffffff + 1px 冷蓝网格 #ecf2f9，格距等于小写 x 高；导航文字 #737373，不参与渐变
+          - 丝带 logo 宽约 0.9 倍字高，带宽只有三角边长的 1/9，翻转跨度占边长 30%；背面用同色相压暗 20%
+Swaps:    源站手写体为商用字体 → Caveat Brush（OFL，笔触宽度与倾斜角最接近）；导航字体 → Inter
+Avoid:    两个字都上渐变、渐变里加白色高光、给手写字加阴影或描边、把 logo 拧三次以上、网格用暖灰
+-->
+
+<!-- 1 · 源：完整截图，仅此一处出现他人的图 -->
+<template id="source" data-name="Source · Freehand 导航截图，2032×544" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); }
+    img { display: block; width: 100%; height: auto; }
+  </style>
+  <img src="source.png" alt="参考图：白底导航栏，左侧彩色丝带 logo 与衬线字标，下方一行手写体「Thank you, stargazers」，后半段是橙到蓝的渐变">
+</template>
+
+<!-- 2 · 色板 -->
+<template id="palette" data-name="Palette · 白底、近黑墨、灰导航字、一段七档渐变" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 108px; border-radius: 10px; overflow: hidden; outline: 1px solid var(--taste-rule); }
+    .grad { display: flex; height: 44px; margin-top: 12px; border-radius: 8px; overflow: hidden; }
+    .grad div { flex: 1; }
+    .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 16px; margin-top: 20px; }
+    .keys i { display: block; width: 14px; height: 14px; border-radius: 4px; margin-bottom: 8px; outline: 1px solid var(--taste-rule); }
+    .hex { font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+    .role { color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:87;background:#ffffff"></div>
+      <div style="flex:4;background:#25282e"></div>
+      <div style="flex:3;background:#737373"></div>
+      <div style="flex:2;background:#ecf2f9"></div>
+      <div style="flex:1;background:#ff7c31"></div>
+      <div style="flex:1;background:#4471ff"></div>
+    </div>
+    <div class="grad">
+      <div style="background:#ff7c31"></div><div style="background:#ff5b41"></div><div style="background:#ff4e7d"></div>
+      <div style="background:#f74c9c"></div><div style="background:#e151c6"></div><div style="background:#904af4"></div>
+      <div style="background:#4471ff"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#ffffff"></i><span class="hex">#ffffff</span><div class="role">底 · 87% 面积</div></div>
+      <div><i style="background:#25282e"></i><span class="hex">#25282e</span><div class="role">墨 · 手写字，4%</div></div>
+      <div><i style="background:#737373"></i><span class="hex">#737373</span><div class="role">导航灰字，3%</div></div>
+      <div><i style="background:#ecf2f9"></i><span class="hex">#ecf2f9</span><div class="role">网格线 1px，2%</div></div>
+      <div><i style="background:#ff7c31"></i><span class="hex">#ff7c31</span><div class="role">渐变起 · 橙</div></div>
+      <div><i style="background:#ff5b41"></i><span class="hex">#ff5b41</span><div class="role">18% · 橙红</div></div>
+      <div><i style="background:#ff4e7d"></i><span class="hex">#ff4e7d</span><div class="role">38% · 玫红</div></div>
+      <div><i style="background:#f74c9c"></i><span class="hex">#f74c9c</span><div class="role">50% · 洋红</div></div>
+      <div><i style="background:#e151c6"></i><span class="hex">#e151c6</span><div class="role">62% · 紫红</div></div>
+      <div><i style="background:#904af4"></i><span class="hex">#904af4</span><div class="role">80% · 紫</div></div>
+      <div><i style="background:#4471ff"></i><span class="hex">#4471ff</span><div class="role">渐变止 · 蓝</div></div>
+    </div>
+  </div>
+</template>
+
+<!-- 3 · 字体 -->
+<template id="fonts" data-name="Fonts · 一支马克笔手写体，一支界面无衬线" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; grid-template-columns: auto 1fr; gap: 6px 28px; align-items: end; }
+    .aa { font-family: var(--taste-script); font-size: 132px; line-height: 0.78; }
+    .set { font-family: var(--taste-script); font-size: 22px; line-height: 30px; color: var(--taste-ink-soft); word-break: break-word; }
+    .weights { grid-column: 1 / -1; margin-top: 22px; border-top: 1px solid var(--taste-rule); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--taste-rule); }
+    .weights b { font-family: var(--taste-script); font-weight: 400; font-size: 34px; }
+    .weights em { font-style: normal; font-size: 26px; font-weight: 600; }
+    .weights span { font-size: 12px; color: var(--taste-ink-soft); white-space: nowrap; }
+    .name { grid-column: 1 / -1; margin-top: 14px; font-size: 13px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="weights">
+      <div><b>Thanks for reading</b><span>Caveat Brush 400 · 唯一的字重 · 手写标题与字标</span></div>
+      <div><em>Documentation</em><span>Inter 600 · 导航与按钮</span></div>
+      <div><em>Documentation</em><span>Inter 400 · 说明文字</span></div>
+    </div>
+    <div class="name">Caveat Brush（OFL）替源站商用手写体；Inter（OFL）替源站导航字体</div>
+  </div>
+</template>
+
+<!-- 4 · 字号阶梯 -->
+<template id="type-scale" data-name="Type scale · 手写大字到界面小字" data-w="700">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 210px; align-items: baseline; gap: 24px; padding: 12px 28px; border-top: 1px solid var(--taste-rule); }
+    .row:first-child { border-top: 0; padding-top: 26px; }
+    .row:last-child { padding-bottom: 26px; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .s { font-family: var(--taste-script); font-weight: 400; }
+  </style>
+  <div class="row"><span class="s" style="font-size: 96px; line-height: 92px">Made by hand</span><span class="label">hero · 400 · 96/92 · 0</span></div>
+  <div class="row"><span class="s" style="font-size: 56px; line-height: 58px">Ship it on Friday</span><span class="label">display · 400 · 56/58 · 0</span></div>
+  <div class="row"><span class="s" style="font-size: 30px; line-height: 36px">A quick note for you</span><span class="label">wordmark · 400 · 30/36 · 0</span></div>
+  <div class="row"><span style="font: 600 17px/24px var(--taste-sans)">Documentation</span><span class="label">nav · 600 · 17/24 · 0</span></div>
+  <div class="row"><span style="font: 400 14px/21px var(--taste-sans); color: var(--taste-ink-soft)">Updated two hours ago</span><span class="label">caption · 400 · 14/21 · 0</span></div>
+</template>
+
+<!-- 5 · 签名：那句话 -->
+<template id="signature" data-name="Signature · 黑笔写下的半句，丝带渐变接上后半句" data-w="940">
+  <style>
+    :host {
+      display: grid; place-items: center; height: 100%; background: var(--taste-ground);
+      background-image:
+        linear-gradient(var(--taste-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--taste-line) 1px, transparent 1px);
+      background-size: 46px 46px;
+      font-family: var(--taste-script); color: var(--taste-ink);
+    }
+    .line { margin: 0; padding: 0 40px; font-size: 118px; line-height: 1.02; font-weight: 400; white-space: nowrap; }
+    .g { background: var(--taste-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  </style>
+  <p class="line">So long, <span class="g">and thanks</span></p>
+</template>
+
+<!-- 6 · 渐变只用在一个词上 -->
+<template id="one-word" data-name="Gradient · 只染一个词，黑笔保持近黑" data-w="620">
+  <style>
+    :host { display: grid; place-items: center; height: 100%; background: var(--taste-ground); font-family: var(--taste-script); }
+    .stack { padding: 26px 34px; display: grid; gap: 4px; }
+    p { margin: 0; font-size: 58px; line-height: 62px; font-weight: 400; color: var(--taste-ink); white-space: nowrap; }
+    .g { background: var(--taste-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  </style>
+  <div class="stack">
+    <p>one word <span class="g">shines</span></p>
+    <p style="color: var(--taste-ink-soft); font-size: 22px; line-height: 28px; font-family: var(--taste-sans); font-weight: 400">渐变只给一个词；其余保持墨色</p>
+  </div>
+</template>
+
+<!-- 7 · 渐变七档的横向走向 -->
+<template id="gradient-run" data-name="Gradient · 七档从橙走到蓝，中段粉紫占四成" data-w="660">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-script); }
+    .wrap { padding: 30px 30px 26px; }
+    .word { font-size: 108px; line-height: 1.05; font-weight: 400; background: var(--taste-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; }
+    .bar { height: 10px; margin-top: 6px; border-radius: 5px; background: var(--taste-gradient); }
+    .ticks { display: flex; margin-top: 8px; font: 12px/16px var(--taste-sans); color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+    .ticks span { position: relative; }
+  </style>
+  <div class="wrap">
+    <div class="word">rainbow</div>
+    <div class="bar"></div>
+    <div class="ticks"><span style="width:18%">0</span><span style="width:20%">18</span><span style="width:12%">38</span><span style="width:12%">50</span><span style="width:18%">62</span><span style="width:20%">80</span><span>100</span></div>
+  </div>
+</template>
+
+<!-- 8 · 丝带 logo 的构造 -->
+<template id="ribbon-mark" data-name="Ribbon mark · 一条连续色带绕三角一圈，色调沿路径流动，右边缘折叠 data-w="660">
+  <style>
+    :host { display: block; background: var(--taste-ground); }
+    .wrap { display: flex; align-items: center; justify-content: center; gap: 34px; padding: 30px 26px; }
+    svg { display: block; }
+
+  </style>
+  <div class="wrap">
+    <svg width="26" height="26" viewBox="0 0 24 24" role="img" aria-label="26 像素下的折叠色带三角标：一条连续色带绕三角一圈，右边缘折叠"><defs><linearGradient id="tf00" gradientUnits="userSpaceOnUse" x1="15.6" y1="11.7" x2="10.6" y2="15.1"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.42"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.58"/></linearGradient><linearGradient id="tf01" gradientUnits="userSpaceOnUse" x1="10.6" y1="15.1" x2="7.1" y2="7.9"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.58"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.74"/></linearGradient><linearGradient id="tf02" gradientUnits="userSpaceOnUse" x1="7.1" y1="7.9" x2="14" y2="5.8"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.74"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.88"/></linearGradient><linearGradient id="tf03" gradientUnits="userSpaceOnUse" x1="14" y1="5.8" x2="15.6" y2="11.7"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.88"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:1"/></linearGradient></defs><path d="M15.2 11.5L14.5 11.2L16.1 11.9Z" style="fill:var(--taste-ink)"/><path d="M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z" fill="url(#tf00)"/><path d="M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z" fill="url(#tf01)"/><path d="M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z" fill="url(#tf02)"/><path d="M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z" fill="url(#tf03)"/><circle cx="6" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="18" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="12" cy="18" r="2.1" style="fill:var(--taste-ink)"/><path fill-rule="evenodd" d="M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z" style="fill:var(--taste-ink)"/></svg>
+    <svg width="52" height="52" viewBox="0 0 24 24" role="img" aria-label="52 像素下的色带三角标"><defs><linearGradient id="tf10" gradientUnits="userSpaceOnUse" x1="15.6" y1="11.7" x2="10.6" y2="15.1"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.42"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.58"/></linearGradient><linearGradient id="tf11" gradientUnits="userSpaceOnUse" x1="10.6" y1="15.1" x2="7.1" y2="7.9"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.58"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.74"/></linearGradient><linearGradient id="tf12" gradientUnits="userSpaceOnUse" x1="7.1" y1="7.9" x2="14" y2="5.8"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.74"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.88"/></linearGradient><linearGradient id="tf13" gradientUnits="userSpaceOnUse" x1="14" y1="5.8" x2="15.6" y2="11.7"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.88"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:1"/></linearGradient></defs><path d="M15.2 11.5L14.5 11.2L16.1 11.9Z" style="fill:var(--taste-ink)"/><path d="M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z" fill="url(#tf10)"/><path d="M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z" fill="url(#tf11)"/><path d="M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z" fill="url(#tf12)"/><path d="M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z" fill="url(#tf13)"/><circle cx="6" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="18" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="12" cy="18" r="2.1" style="fill:var(--taste-ink)"/><path fill-rule="evenodd" d="M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z" style="fill:var(--taste-ink)"/></svg>
+    <svg width="132" height="132" viewBox="0 0 24 24" role="img" aria-label="132 像素下的折叠色带三角标：色调沿路径从浅到深流动，右边缘带宽收到 42% 并翻面"><defs><linearGradient id="tf20" gradientUnits="userSpaceOnUse" x1="15.6" y1="11.7" x2="10.6" y2="15.1"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.42"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.58"/></linearGradient><linearGradient id="tf21" gradientUnits="userSpaceOnUse" x1="10.6" y1="15.1" x2="7.1" y2="7.9"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.58"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.74"/></linearGradient><linearGradient id="tf22" gradientUnits="userSpaceOnUse" x1="7.1" y1="7.9" x2="14" y2="5.8"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.74"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.88"/></linearGradient><linearGradient id="tf23" gradientUnits="userSpaceOnUse" x1="14" y1="5.8" x2="15.6" y2="11.7"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.88"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:1"/></linearGradient></defs><path d="M15.2 11.5L14.5 11.2L16.1 11.9Z" style="fill:var(--taste-ink)"/><path d="M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z" fill="url(#tf20)"/><path d="M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z" fill="url(#tf21)"/><path d="M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z" fill="url(#tf22)"/><path d="M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z" fill="url(#tf23)"/><circle cx="6" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="18" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="12" cy="18" r="2.1" style="fill:var(--taste-ink)"/><path fill-rule="evenodd" d="M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z" style="fill:var(--taste-ink)"/></svg>
+  </div>
+</template>
+
+<!-- 9 · 导航：logo 有彩，字是灰的 -->
+<template id="nav-bar" data-name="Nav bar · 彩色丝带 logo 配灰字导航，悬停转深" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .bar { display: flex; align-items: center; gap: 34px; padding: 24px 30px; border-bottom: 1px solid var(--taste-rule); }
+    .brand { display: flex; align-items: center; gap: 9px; margin-right: auto; }
+    .brand span { font-family: var(--taste-script); font-size: 30px; line-height: 1; color: var(--taste-ink); }
+    a { font-size: 17px; font-weight: 600; color: var(--taste-ink-soft); text-decoration: none; padding: 6px 2px; border-bottom: 2px solid transparent; transition: color 140ms var(--taste-ease), border-color 140ms var(--taste-ease); }
+    a:hover, a.is-hover { color: var(--taste-ink); border-bottom-color: var(--taste-accent); }
+    a:focus-visible { outline: 2px solid var(--taste-ink); outline-offset: 4px; border-radius: 3px; }
+    @media (prefers-reduced-motion: reduce) { a { transition: none; } }
+  </style>
+  <div class="bar">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="tf30" gradientUnits="userSpaceOnUse" x1="15.6" y1="11.7" x2="10.6" y2="15.1"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.42"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.58"/></linearGradient><linearGradient id="tf31" gradientUnits="userSpaceOnUse" x1="10.6" y1="15.1" x2="7.1" y2="7.9"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.58"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.74"/></linearGradient><linearGradient id="tf32" gradientUnits="userSpaceOnUse" x1="7.1" y1="7.9" x2="14" y2="5.8"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.74"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.88"/></linearGradient><linearGradient id="tf33" gradientUnits="userSpaceOnUse" x1="14" y1="5.8" x2="15.6" y2="11.7"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.88"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:1"/></linearGradient></defs><path d="M15.2 11.5L14.5 11.2L16.1 11.9Z" style="fill:var(--taste-ink)"/><path d="M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z" fill="url(#tf30)"/><path d="M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z" fill="url(#tf31)"/><path d="M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z" fill="url(#tf32)"/><path d="M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z" fill="url(#tf33)"/><circle cx="6" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="18" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="12" cy="18" r="2.1" style="fill:var(--taste-ink)"/><path fill-rule="evenodd" d="M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z" style="fill:var(--taste-ink)"/></svg>
+      <span>Freehand</span>
+    </div>
+    <a href="#docs">Documentation</a>
+    <a href="#changelog" class="is-hover">Changelog</a>
+    <a href="#pricing">Pricing</a>
+  </div>
+</template>
+
+<!-- 10 · 笔触特写 -->
+<template id="brush-stroke" data-name="Brush · 圆头起笔、收笔变细、约 12° 倾斜" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); }
+    .wrap { padding: 30px 34px; display: grid; gap: 18px; justify-items: start; }
+    .stroke { font-family: var(--taste-script); font-size: 150px; line-height: 0.9; color: var(--taste-ink); }
+    .note { font: 13px/19px var(--taste-sans); color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="stroke">Thank</div>
+    <div class="note">圆头起笔、收笔变细、整体约 12° 倾斜；笔宽约为小写 x 高的 1/4</div>
+  </div>
+</template>
+
+<!-- 11 · 动效：渐变沿词滑过 -->
+<template id="gradient-motion" data-name="Motion · 渐变从词尾滑回词首，停顿 1.4 秒" data-w="560">
+  <style>
+    :host { display: grid; place-items: center; height: 100%; background: var(--taste-ground); font-family: var(--taste-script); }
+    .wrap { padding: 28px 30px; display: grid; gap: 16px; justify-items: center; }
+    .word { font-size: 92px; line-height: 1; background: linear-gradient(90deg, #ff7c31 0%, #ff5b41 18%, #ff4e7d 38%, #f74c9c 50%, #e151c6 62%, #904af4 80%, #4471ff 100%) 200% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: sweep 4.2s var(--taste-ease) infinite; }
+    @keyframes sweep { 0%, 12% { background-position: 200% 0; } 52%, 66% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
+    button { font: 500 13px/1 var(--taste-sans); color: var(--taste-ink); background: transparent; border: 1px solid var(--taste-rule); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+    button:hover { background: #f5f8fc; }
+    button:focus-visible { outline: 2px solid var(--taste-ink); outline-offset: 2px; }
+    .paused .word { animation-play-state: paused; }
+    @media (prefers-reduced-motion: reduce) { .word { animation: none; background-position: 0% 0; } }
+  </style>
+  <div class="wrap">
+    <div class="word">colour</div>
+    <button type="button" data-pause>Pause</button>
+  </div>
+</template>
+<script>taste.setup('gradient-motion', (root) => {
+  const wrap = root.querySelector('.wrap');
+  const btn = root.querySelector('[data-pause]');
+  const toggle = () => {
+    const on = wrap.classList.toggle('paused');
+    btn.textContent = on ? 'Play' : 'Pause';
+  };
+  btn.addEventListener('click', toggle);
+  return () => btn.removeEventListener('click', toggle);
+});</script>
+
+<!-- 12 · 应用：这套品味放到源站没有的东西上 -->
+<template id="application" data-name="Application · 订阅确认卡，手写标题 + 一个词上渐变" data-w="600">
+  <style>
+    :host { display: grid; place-items: center; height: 100%; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .card { width: 100%; padding: 34px 36px 30px; background: #ffffff; border: 1px solid var(--taste-rule); border-radius: 14px; box-sizing: border-box; }
+    .mark { display: flex; align-items: center; gap: 9px; }
+    .mark span { font-family: var(--taste-script); font-size: 26px; line-height: 1; color: var(--taste-ink); }
+    h2 { margin: 22px 0 0; font-family: var(--taste-script); font-weight: 400; font-size: 62px; line-height: 60px; color: var(--taste-ink); }
+    .g { background: var(--taste-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    p { margin: 12px 0 0; font-size: 15px; line-height: 23px; color: var(--taste-ink-soft); max-width: 46ch; }
+    .row { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
+    input { flex: 1; min-width: 0; font: 400 15px/1 var(--taste-sans); color: var(--taste-ink); padding: 12px 14px; border: 1px solid #d7dfea; border-radius: 8px; background: #fff; }
+    input::placeholder { color: #9aa3b0; }
+    input:focus-visible { outline: 2px solid var(--taste-ink); outline-offset: 1px; }
+    button { font: 600 15px/1 var(--taste-sans); color: #fff; background: var(--taste-ink); border: 0; border-radius: 8px; padding: 13px 20px; cursor: pointer; transition: background-color 140ms var(--taste-ease); }
+    button:hover { background: #3a3e46; }
+    button:focus-visible { outline: 2px solid var(--taste-ink); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="card">
+    <div class="mark">
+      <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="tf40" gradientUnits="userSpaceOnUse" x1="15.6" y1="11.7" x2="10.6" y2="15.1"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.42"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.58"/></linearGradient><linearGradient id="tf41" gradientUnits="userSpaceOnUse" x1="10.6" y1="15.1" x2="7.1" y2="7.9"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.58"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.74"/></linearGradient><linearGradient id="tf42" gradientUnits="userSpaceOnUse" x1="7.1" y1="7.9" x2="14" y2="5.8"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.74"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:0.88"/></linearGradient><linearGradient id="tf43" gradientUnits="userSpaceOnUse" x1="14" y1="5.8" x2="15.6" y2="11.7"><stop offset="0" style="stop-color:var(--taste-ink);stop-opacity:0.88"/><stop offset="1" style="stop-color:var(--taste-ink);stop-opacity:1"/></linearGradient></defs><path d="M15.2 11.5L14.5 11.2L16.1 11.9Z" style="fill:var(--taste-ink)"/><path d="M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z" fill="url(#tf40)"/><path d="M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z" fill="url(#tf41)"/><path d="M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z" fill="url(#tf42)"/><path d="M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z" fill="url(#tf43)"/><circle cx="6" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="18" cy="6" r="1.7" style="fill:var(--taste-ink)"/><circle cx="12" cy="18" r="2.1" style="fill:var(--taste-ink)"/><path fill-rule="evenodd" d="M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z" style="fill:var(--taste-ink)"/></svg>
+      <span>Freehand</span>
+    </div>
+    <h2>You are <span class="g">in.</span></h2>
+    <p>One letter a week, on a Sunday. No tracking pixels, and the archive stays readable without an account.</p>
+    <div class="row">
+      <input type="email" placeholder="you@example.com" aria-label="Email address">
+      <button type="button">Join</button>
+    </div>
+  </div>
+</template>
+
+</body>
+</html>

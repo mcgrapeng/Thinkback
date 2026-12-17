@@ -85,11 +85,99 @@ neueface-annotate::part(list){left:auto;right:12px;bottom:52px;translate:none}
     document.head.append(s)
   })
 
+  /* Words in a piece must be selectable: a drag that starts on text is a selection, not a
+     pan. Two things in a browser stop that, and neither is fixable with CSS:
+
+       - a link drags the link instead of selecting its text, and a button's own label is
+         never selectable (measured: `user-select:text` on a button label changes nothing);
+       - a control that is still a control activates on the click that ends a selection,
+         and the text it just rewrote takes the selection with it.
+
+     So the controls stop being controls: an <a> becomes a <span role="link"> with its
+     href kept in data-href, a <button> a <span role="button">. Both keep their role,
+     their focus ring and their key handling, and both let the words be selected. And a
+     click that ends a selection is swallowed, so the control stays quiet.
+
+     This runs before the item's setup, so a setup that keeps a reference to the button
+     binds to the element that is really in the DOM. The piece's own CSS keeps styling
+     `button`; the rewrite below widens those rules to the new elements. */
+  function makeWordsSelectable(root) {
+    for (const st of root.querySelectorAll('style')) {
+      st.textContent = st.textContent
+        .replace(/(^|[\s,>+~])button(?=[\s,>+~.:#\[]|$)/g, '$1[role=button]')
+        .replace(/\[role=button\]:disabled/g, '[role=button].is-disabled')
+    }
+    // A control that is clicked after a drag was a selection, not a click: the browser
+    // does not fire a click on a control when the drag selected words, and neither should
+    // this one -- otherwise the setup rewrites the very words that were just selected.
+    // Movement is not the test: selecting a short word moves the pointer only a few
+    // pixels. What tells a selection from a click is the selection itself.
+    const quietAfterDrag = (el) => {
+      let before = ''
+      el.addEventListener('pointerdown', () => {
+        const s = getSelection()
+        before = s && s.rangeCount ? s.toString() : ''
+      }, true)
+      el.addEventListener('click', (e) => {
+        const s = getSelection()
+        const now = s && s.rangeCount ? s.toString() : ''
+        if (!now || now === before) return
+        e.stopImmediatePropagation()
+        e.preventDefault()
+      }, true)
+    }
+    const rewrite = (el, role) => {
+      const next = document.createElement('span')
+      next.setAttribute('role', role)
+      next.className = el.className
+      next.style.cssText = el.style.cssText
+      next.innerHTML = el.innerHTML
+      for (const a of el.attributes) if (a.name !== 'type' && a.name !== 'href') next.setAttribute(a.name, a.value)
+      if (el.disabled) {
+        next.setAttribute('aria-disabled', 'true')
+        next.classList.add('is-disabled')
+        // A disabled <button> does not fire click; a span has to be told.
+        next.addEventListener('click', (e) => {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+        }, true)
+      } else {
+        next.tabIndex = 0
+      }
+      el.parentNode.replaceChild(next, el)
+      quietAfterDrag(next)
+      return next
+    }
+    for (const a of [...root.querySelectorAll('a[href]')]) {
+      const href = a.getAttribute('href')
+      const link = rewrite(a, 'link')
+      link.dataset.href = href
+      link.addEventListener('click', () => {
+        if (href.startsWith('#')) location.hash = href
+        else location.href = href
+      })
+      link.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        link.click()
+      })
+    }
+    for (const btn of [...root.querySelectorAll('button')]) {
+      const button = rewrite(btn, 'button')
+      button.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        button.click()
+      })
+    }
+  }
+
   function mount(host, tpl) {
     const root = host.attachShadow({ mode: 'open' })
     const content = tpl.content.cloneNode(true)
     content.querySelectorAll('script').forEach((s) => s.remove())
     root.append(content)
+    makeWordsSelectable(root)
     const fn = setups.get(tpl.id)
     if (!fn) return null
     try {
