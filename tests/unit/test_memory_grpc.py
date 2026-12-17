@@ -549,3 +549,56 @@ def test_list_memory_types_over_grpc_reports_a_ttl_type(
     assert state.retention == "ttl"
     assert state.HasField("ttl_days")
     assert state.ttl_days == 90
+
+
+# ── 四态动作语义与准入计数在 gRPC 面上可见（ADR-0023）──────────────────
+#
+# 审核发现：请求方向接了 ``requester``，**响应方向没接** ——
+# gRPC 客户端拿不到 ``suggested_action`` 与 ``filtered_out``，
+# 于是这条契约在 gRPC 面上等于不存在。
+
+
+def test_recall_response_carries_the_suggested_action() -> None:
+    """gRPC 响应必须带 ``suggested_action``（四态动作语义）。
+
+    HTTP 有、gRPC 没有 ⇒ 只用 gRPC 的调用方拿不到这条契约。
+    """
+    from thinkback.rpc.servicer import MemoryServicer
+
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=FakeMemoryBackend(),
+        l3_write_mode="sync",
+    )
+    servicer = MemoryServicer(service)
+
+    resp = servicer.Recall(
+        pb.RecallRequest(user_id="u1", session_id="s1", query="hello"),
+        cast(Any, _RecordingContext()),
+    )
+
+    assert resp.suggested_action in {"answer", "answer_redacted", "refuse", "no_memory"}
+    assert resp.filtered_out == 0
+
+
+def test_recall_response_carries_the_filtered_out_count() -> None:
+    """被准入挡掉的条数必须能透到 gRPC 客户端（只含条数，不含内容）。"""
+    from thinkback.rpc.servicer import MemoryServicer
+
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=FakeMemoryBackend(),
+        l3_write_mode="sync",
+    )
+    servicer = MemoryServicer(service)
+
+    resp = servicer.Recall(
+        pb.RecallRequest(user_id="u1", session_id="s1", query="hello"),
+        cast(Any, _RecordingContext()),
+    )
+
+    # 字段存在且是可读整数 —— proto 缺字段时读出来是 0，测不出差别，
+    # 所以这里同时断言它确实在 proto 的描述里。
+    assert "filtered_out" in pb.RecallResponse.DESCRIPTOR.fields_by_name
+    assert "suggested_action" in pb.RecallResponse.DESCRIPTOR.fields_by_name
+    assert isinstance(resp.filtered_out, int)

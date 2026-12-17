@@ -17,7 +17,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from thinkback.api import dependencies
+from thinkback.domain.admission import DefaultAdmissionLayer
 from thinkback.infra.config import Settings
 
 
@@ -66,3 +69,61 @@ def test_reset_memory_service_clears_the_singleton() -> None:
     """lifespan 退出时必须清空单例 —— 否则下一轮生命周期复用已关闭的仓储。"""
     dependencies.reset_memory_service()
     assert dependencies._memory_service is None
+
+
+# ── 召回准入层的生产接线（ADR-0022）─────────────────────────────────────
+#
+# 审核发现：``get_memory_service`` 构造 ``MemoryService`` 时**从不**传
+# ``admission_layer``，于是 ``requester`` 在生产上是装饰字段 ——
+# 调用方带上身份也没人过滤。这是 fail-open：
+# ADR-0022 §4 要求「作用域过滤不能是可选参数」。
+#
+# 这里钉的是**装配决定**，不是整条生产链路（那要起 PG + Milvus）。
+# 钉法：把构造过程的依赖替身掉，只看 ``MemoryService`` 收到的
+# ``admission_layer`` 是不是按配置装上了。
+
+
+class _RecordingMemoryService:
+    """记录构造参数的 ``MemoryService`` 替身。"""
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+
+
+def _build_service_with_admission(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> object:
+    """按 ``memory_admission_enabled`` 跑一次真实装配，返回构造参数。"""
+    monkeypatch.setattr(dependencies, "_memory_service", None, raising=False)
+    monkeypatch.setattr(dependencies, "SqlAlchemyMemoryRepository", lambda **_: object())
+    monkeypatch.setattr(dependencies, "get_memory_backend", lambda _s: object())
+    monkeypatch.setattr(dependencies, "Mem0EngineAdapter", lambda backend: object())
+    monkeypatch.setattr(dependencies, "build_registry_provider", lambda _s: None)
+    monkeypatch.setattr(dependencies, "get_l2_summary_composer", lambda _s: None)
+    monkeypatch.setattr(dependencies, "build_decay_sweeper", lambda *_a, **_k: None)
+    monkeypatch.setattr(dependencies, "MemoryService", _RecordingMemoryService)
+    monkeypatch.setattr(
+        dependencies,
+        "settings",
+        _settings(memory_admission_enabled=enabled),
+    )
+    return dependencies.get_memory_service()
+
+
+def test_admission_layer_is_installed_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``memory_admission_enabled=true`` ⇒ 装配时必须装上准入层。
+
+    没装上的话，生产上 ``requester`` 只是个装饰字段：调用方带上身份
+    也不会被过滤 —— 而那正是 ADR-0022 §4 禁止的 fail-open。
+    """
+    service = _build_service_with_admission(monkeypatch, enabled=True)
+
+    assert isinstance(service.kwargs["admission_layer"], DefaultAdmissionLayer)
+
+
+def test_admission_layer_is_absent_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认**不装**准入层（存量数据没有受众标签，打开会像「记忆全丢了」）。
+
+    「没装」是显式安装的选择，不是遗漏 —— 所以默认关。
+    """
+    service = _build_service_with_admission(monkeypatch, enabled=False)
+
+    assert service.kwargs["admission_layer"] is None
