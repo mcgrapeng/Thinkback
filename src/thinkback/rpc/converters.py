@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from thinkback.domain.admission import Requester
+from thinkback.domain.admission import AccessGrant, Requester, Visibility
 from thinkback.infra.config import get_settings
 from thinkback.memory.schemas import (
     DEFAULT_NAMESPACE,
@@ -228,6 +228,28 @@ def to_append_event_request(req: pb.AppendEventRequest) -> AppendEventRequest:
         memory_type=req.memory_type if req.HasField("memory_type") else None,
         round_index=req.round_index if req.HasField("round_index") else None,
         metadata=dict(req.metadata),
+        access_grant=_to_access_grant(req) if req.HasField("access_grant") else None,
+    )
+
+
+def _to_access_grant(req: pb.AppendEventRequest) -> AccessGrant:
+    """proto 的 AccessGrant → 领域模型（ADR-0022）。
+
+    可见性取字符串（不是枚举）：proto 侧不用 enum 是为了将来加取值
+    不必改线格式；非法值在这里直接报错，而不是静默落成某个默认可见性。
+    """
+    grant = req.access_grant
+    try:
+        visibility = Visibility(grant.visibility)
+    except ValueError as exc:
+        raise ValueError(
+            f"access_grant.visibility must be one of private/group/public: {grant.visibility!r}"
+        ) from exc
+    return AccessGrant(
+        visibility=visibility,
+        owner_id=grant.owner_id,
+        group_id=grant.group_id,
+        redact=grant.redact,
     )
 
 

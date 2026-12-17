@@ -24,6 +24,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from thinkback.api.memory import _run_read_memory_call, _run_write_memory_call
+from thinkback.domain.admission import AccessGrant
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.memory.schemas import (
     AppendEventRequest,
@@ -157,6 +158,15 @@ def create_mcp_server(
                 )
             ),
         ] = None,
+        access_grant: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description=(
+                    "可见性标签（ADR-0022）：visibility / owner_id / group_id / redact。"
+                    "不传 = 未打标（准入开启时对所有人不可见）。"
+                )
+            ),
+        ] = None,
     ) -> AppendMemoryResponse:
         """写入一条原始事件，触发 L1/L2 更新与 L3 沉淀。
 
@@ -183,6 +193,7 @@ def create_mcp_server(
             ),
             namespace=namespace,
             memory_type=memory_type,
+            access_grant=(AccessGrant(**access_grant) if access_grant is not None else None),
         )
         return await _run_write_memory_call(service.append, request.to_internal())
 

@@ -993,3 +993,28 @@ def test_single_candidate_id_is_part_of_the_contract() -> None:
 
     assert seen == [SINGLE_CANDIDATE_ID]
     assert SINGLE_CANDIDATE_ID == "__single__"
+
+
+# ── 空串受众（未打标）必须把交集压成空（ADR-0022 §4）────────────────────
+#
+# 审核复现的泄漏：``narrowest_audience(['public', ''])`` 原来返回
+# ``'public'`` —— 空串被 filter 掉了，等于「未打标的那一轮不参与求交」。
+# 未打标在其它地方都意味着「谁都看不到」，聚合时必须一致。
+
+
+def test_narrowest_audience_of_a_labeled_and_an_unlabeled_round_is_empty() -> None:
+    """有未打标轮次 ⇒ 交集为空（不是取那个有标签的）。
+
+    这是审核复现的真实泄漏：public 轮 + 未打标轮合成摘要后，
+    摘要的受众曾经是 ``public`` —— 未打标内容流给了所有人。
+    """
+    assert narrowest_audience(["public", ""]) == ""
+    assert narrowest_audience(["user:alice", ""]) == ""
+    assert narrowest_audience(["group:team-a", ""]) == ""
+    assert narrowest_audience(["", "public"]) == ""
+
+
+def test_narrowest_audience_with_any_unlabeled_round_is_empty() -> None:
+    """只要有一轮未打标，不管其余轮是什么 ⇒ 空串。"""
+    assert narrowest_audience(["public", "public", ""]) == ""
+    assert narrowest_audience(["user:alice", "user:alice", ""]) == ""

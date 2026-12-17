@@ -195,6 +195,7 @@ class AppendEventRequest(_message.Message):
         "memory_type",
         "round_index",
         "metadata",
+        "access_grant",
     )
     class MetadataEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -212,6 +213,7 @@ class AppendEventRequest(_message.Message):
     MEMORY_TYPE_FIELD_NUMBER: _ClassVar[int]
     ROUND_INDEX_FIELD_NUMBER: _ClassVar[int]
     METADATA_FIELD_NUMBER: _ClassVar[int]
+    ACCESS_GRANT_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     user_id: str
     session_id: str
@@ -220,6 +222,7 @@ class AppendEventRequest(_message.Message):
     memory_type: str
     round_index: int
     metadata: _containers.ScalarMap[str, str]
+    access_grant: AccessGrant
     def __init__(
         self,
         request_id: _Optional[str] = ...,
@@ -230,6 +233,25 @@ class AppendEventRequest(_message.Message):
         memory_type: _Optional[str] = ...,
         round_index: _Optional[int] = ...,
         metadata: _Optional[_Mapping[str, str]] = ...,
+        access_grant: _Optional[_Union[AccessGrant, _Mapping]] = ...,
+    ) -> None: ...
+
+class AccessGrant(_message.Message):
+    __slots__ = ("visibility", "owner_id", "group_id", "redact")
+    VISIBILITY_FIELD_NUMBER: _ClassVar[int]
+    OWNER_ID_FIELD_NUMBER: _ClassVar[int]
+    GROUP_ID_FIELD_NUMBER: _ClassVar[int]
+    REDACT_FIELD_NUMBER: _ClassVar[int]
+    visibility: str
+    owner_id: str
+    group_id: str
+    redact: bool
+    def __init__(
+        self,
+        visibility: _Optional[str] = ...,
+        owner_id: _Optional[str] = ...,
+        group_id: _Optional[str] = ...,
+        redact: bool = ...,
     ) -> None: ...
 
 class AppendEventResponse(_message.Message):

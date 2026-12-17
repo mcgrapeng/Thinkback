@@ -280,6 +280,13 @@ class AppendEventRequest(BaseModel):
         default_factory=dict,
         description="调用方附加元数据；只用于索引和后端 metadata，不应放入密钥或大对象。",
     )
+    access_grant: AccessGrant | None = Field(
+        default=None,
+        description=(
+            "可见性标签（ADR-0022）。落成 metadata 的顶层标量，因此能拼进"
+            "向量库的检索过滤条件。不传 = 未打标（准入开启时对所有人不可见）。"
+        ),
+    )
 
     @field_validator("namespace")
     @classmethod
@@ -328,6 +335,7 @@ class AppendEventRequest(BaseModel):
             round_index=self.round_index,
             namespace=self.namespace,
             metadata=metadata,
+            access_grant=self.access_grant,
         )
 
 
