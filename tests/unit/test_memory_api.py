@@ -638,3 +638,61 @@ def test_update_memory_with_restricted_content_returns_403_fail_closed(client, m
         f"restricted_or_unsafe update 必须 403，实际 {response.status_code}: {response.text}"
     )
     assert "fail-closed" in response.json()["detail"]
+
+
+def test_recall_carries_requester_and_four_state_action(client, monkeypatch) -> None:
+    """HTTP 召回契约：携带 requester 时准入生效，且返回四态动作与计数。
+
+    MCP 那条接入面已经用契约用例钉住了，HTTP 这条必须同等钉住 ——
+    否则「准入只在一半入口上生效」会静默存在（第三轮审核的教训）。
+    """
+    from thinkback.domain.admission import DefaultAdmissionLayer
+
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=FakeMemoryBackend(),
+        admission_layer=DefaultAdmissionLayer(),
+    )
+    monkeypatch.setattr("thinkback.api.dependencies._memory_service", service)
+
+    payload = append_payload()
+    payload["access_grant"] = {"visibility": "private", "owner_id": "user-1"}
+    assert client.post("/v2/memory/events", json=payload).status_code == 200
+
+    # 属主：answer + 内容可见
+    owner = client.post(
+        "/v2/memory/recall",
+        json={
+            "user_id": "user-1",
+            "session_id": "session-1",
+            "query": "睡觉偏好",
+            "requester": {"requester_id": "user-1"},
+        },
+    )
+    assert owner.status_code == 200
+    assert owner.json()["suggested_action"] == "answer"
+    assert owner.json()["filtered_out"] == 0
+
+    # 别人：refuse + 计数，且正文不含受保护内容
+    other = client.post(
+        "/v2/memory/recall",
+        json={
+            "user_id": "user-1",
+            "session_id": "session-1",
+            "query": "睡觉偏好",
+            "requester": {"requester_id": "attacker"},
+        },
+    )
+    assert other.status_code == 200
+    assert other.json()["suggested_action"] == "refuse"
+    assert other.json()["filtered_out"] >= 1
+    assert "催睡觉" not in other.text
+
+    # 装了准入层却不带身份：fail-closed（空 items + refuse）
+    anonymous = client.post(
+        "/v2/memory/recall",
+        json={"user_id": "user-1", "session_id": "session-1", "query": "麻薯"},
+    )
+    assert anonymous.status_code == 200
+    assert anonymous.json()["suggested_action"] == "refuse"
+    assert anonymous.json()["items"] == []
