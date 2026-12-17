@@ -71,6 +71,10 @@ thinkback-mcp --namespace semiconductor --user-id u-1024
 - **写之前先问 `list_memory_types`**。`append_memory` 的 `memory_type` 必须取自
   本 namespace 的注册表；接入方没有枚举清单就只能猜，猜错就是一条 400。
   清单还带上 TTL、分类与冲突策略，接入方据此决定哪些内容值得记。
+- **准入开启时必须给 `access_grant`**（ADR-0022）。`append_memory` 的
+  `access_grant` 参数带 `visibility` / `owner_id` / `group_id` / `redact`。
+  不传 = 未打标；准入层开启时未打标记忆**对所有人不可见**（fail-closed）。
+  注意：直接写 `metadata` 的 `acl_*` 键是**无效**的 —— 服务层会剔除它们。
 - **别指望 `conflict: overwrite` 对企业事实生效**，除非该类型配了抽取指令
   （要求 LLM 写成「属性名：值」）。没配指令的类型只认 9 个中文个人槽位
   （昵称/宠物/生日/住址/饮品/食物/睡眠/工作状态/沟通偏好），槽位之外的事实

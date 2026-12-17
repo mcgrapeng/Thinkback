@@ -41,6 +41,13 @@ response = client.post(
             "payload": "I prefer dark mode and vim keybindings.",
             "occurred_at": "2026-01-15T10:00:00Z",
         },
+        # 可见性标签（ADR-0022）：不传 = 未打标，准入开启时对所有人不可见。
+        # 不要企图直接写 metadata 的 acl_* 键 —— 服务层会剔除它们。
+        "access_grant": {
+            "visibility": "private",
+            "owner_id": "alice",
+            "redact": False,
+        },
     },
 )
 print(response.json()["task_id"])  # track async L3 extraction

@@ -5439,7 +5439,6 @@ L2 更新 (缓存失效)
         return filled
 
     @staticmethod
-    @staticmethod
     def _query_conflict_slot(query: str) -> str | None:
         """查询侧槽位识别（引擎在 ``domain.slots``）。"""
 

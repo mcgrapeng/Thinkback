@@ -750,3 +750,186 @@ def test_answer_redacted_does_not_leak_to_an_unauthorized_requester() -> None:
 
     assert not any("4200" in item.content for item in response.items)
     assert response.suggested_action is SuggestedAction.REFUSE
+
+
+# ── 混合标签的 L2 摘要不能泄漏未打标轮次（ADR-0022 §4）─────────────────
+#
+# 审核复现的 P0：``narrowest_audience`` 把空串受众 filter 掉了，于是
+# 「public 轮 + 未打标轮」合成的摘要受众变成 ``public`` —— 未打标轮次的
+# 内容通过摘要流给了所有人。这正是 OpenViking 的 ``bypass_acl=True`` 泄漏。
+
+
+def test_l2_summary_with_an_unlabeled_round_is_not_visible_to_anyone() -> None:
+    """摘要里混了一轮未打标 ⇒ 摘要受众为空 ⇒ 对所有人不可见。
+
+    空串 = 无标签 = 谁都看不到（fail-closed），聚合时必须一致 ——
+    不能因为「另一轮有标签」就把未打标那轮的内容流传出去。
+    """
+    from thinkback.domain.admission import narrowest_audience
+
+    assert narrowest_audience(["public", ""]) == ""
+    assert narrowest_audience(["user:user-1", ""]) == ""
+    assert narrowest_audience(["group:team-a", ""]) == ""
+
+
+def test_mixed_label_and_unlabeled_rounds_do_not_leak_through_the_summary() -> None:
+    """端到端：public 轮 + 未打标轮 ⇒ 越权者拿不到未打标内容。
+
+    这条是审核复现的完整路径：两轮合成摘要 → 摘要的 ``acl_audience``
+    决定谁能看到摘要 → 未打标内容不能出现在任何人的摘要里。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    # public 轮（有标签）
+    _write(
+        service,
+        round_id="round-public",
+        content="青鸟计划的公开信息",
+        grant=AccessGrant(Visibility.PUBLIC),
+    )
+    # 未打标轮（升级前的历史数据）
+    _write(
+        service,
+        round_id="round-unlabeled",
+        content="未打标敏感内容 TopSecretUnlabelled",
+    )
+
+    # 强制把两轮合成摘要（模拟 L2 刷新）。
+    # 注意 scope 口径：L1/L2 journal 的 ``memory_scope_id`` 就是 session_id
+    # （不是 L3 那个 namespace 级 scope）—— 用错 scope 会让这条用例空跑。
+    repo = service.repository
+    rounds = list(
+        repo.list_rounds(user_id="user-1", memory_scope_id="session-1", session_id="session-1")
+    )
+    assert len(rounds) == 2, f"两轮都要在 journal 里（实际 {len(rounds)} 轮）"
+    # 一轮有标签、一轮没有 —— 这正是审核复现的混合场景
+    audiences = sorted(str((r.request_metadata or {}).get("acl_audience") or "") for r in rounds)
+    assert audiences == ["", "public"], f"混合标签场景没构造对：{audiences}"
+    repo.upsert_summary_from_rounds("user-1", "session-1", rounds)
+
+    summary = repo.get_summary("user-1", "session-1")
+    assert summary is not None
+    assert summary.acl_audience == "", "摘要混入未打标轮次后受众必须为空（fail-closed）"
+
+    # 外部请求者（无任何权限）也拿不到未打标内容
+    outsider = _recall(service, requester=Requester(requester_id="outsider"))
+    assert not any("TopSecretUnlabelled" in item.content for item in outsider.items)
+
+    # 连有 public 权限的也不该看到（摘要整体被挡）
+    public_reader = _recall(service, requester=Requester(requester_id="anyone"))
+    assert not any("TopSecretUnlabelled" in item.content for item in public_reader.items)
+
+
+# ── 外部写入契约能打可见性标签（ADR-0022 §3）─────────────────────────────
+#
+# 审核复现的 P0：``AppendEventRequest``（HTTP /v2/memory/events、gRPC
+# AppendEvent、MCP append_memory）**没有** access_grant 字段，而
+# ``service.append`` 会把 metadata 里的 acl_* 键剔掉。于是在准入开启的
+# 部署里，任何**外部调用方**写进去的记忆都是未打标 ⇒ 对所有人不可见
+# ⇒ 这个功能按文档根本用不起来。
+
+
+def test_append_event_request_accepts_an_access_grant() -> None:
+    """HTTP 写入契约（``AppendEventRequest``）必须能带 ``access_grant``。"""
+    from thinkback.memory.schemas import AppendEventRequest, SourceEvent
+
+    request = AppendEventRequest(
+        request_id="req-1",
+        user_id="u",
+        session_id="s",
+        event=SourceEvent(
+            event_id="e1",
+            source="chat_round",
+            role="user",
+            payload="hello",
+            occurred_at="2026-05-04T10:00:00Z",
+        ),
+        access_grant={"visibility": "private", "owner_id": "u"},
+    )
+
+    assert request.access_grant is not None
+    assert request.access_grant.audience() == "user:u"
+    assert request.to_internal().access_grant is not None
+
+
+def test_a_memory_written_through_the_public_contract_is_recallable_by_its_owner() -> None:
+    """用**外部写入契约**打标签写入 ⇒ 属主可召回、越权者被挡（端到端）。
+
+    只用内部模型（``AppendMemoryRequest``）能打标签是不够的 ——
+    外部调用方走的是 ``AppendEventRequest``。
+    """
+    from datetime import UTC, datetime
+
+    from thinkback.memory.schemas import AppendEventRequest, SourceEvent
+
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    request = AppendEventRequest(
+        request_id="req-public-contract",
+        user_id="user-1",
+        session_id="session-1",
+        event=SourceEvent(
+            event_id="round-public-contract",
+            source="chat_round",
+            role="user",
+            payload="用户的猫叫 契约秘密值",
+            occurred_at=datetime(2026, 5, 4, 10, tzinfo=UTC),
+        ),
+        access_grant={"visibility": "private", "owner_id": "user-1"},
+    )
+    service.append(request.to_internal())
+
+    owner = _recall(service, requester=Requester(requester_id="user-1"), query="猫叫什么")
+    assert any("契约秘密值" in item.content for item in owner.items)
+
+    attacker = _recall(service, requester=Requester(requester_id="attacker"), query="猫叫什么")
+    assert not any("契约秘密值" in item.content for item in attacker.items)
+
+
+def test_grpc_append_contract_carries_the_access_grant() -> None:
+    """gRPC 写入契约也要能带可见性标签（proto 字段 + 转换器）。"""
+    from thinkback.rpc import memory_pb2 as pb
+    from thinkback.rpc.converters import to_append_event_request
+
+    assert "access_grant" in pb.AppendEventRequest.DESCRIPTOR.fields_by_name
+
+    converted = to_append_event_request(
+        pb.AppendEventRequest(
+            request_id="req-g",
+            user_id="u",
+            session_id="s",
+            event=pb.SourceEvent(
+                event_id="e-g",
+                source="chat_round",
+                role=pb.MESSAGE_ROLE_USER,
+                payload="hello",
+                occurred_at="2026-05-04T10:00:00+00:00",
+            ),
+            access_grant=pb.AccessGrant(visibility="group", group_id="team-a", redact=True),
+        )
+    )
+
+    assert converted.access_grant is not None
+    assert converted.access_grant.audience() == "group:team-a"
+    assert converted.access_grant.redact is True
+
+
+def test_grpc_append_contract_rejects_an_unknown_visibility() -> None:
+    """非法 visibility ⇒ 报错（不静默落成某个默认可见性）。"""
+    from thinkback.rpc import memory_pb2 as pb
+    from thinkback.rpc.converters import to_append_event_request
+
+    with pytest.raises(ValueError, match="access_grant.visibility"):
+        to_append_event_request(
+            pb.AppendEventRequest(
+                request_id="req-bad",
+                user_id="u",
+                session_id="s",
+                event=pb.SourceEvent(
+                    event_id="e-bad",
+                    source="chat_round",
+                    role=pb.MESSAGE_ROLE_USER,
+                    payload="hello",
+                    occurred_at="2026-05-04T10:00:00+00:00",
+                ),
+                access_grant=pb.AccessGrant(visibility="secret"),
+            )
+        )

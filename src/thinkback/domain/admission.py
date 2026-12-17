@@ -154,25 +154,38 @@ def narrowest_audience(audiences: Iterable[str]) -> str:
     - ``user:X`` 的可见集合是 {X}。
     - ``group:G`` 的可见集合是 G 的成员（具体成员未知 ⇒ 保守当作与
       其它受众无交集，除非受众完全相同）。
+    - **空串（无标签）= 谁都看不到** ⇒ 它直接让整个交集为空。
     - 交集为空 ⇒ 返回空串，表示「谁都看不到」（fail-closed）。
+
+    **空串不能从交集里丢掉**（原来的写法就是 filter 掉的）：丢掉它
+    意味着「未打标的那一轮不参与求交」—— 于是
+    ``narrowest_audience(['public', ''])`` 会返回 ``public``，把未打标
+    轮次的内容通过摘要流给所有人。未打标在其它地方都意味着「谁都
+    看不到」（见 :data:`ACL_AUDIENCE_KEY`），聚合时必须一致。
 
     特别注意 ``user:X`` + ``public``：交集是 {X}，所以结果仍是
     ``user:X`` —— 不能因为「有一个 public」就当成 public。
     """
-    unique = {audience for audience in audiences if audience}
-    if not unique:
+    unique_set = set()
+    for audience in audiences:
+        if not audience:
+            # 空串 = 无标签 = 谁都看不到 ⇒ 整个交集为空（fail-closed）。
+            # 不能跳过它：跳过就变成「未打标的轮次不参与求交」。
+            return ""
+        unique_set.add(audience)
+    if not unique_set:
         return ""
-    if len(unique) == 1:
-        return next(iter(unique))
+    if len(unique_set) == 1:
+        return next(iter(unique_set))
 
     # 有多个不同受众：只有当它们**指向同一个可见集合**时才能用单一
     # 受众表达。``public`` 与任何其它受众并存时，可见集合由最严的
     # 那个决定（public 不收紧，但也不放宽）。
     #
-    # 注意：``unique`` 至少有 2 个元素，所以 ``non_public`` 至少有 1 个
-    # —— 「全是 public」的情形在上面 ``len(unique) == 1`` 就返回了。
+    # 注意：``unique_set`` 至少有 2 个元素，所以 ``non_public`` 至少有 1 个
+    # —— 「全是 public」的情形在上面 ``len(unique_set) == 1`` 就返回了。
     # （这里没有「返回 public」的分支：那会是不可达代码。）
-    non_public = unique - {"public"}
+    non_public = unique_set - {"public"}
     if len(non_public) == 1:
         # 唯一那个非 public 受众就是交集（public 与它求交仍是它）。
         return next(iter(non_public))

@@ -113,6 +113,17 @@ message AppendEventRequest {
   optional string memory_type = 6;  // 该 namespace 已注册的类型名
   optional int32 round_index = 7;
   map<string, string> metadata = 8;
+  // 可见性标签（ADR-0022）。落成 metadata 的顶层标量，能拼进向量库过滤条件。
+  // 不传 = 未打标（准入开启时对所有人不可见）。
+  optional AccessGrant access_grant = 9;
+}
+
+// 写入时的可见性标签（ADR-0022）：谁能看到这条记忆。
+message AccessGrant {
+  string visibility = 1;  // private / group / public
+  string owner_id = 2;    // private 时的属主
+  string group_id = 3;    // group 时的组标识
+  bool redact = 4;        // 可见但明细受限（ADR-0023 answer_redacted）
 }
 
 message AppendEventResponse {

@@ -124,8 +124,10 @@ for item in response.items:
 `attributes`）声明请求者身份。**准入层启用时不带 `requester` 一律拒绝**
 （空 `items` + `refuse` + `degraded`），不退化成「不过滤」。
 
-写入侧的可见性标签走 `AppendEventRequest.metadata` 里的顶层标量
-（`acl_audience` / `acl_visibility` / `acl_redact`）。
+写入侧的可见性标签走 `optional AccessGrant access_grant = 9`
+（`visibility` / `owner_id` / `group_id` / `redact`）。它落成引擎 metadata 的
+顶层标量（`acl_audience` / `acl_visibility` / `acl_redact`）—— **不能**直接写
+metadata：那些 ACL 键会被服务层剔除（那是绕过校验的路径）。
 准入层由部署开关 `MEMORY_ADMISSION_ENABLED` 控制，默认关闭。
 详见 `docs/API.md` 的对应小节。
 
