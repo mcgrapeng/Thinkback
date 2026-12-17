@@ -13,7 +13,11 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
-from thinkback.domain.admission import ACL_AUDIENCE_KEY, narrowest_audience
+from thinkback.domain.admission import (
+    ACL_AUDIENCE_KEY,
+    is_redact_marked,
+    narrowest_audience,
+)
 from thinkback.domain.entities import (
     AdminAuditEntry,
     JournalEntry,
@@ -192,6 +196,10 @@ class InMemoryMemoryRepository(L1CacheMixin):
             acl_audience=narrowest_audience(
                 str(round.request_metadata.get(ACL_AUDIENCE_KEY) or "") for round in rounds
             ),
+            # 「可见但明细受限」（ADR-0023 answer_redacted）也是聚合的：
+            # 任意一轮打了 redact 标记 ⇒ 整份摘要算 redact。摘要由那几轮
+            # 的原文合成，只要含一轮受限内容就不能当正常作答。
+            acl_redact=any(is_redact_marked(round.request_metadata or {}) for round in rounds),
             row_version=(existing.row_version + 1) if existing else 0,
         )
         self.summaries[key] = summary

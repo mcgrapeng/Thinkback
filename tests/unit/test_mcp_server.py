@@ -270,3 +270,112 @@ async def test_mcp_tool_calls_are_rate_limited() -> None:
 
     assert second.isError
     assert "mcp rate limit exceeded" in second.content[0].text
+
+
+# ── 准入层启用时的 MCP 召回契约（ADR-0022）────────────────────────────────
+#
+# 审核实测：``recall_memories`` 的参数表里没有请求者身份，准入层一启用
+# 每次召回都 fail-closed —— 也就是说 MCP 这条接入面**永远拿不到记忆**。
+# 补上 ``requester`` 参数后，这两种行为都必须被钉住。
+
+
+def _admission_service() -> MemoryService:
+    from thinkback.domain.admission import DefaultAdmissionLayer
+
+    return MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=FakeMemoryBackend(),
+        l3_write_mode="sync",
+        admission_layer=DefaultAdmissionLayer(),
+    )
+
+
+async def test_recall_without_requester_is_refused_when_admission_is_on() -> None:
+    """装了准入层但调用方没给身份 ⇒ 拒绝，而不是放行或报「没有记忆」。"""
+    async with create_connected_server_and_client_session(
+        create_mcp_server(_admission_service(), namespace="semiconductor")
+    ) as client:
+        appended = await client.call_tool(
+            "append_memory",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "payload": "我负责 3nm 工艺整合",
+                "event_id": "evt-adm-missing",
+                "access_grant": {"visibility": "private", "owner_id": "user-1"},
+            },
+        )
+        assert not appended.isError
+
+        recalled = await client.call_tool(
+            "recall_memories",
+            {"user_id": "user-1", "session_id": "session-1", "query": "工艺整合"},
+        )
+        assert not recalled.isError
+        payload = recalled.structuredContent
+        assert payload["suggested_action"] == "refuse"
+        assert payload["items"] == []
+        assert "3nm" not in recalled.content[0].text
+
+
+async def test_recall_with_requester_returns_the_owners_memory() -> None:
+    """给了属主身份 ⇒ 正常召回（否则准入一开，MCP 就只能读到空）。"""
+    async with create_connected_server_and_client_session(
+        create_mcp_server(_admission_service(), namespace="semiconductor")
+    ) as client:
+        await client.call_tool(
+            "append_memory",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "payload": "我负责 3nm 工艺整合",
+                "event_id": "evt-adm-owner",
+                "access_grant": {"visibility": "private", "owner_id": "user-1"},
+            },
+        )
+
+        recalled = await client.call_tool(
+            "recall_memories",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "query": "工艺整合",
+                "requester": {"requester_id": "user-1"},
+            },
+        )
+        assert not recalled.isError
+        payload = recalled.structuredContent
+        assert payload["suggested_action"] == "answer"
+        assert "3nm" in recalled.content[0].text
+
+
+async def test_recall_with_a_foreign_requester_is_refused_with_a_count() -> None:
+    """别人的身份 ⇒ 拒绝 + ``filtered_out`` 计数（且正文不含受保护内容）。"""
+    async with create_connected_server_and_client_session(
+        create_mcp_server(_admission_service(), namespace="semiconductor")
+    ) as client:
+        await client.call_tool(
+            "append_memory",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "payload": "我负责 3nm 工艺整合",
+                "event_id": "evt-adm-foreign",
+                "access_grant": {"visibility": "private", "owner_id": "user-1"},
+            },
+        )
+
+        recalled = await client.call_tool(
+            "recall_memories",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "query": "工艺整合",
+                "requester": {"requester_id": "attacker"},
+            },
+        )
+        assert not recalled.isError
+        payload = recalled.structuredContent
+        assert payload["suggested_action"] == "refuse"
+        assert payload["filtered_out"] >= 1
+        assert "3nm" not in recalled.content[0].text

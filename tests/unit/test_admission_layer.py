@@ -1058,3 +1058,79 @@ def test_access_grant_accepts_a_string_redact_flag() -> None:
     assert AccessGrant(visibility="public", redact="true").redact is True
     assert AccessGrant(visibility="public", redact="1").redact is True
     assert AccessGrant(visibility="public", redact="false").redact is False
+
+
+# ── 只读探测（L3 的计数补录）────────────────────────────────────────────
+#
+# 背景：准入条件拼进引擎查询后（ADR-0022 §2），被挡条目根本不会返回给
+# 服务层 —— 服务层「看不到」它们，也就不会逐条计数。于是存在且被拒的记忆
+# 会被报成 ``no_memory``（「我没有」），而正确的答案是 ``refuse``。
+#
+# 补法是：用本地索引探测「本作用域内有多少条相关但被挡的记忆」，
+# 再通过 ``add_filtered`` 一次性补上计数。这要求探测**只判定、不记账**
+# （记账由调用方决定加在哪，否则同一批会被计两次）。
+
+
+def test_is_admitted_metadata_is_a_read_only_probe() -> None:
+    """纯判定：被挡时返回 False，但**不**改 ``filtered_out`` 也不改 ``partial_ids``。"""
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"),
+        layer=RedactingAdmissionLayer(DefaultAdmissionLayer()),
+    )
+
+    # 别人的记忆 ⇒ 不可见，但不计数
+    assert context.is_admitted_metadata({"acl_audience": "user:bob"}) is False
+    assert context.filtered_out == 0
+    # 自己且标了 redact 的记忆 ⇒ 可见，但不把 partial 记进上下文
+    assert context.is_admitted_metadata({"acl_audience": "user:alice", "acl_redact": "true"})
+    assert context.partial_ids == frozenset()
+    assert context.filtered_out == 0
+
+
+def test_is_admitted_metadata_fails_closed_when_the_layer_raises() -> None:
+    """判定层抛异常 ⇒ probe 也必须说「不可见」，不能放行。"""
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=FailingAdmissionLayer()
+    )
+
+    assert context.is_admitted_metadata({"acl_audience": "public"}) is False
+    # 纯判定不记 fail_closed —— 记账留给权威判定那条路
+    assert context.fail_closed is False
+    assert context.filtered_out == 0
+
+
+def test_add_filtered_adds_the_whole_batch_once() -> None:
+    """批量补计数：一次加 N（不是加 1，也不是乘 N）。"""
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.add_filtered(3)
+
+    assert context.filtered_out == 3
+
+
+def test_add_filtered_never_subtracts_or_adds_zero() -> None:
+    """0 与负数都是空操作 —— 负数会把计数**减掉**，把 ``refuse`` 抹成 ``no_memory``。"""
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.count_filtered()
+    context.add_filtered(0)
+    context.add_filtered(-2)
+
+    assert context.filtered_out == 1
+
+
+def test_add_filtered_turns_a_blocked_only_recall_into_refuse() -> None:
+    """端到端效果：补上计数后动作建议从 ``no_memory`` 变成 ``refuse``。"""
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    assert context.suggested_action(has_items=False) is SuggestedAction.NO_MEMORY
+    context.add_filtered(2)
+    assert context.suggested_action(has_items=False) is SuggestedAction.REFUSE
