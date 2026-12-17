@@ -133,6 +133,17 @@ message RecallRequest {
   float l3_score_threshold = 6;
   int32 token_budget = 7;
   string namespace = 8;  // 记忆作用域标签；空值按 "thinkback" 处理
+  // 请求者的授权身份（ADR-0022）。不传（has_requester=false）则不启用准入层；
+  // 传了就必须有 requester_id —— 空请求者身份会让准入无法判定。
+  optional Requester requester = 9;
+}
+
+// 请求者的授权身份。授权模型由调用方提供，Thinkback 不内置领域规则
+// （ADR-0022 §3）。
+message Requester {
+  string requester_id = 1;             // 请求者标识；不能为空
+  repeated string group_ids = 2;       // 所属组；可见性标签为 group 时按此判定
+  map<string, string> attributes = 3;  // 自由字段；默认准入层不解释，供自定义准入层用
 }
 
 message MemoryItem {

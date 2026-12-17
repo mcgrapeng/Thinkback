@@ -1,0 +1,197 @@
+"""真实栈的召回准入验证（ADR-0022 / ADR-0023）。
+
+真实栈才能验证的两件事：
+
+1. **引擎侧 metadata 里真的有受众令牌**（拼进 Milvus 的过滤条件的前提）。
+2. **带过滤的检索确实按受众过滤**（ANN 之前生效，越权记录不占名额）。
+
+单元测试用 fake 后端验证逻辑；这里验证的是「mem0 + Milvus」这条真实链
+路上过滤条件能不能真的生效。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from uuid import uuid4
+
+from dotenv import load_dotenv
+
+from thinkback.api.dependencies import get_memory_backend
+from thinkback.domain.admission import (
+    ACL_AUDIENCE_KEY,
+    AccessGrant,
+    DefaultAdmissionLayer,
+    Requester,
+    Visibility,
+)
+from thinkback.infra.config import Settings
+from thinkback.infra.milvus import ensure_milvus_database
+from thinkback.infra.milvus_collection import eval_settings
+from thinkback.infra.net_env import disable_env_proxy
+from thinkback.memory.repositories import SqlAlchemyMemoryRepository
+from thinkback.memory.schemas import (
+    AppendMemoryRequest,
+    MemoryMessage,
+    MessageRole,
+    RecallMemoryRequest,
+)
+from thinkback.memory.service import MemoryService
+
+PASSED: list[str] = []
+FAILED: list[str] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    if ok:
+        PASSED.append(name)
+        print(f"  PASS  {name}")
+    else:
+        FAILED.append(name)
+        print(f"  FAIL  {name}  {detail}")
+
+
+async def main() -> int:
+    load_dotenv()
+    disable_env_proxy()
+    settings = eval_settings(Settings())
+    ensure_milvus_database(
+        milvus_url=settings.milvus_url,
+        milvus_database=settings.milvus_database,
+        milvus_token=settings.milvus_token or None,
+    )
+    run_id = uuid4().hex[:8]
+    user_id = f"adm-verify-{run_id}"
+    session_id = f"adm-session-{run_id}"
+
+    repository = SqlAlchemyMemoryRepository()
+    backend = get_memory_backend(settings)
+    service = MemoryService(
+        repository=repository,
+        backend=backend,
+        mem0_infer_facts=False,
+        l3_write_mode="sync",
+        admission_layer=DefaultAdmissionLayer(),
+    )
+
+    try:
+        # ── 写入：一条 public、一条 private ────────────────────────────
+        for label, grant in (
+            ("公开", AccessGrant(Visibility.PUBLIC)),
+            ("私密", AccessGrant(Visibility.PRIVATE, owner_id=user_id)),
+        ):
+            service.append(
+                AppendMemoryRequest(
+                    request_id=f"req-{run_id}-{label}",
+                    user_id=user_id,
+                    session_id=session_id,
+                    round_id=f"round-{run_id}-{label}",
+                    messages=[
+                        MemoryMessage(
+                            message_id=f"m-{run_id}-{label}",
+                            role=MessageRole.USER,
+                            content=f"青鸟计划{label}代号是{run_id}",
+                            timestamp="2026-12-17T10:00:00Z",
+                        )
+                    ],
+                    source_timestamp="2026-12-17T10:00:00Z",
+                    access_grant=grant,
+                )
+            )
+
+        # ── 引擎侧 metadata 里要有受众令牌 ─────────────────────────────
+        from pymilvus import MilvusClient
+
+        client = MilvusClient(
+            uri=settings.milvus_url,
+            token=settings.milvus_token or "",
+            db_name=settings.milvus_database,
+        )
+        client.load_collection(settings.memory_milvus_collection)
+        rows = list(
+            client.query(
+                collection_name=settings.memory_milvus_collection,
+                filter=f'metadata["user_id"] == "{user_id}"',
+                output_fields=["id", "metadata"],
+                limit=20,
+                consistency_level="Strong",
+            )
+        )
+        audiences: set[str] = set()
+        for row in rows:
+            raw = row.get("metadata")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except json.JSONDecodeError:
+                    raw = {}
+            if isinstance(raw, dict):
+                audiences.add(str(raw.get(ACL_AUDIENCE_KEY) or ""))
+        client.close()
+
+        check(
+            "引擎侧 metadata 带受众令牌",
+            "public" in audiences and f"user:{user_id}" in audiences,
+            f"实际拿到 {audiences}",
+        )
+
+        # ── 召回：属主能看到自己的私密记忆 ─────────────────────────────
+        owner_response = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"青鸟计划{run_id}",
+                requester=Requester(requester_id=user_id),
+            )
+        )
+        owner_texts = [item.content for item in owner_response.items]
+        check(
+            "属主能看到自己的私密记忆",
+            any("私密" in text for text in owner_texts),
+            f"实际 {owner_texts}",
+        )
+
+        # ── 召回：别人看不到私密记忆 ───────────────────────────────────
+        intruder_response = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"青鸟计划{run_id}",
+                requester=Requester(requester_id=f"other-{run_id}"),
+            )
+        )
+        intruder_texts = [item.content for item in intruder_response.items]
+        leaked = [text for text in intruder_texts if "私密" in text]
+        check(
+            "越权请求者看不到私密记忆",
+            not leaked,
+            f"泄漏了 {leaked}",
+        )
+        check(
+            "越权请求者仍能看到公开记忆",
+            any("公开" in text for text in intruder_texts),
+            f"实际 {intruder_texts}",
+        )
+        check(
+            "越权响应的 filtered_out 大于零",
+            intruder_response.filtered_out > 0,
+            f"实际 {intruder_response.filtered_out}",
+        )
+        check(
+            "越权响应的正文不含私密内容",
+            "私密" not in intruder_response.model_dump_json(),
+            "响应里出现了私密内容",
+        )
+    finally:
+        repository.close()
+
+    print()
+    print(f"通过 {len(PASSED)} / {len(PASSED) + len(FAILED)}")
+    if FAILED:
+        print(f"失败：{FAILED}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

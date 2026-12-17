@@ -204,3 +204,45 @@ def test_real_mem0_backend_declares_the_full_capability_set() -> None:
         EngineCapabilities.SCORE_BREAKDOWN,
     ):
         assert capability in caps, f"{capability} 未被声明"
+
+
+def test_real_mem0_backend_declares_filters_before_topk() -> None:
+    """mem0 声明「过滤条件能进 ANN 之前的检索查询」。
+
+    依据：mem0 的 Milvus 后端 ``_create_filter`` 把 ``filters`` 拼成
+    ``metadata["k"] == "v"`` 表达式，交给 ``client.search(filter=...)``
+    —— 过滤发生在 ANN 检索**之前**，不是取回后裁剪（ADR-0022 §2）。
+    """
+    from thinkback.memory.backends.mem0_adapter import Mem0EngineAdapter
+
+    class _Backend:
+        def add(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    caps = Mem0EngineAdapter(_Backend()).capabilities  # type: ignore[arg-type]
+
+    assert EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK in caps
+
+
+def test_fake_backend_declares_filters_before_topk() -> None:
+    """fake 也在检索取 top-k **之前**过滤。
+
+    fake 是本地 dict，完全可以做到 ANN 之前过滤 —— 做不到的是那些把
+    top-k 先截断再过滤的实现。fake 若不声明，服务层在测试里就走不到
+    「过滤进查询」那条路径，契约就测不到。
+    """
+    from thinkback.memory.backends import FakeMemoryBackend
+
+    assert (
+        EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK in FakeMemoryBackend().engine_capabilities
+    )
+
+
+def test_filters_before_topk_is_not_a_required_capability() -> None:
+    """它**不是**强制能力。
+
+    缺它意味着准入只能「取回后裁剪」—— 真实的后端差异，不是缺陷。
+    强制它会把不支持的引擎全部挡在启动期，与 ADR-0016「缺可选能力走
+    诚实降级」的原则冲突。
+    """
+    assert EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK not in REQUIRED_CAPABILITIES

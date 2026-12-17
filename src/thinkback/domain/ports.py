@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -491,11 +492,17 @@ class MemoryBackend(Protocol):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """语义检索：按 query 在 user+scope 范围内找最相关的 limit 条记忆。
 
         ``explain=True`` 让引擎返回分数分解（semantic / bm25 / entity），
         否则 BM25 与 entity 的贡献在服务侧不可观测（ADR-0003）。
+
+        ``filters`` 是**准入条件**（ADR-0022）：顶层标量等值，必须在 ANN
+        检索**之前**生效 —— 先按 top-k 取回再裁剪会把名额浪费在越权记录上。
+        引擎必须把它拼进检索查询；不支持的引擎不声明
+        ``RETRIEVE_FILTERS_BEFORE_TOPK`` 能力位。
         """
         ...
 

@@ -113,6 +113,10 @@ class SummaryEntry:
     summary_state: SummaryState = SummaryState.ACTIVE
     summary_kind: str = "concat"
     structured_sections: dict[str, str] = field(default_factory=dict)
+    # 摘要的受众（ADR-0022）。摘要是**聚合产物** —— 它由多轮对话合成，
+    # 那些轮的可见性可能不同，所以摘要取交集（最严的那个）。空串表示
+    # 「谁都看不到」（fail-closed）：多轮受众互不相容时用它。
+    acl_audience: str = ""
     # 乐观锁版本：每次成功写入 +1。删除、状态变更同样 +1，
     # 于是基于旧快照的在飞刷新写不进来（避免旧快照覆盖删除结果）。
     row_version: int = 0

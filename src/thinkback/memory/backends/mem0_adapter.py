@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
+from thinkback.domain.admission import AdmissionFilter
 from thinkback.domain.engine import (
     EngineCapabilities,
     EngineScope,
@@ -97,6 +98,7 @@ class Mem0EngineAdapter:
             | EngineCapabilities.CALLER_EXTRACTION
             | EngineCapabilities.SCORE_BREAKDOWN
             | EngineCapabilities.SOURCE_REF_LOOKUP
+            | EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK
         )
 
     # -- 写入 ---------------------------------------------------------------
@@ -155,20 +157,48 @@ class Mem0EngineAdapter:
         *,
         scope: EngineScope,
         limit: int,
+        admission_filter: AdmissionFilter | None = None,
     ) -> list[RecallHit]:
         """语义检索。
 
         ``explain=True``：拿 mem0 的分数分解（semantic / bm25 / entity），
         否则 BM25 与 entity 的贡献在服务侧不可观测（ADR-0003）。
+
+        ``admission_filter`` 是准入条件（ADR-0022）。mem0 的 Milvus 后端
+        只能表达**顶层标量等值**（它的 ``_create_filter`` 明确拒绝 ``$or``
+        与 ``in``），所以「标量组的并集」落成**每个组一次查询**，
+        结果合并。
+
+        **过滤仍然发生在 ANN 之前**：每次查询都带着自己的等值条件进
+        Milvus，越权记录不会占用 top-k 名额 —— 这正是 ADR-0022 §2 要的
+        形态（「取回后裁剪」会把名额浪费在越权记录上）。
         """
-        items = self._backend.search(
-            query,
-            user_id=scope.user_id,
-            memory_scope_id=scope.memory_scope_id,
-            limit=limit,
-            explain=True,
-        )
-        return [self._to_recall_hit(item) for item in items]
+        groups = admission_filter.groups_as_filters() if admission_filter else []
+        if not groups:
+            items = self._backend.search(
+                query,
+                user_id=scope.user_id,
+                memory_scope_id=scope.memory_scope_id,
+                limit=limit,
+                explain=True,
+            )
+            return [self._to_recall_hit(item) for item in items]
+
+        collected: dict[str, dict[str, Any]] = {}
+        for group in groups:
+            items = self._backend.search(
+                query,
+                user_id=scope.user_id,
+                memory_scope_id=scope.memory_scope_id,
+                limit=limit,
+                explain=True,
+                filters=dict(group),
+            )
+            for item in items:
+                collected.setdefault(str(item.get("id", "")), item)
+        # 多组结果的顺序按首次命中定（先命中的组先得），不重排 ——
+        # 引擎已经按相关度排好了，重排会引入第二套排序口径。
+        return [self._to_recall_hit(item) for item in collected.values()]
 
     @staticmethod
     def _to_recall_hit(item: Mapping[str, Any]) -> RecallHit:

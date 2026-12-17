@@ -6,6 +6,7 @@
 - ``keys``: 幂等指纹与作用域键
 - ``summarization``: L2 摘要策略
 - ``safety``: 内容安全准入策略
+- ``admission``: 召回准入层（请求者 → 可召回集合，ADR-0022）
 - ``recall_policy``: 召回去重与预算裁剪策略
 - ``slots``: P0 槽位抽取引擎（正则 NLP）
 - ``errors``: 类型化领域错误

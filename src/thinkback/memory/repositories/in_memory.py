@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
+from thinkback.domain.admission import ACL_AUDIENCE_KEY, narrowest_audience
 from thinkback.domain.entities import (
     AdminAuditEntry,
     JournalEntry,
@@ -187,6 +188,10 @@ class InMemoryMemoryRepository(L1CacheMixin):
             summary_state=SummaryState.ACTIVE,
             summary_kind=summary_kind,
             structured_sections=dict(structured_sections) if structured_sections else {},
+            # 摘要是聚合产物：受众取所聚合各轮的交集（ADR-0022 §4）。
+            acl_audience=narrowest_audience(
+                str(round.request_metadata.get(ACL_AUDIENCE_KEY) or "") for round in rounds
+            ),
             row_version=(existing.row_version + 1) if existing else 0,
         )
         self.summaries[key] = summary

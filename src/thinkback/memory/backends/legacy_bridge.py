@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from thinkback.domain.admission import AdmissionFilter
 from thinkback.domain.engine import (
     EngineCapabilities,
     EngineScope,
@@ -91,17 +92,35 @@ class LegacyBackendEngine:
         *,
         scope: EngineScope,
         limit: int,
+        admission_filter: AdmissionFilter | None = None,
     ) -> list[RecallHit]:
         explain = EngineCapabilities.SCORE_BREAKDOWN in self.capabilities
-        items = self._backend.search(
-            query,
-            user_id=scope.user_id,
-            memory_scope_id=scope.memory_scope_id,
-            limit=limit,
-            threshold=0.0,
-            explain=explain,
-        )
-        return [_to_recall_hit(item) for item in items]
+        groups = admission_filter.groups_as_filters() if admission_filter else []
+        if not groups:
+            items = self._backend.search(
+                query,
+                user_id=scope.user_id,
+                memory_scope_id=scope.memory_scope_id,
+                limit=limit,
+                threshold=0.0,
+                explain=explain,
+            )
+            return [_to_recall_hit(item) for item in items]
+
+        collected: dict[str, dict[str, Any]] = {}
+        for group in groups:
+            items = self._backend.search(
+                query,
+                user_id=scope.user_id,
+                memory_scope_id=scope.memory_scope_id,
+                limit=limit,
+                threshold=0.0,
+                explain=explain,
+                filters=group,
+            )
+            for item in items:
+                collected.setdefault(str(item.get("id", "")), item)
+        return [_to_recall_hit(item) for item in collected.values()]
 
     # -- 改写 ---------------------------------------------------------------
 

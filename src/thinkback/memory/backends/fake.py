@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -13,9 +14,32 @@ from uuid import uuid4
 from thinkback.domain.engine import EngineCapabilities
 
 
+def _matches_filters(memory: Mapping[str, Any], filters: Mapping[str, Any] | None) -> bool:
+    """顶层标量等值匹配（mem0 ``_create_filter`` 的语义）。
+
+    条件与 metadata 比较 —— 向量库过滤条件表达的就是「这条记录的
+    metadata 字段等于某个值」。值是 ``"*"`` 时该条件跳过（mem0 的
+    wildcard 语义）。
+    """
+    if not filters:
+        return True
+    metadata = memory.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    for key, value in filters.items():
+        if value == "*":
+            continue
+        if metadata.get(key) != value:
+            return False
+    return True
+
+
 @dataclass
 class FakeMemoryBackend:
     memories: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: 每次 search 的调用记录（含 filters）。用于断言「过滤条件进了检索
+    #: 查询」—— 那是 ADR-0022 §2 的硬约束：过滤必须发生在 ANN 之前。
+    searched: list[dict[str, Any]] = field(default_factory=list)
 
     def _call(self, operation: str, *args: Any, **kwargs: Any) -> Any:
         """N-6: 与 ``Mem0LibraryMemoryBackend._call`` 对齐的轻量包装。
@@ -51,6 +75,7 @@ class FakeMemoryBackend:
             | EngineCapabilities.SCOPED_ERASE
             | EngineCapabilities.CALLER_EXTRACTION
             | EngineCapabilities.SOURCE_REF_LOOKUP
+            | EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK
         )
 
     def add(
@@ -94,14 +119,20 @@ class FakeMemoryBackend:
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         _ = threshold
         _ = explain  # fake backend 不给分数分解，仅用于协议兼容
+        self.searched.append({"query": query, "filters": filters, "limit": limit})
         query_terms = {part for part in query.lower().split() if part}
         query_chunks = {query[index : index + 2] for index in range(max(0, len(query) - 1))}
         results: list[dict[str, Any]] = []
         for memory in self.memories.values():
             if memory["user_id"] != user_id or memory["agent_id"] != memory_scope_id:
+                continue
+            # 准入条件（ADR-0022）：**先过滤再取 top-k**。
+            # 顺序不能反 —— 先按 top-k 截断再过滤，名额会被越权记录占掉。
+            if not _matches_filters(memory, filters):
                 continue
             content = memory["memory"].lower()
             if (
