@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from thinkback.domain.admission import Requester
 from thinkback.infra.config import get_settings
 from thinkback.memory.schemas import (
     DEFAULT_NAMESPACE,
@@ -240,6 +241,28 @@ def to_recall_request(req: pb.RecallRequest) -> RecallMemoryRequest:
         l3_score_threshold=resolve_l3_score_threshold(req.l3_score_threshold),
         token_budget=resolve_token_budget(req.token_budget),
         namespace=_served_namespace(req.namespace),
+        requester=_to_requester(req),
+    )
+
+
+def _to_requester(req: pb.RecallRequest) -> Requester | None:
+    """把 proto 的 requester 翻成域模型（ADR-0022）。
+
+    没传就是「没启用准入层」—— 调用方的显式选择，不是错误。
+
+    传了但 ``requester_id`` 为空是**错误**：空身份会让准入无法判定，
+    而准入判定不了时最安全的做法是拒绝，而「拒绝」在这里等于整个请求
+    报错，不是静默降级成不过滤。所以直接抛。
+    """
+    if not req.HasField("requester"):
+        return None
+    requester = req.requester
+    if not requester.requester_id.strip():
+        raise ValueError("requester.requester_id must be non-empty when requester is provided")
+    return Requester(
+        requester_id=requester.requester_id,
+        group_ids=frozenset(requester.group_ids),
+        attributes=dict(requester.attributes),
     )
 
 

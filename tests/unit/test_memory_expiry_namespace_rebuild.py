@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -71,6 +72,7 @@ class _AlwaysReturnsBackend(FakeMemoryBackend):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         _ = (query, threshold)
         return [

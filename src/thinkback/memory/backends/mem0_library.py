@@ -10,7 +10,7 @@ import concurrent.futures
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from inspect import signature
@@ -415,6 +415,7 @@ class Mem0LibraryMemoryBackend:
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """按 query 检索长期记忆。
 
@@ -472,7 +473,12 @@ class Mem0LibraryMemoryBackend:
           捕获并降级为只返回 L1/L2。
         """
         search_kwargs: dict[str, Any] = {
-            **self._scope_kwargs("search", user_id=user_id, memory_scope_id=memory_scope_id),
+            **self._scope_kwargs(
+                "search",
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                extra_filters=filters,
+            ),
             **self._limit_kwargs("search", limit),
             "threshold": threshold,
         }
@@ -490,6 +496,7 @@ class Mem0LibraryMemoryBackend:
             limit=limit,
             threshold=threshold,
             explain=explain,
+            filters=filters,
         )
         logger.bind(
             user_id=user_id,
@@ -1244,6 +1251,7 @@ class Mem0LibraryMemoryBackend:
         limit: int,
         threshold: float | None,
         explain: bool,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """主集合命中不足时回落旧集合（迁移窗口内的双读）。
 
@@ -1254,7 +1262,12 @@ class Mem0LibraryMemoryBackend:
         if self.mirror is None or len(items) >= limit:
             return items
         search_kwargs: dict[str, Any] = {
-            **self._scope_kwargs("search", user_id=user_id, memory_scope_id=memory_scope_id),
+            **self._scope_kwargs(
+                "search",
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                extra_filters=filters,
+            ),
             **self._limit_kwargs("search", limit),
             "threshold": threshold,
         }
@@ -1438,17 +1451,57 @@ class Mem0LibraryMemoryBackend:
         return self._write_locks[hash(key) % _WRITE_LOCK_STRIPES]
 
     def _scope_kwargs(
-        self, operation: str, *, user_id: str, memory_scope_id: str
+        self,
+        operation: str,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        extra_filters: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """构造 mem0 的作用域参数。
+
+        ``extra_filters`` 是**准入条件**（ADR-0022）：顶层标量等值，必须
+        拼进 mem0 的 ``filters``，才能在 ANN 检索之前生效。
+
+        mem0 的 ``_create_filter`` 只认顶层标量等值（字符串 / 数字 / 布尔），
+        嵌套结构拼不进去 —— 所以授权标签必须扁平化落库。
+
+        作用域键（``user_id`` / ``agent_id``）**总是**进 ``filters``：
+        当前 mem0 的 ``search`` 明确要求 ``filters`` 至少含其中一个实体 ID
+        （``filters must contain at least one of: user_id, agent_id, run_id``），
+        缺了就抛 ValueError。准入条件也不能覆盖它们 —— 覆盖了就等于把
+        作用域改成别人的。
+        """
         method = getattr(self.memory_client, operation)
         try:
-            parameters = signature(method).parameters
+            parameter_names = frozenset(signature(method).parameters)
         except (TypeError, ValueError):
-            return {"user_id": user_id, "agent_id": memory_scope_id}
-        supports_top_level_scope = "user_id" in parameters and "agent_id" in parameters
+            parameter_names = frozenset()
+        extra = dict(extra_filters or {})
+        # 作用域键固定为 user_id / agent_id；准入条件不能覆盖它们。
+        for key in ("user_id", "agent_id"):
+            extra.pop(key, None)
+        scope_filters: dict[str, Any] = {"user_id": user_id, "agent_id": memory_scope_id}
+        supports_top_level_scope = {"user_id", "agent_id"} <= parameter_names
+        if supports_top_level_scope and not extra:
+            # 无准入条件时保持原样（filters=None）—— 不改变既有调用形状。
+            return {
+                "user_id": user_id,
+                "agent_id": memory_scope_id,
+                "filters": None,
+            }
         if supports_top_level_scope:
-            return {"user_id": user_id, "agent_id": memory_scope_id, "filters": None}
-        return {"filters": {"user_id": user_id, "agent_id": memory_scope_id}}
+            # 旧签名：作用域走顶层参数，准入条件进 filters。
+            # 作用域键**同时**留在 filters 里：mem0 的 search 要求 filters
+            # 至少含一个实体 ID，作用域键多一份不改变过滤语义（等值条件）。
+            return {
+                "user_id": user_id,
+                "agent_id": memory_scope_id,
+                "filters": {**scope_filters, **extra},
+            }
+        return {
+            "filters": {**scope_filters, **extra},
+        }
 
     def _show_expired_kwargs(self, operation: str) -> dict[str, Any]:
         """列出时带上已过期记录（引擎支持该参数时）。

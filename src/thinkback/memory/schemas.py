@@ -26,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from thinkback.domain.admission import AccessGrant, Requester, SuggestedAction
 from thinkback.domain.enums import (
     DataClassification,
     DeleteScope,
@@ -202,6 +203,13 @@ class AppendMemoryRequest(BaseModel):
         default_factory=dict,
         description="调用方附加元数据；只用于索引和后端 metadata，不应放入密钥或大对象。",
     )
+    access_grant: AccessGrant | None = Field(
+        default=None,
+        description=(
+            "可见性标签（ADR-0022）；不传则按 private 处理（fail-closed）。"
+            "落到 metadata 的顶层标量上，因此能拼进向量库的检索过滤条件。"
+        ),
+    )
 
     @field_validator("namespace")
     @classmethod
@@ -330,6 +338,16 @@ class RecallMemoryRequest(BaseModel):
     SENSITIVE 在 service 里无条件 raise —— 连本地安全的 L1/L2 都不返回。
     那是 fail-useless 不是 fail-closed（把「更安全」和「什么都不给」混为一谈）。
     隐私诉求由调用方自己决定要不要带上敏感内容，Phase 2 用「负面记忆标记」实现。
+
+    ``requester`` 是**请求者的授权身份**（ADR-0022）：准入层靠它判定
+    「哪些记忆对这个人可见」。授权模型由调用方提供 —— Thinkback 不内置
+    「医疗」「办公」这类领域规则（ADR-0022 §3）。
+
+    **不传 ``requester`` 时准入层不生效**：服务层按「未启用准入」处理，
+    召回结果不受可见性标签约束。这与 ADR-0022 §4 的「作用域缺失必须
+    fail-closed」**不是同一件事** —— 那是「调用方要求了作用域却没给」；
+    这里是「调用方根本没启用准入」。两者的区别要说清：前者是错误，
+    后者是显式的选择。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -353,6 +371,13 @@ class RecallMemoryRequest(BaseModel):
     namespace: str = Field(
         default=DEFAULT_NAMESPACE,
         description="记忆作用域标签；只召回该 namespace 下的长期记忆。",
+    )
+    requester: Requester | None = Field(
+        default=None,
+        description=(
+            "请求者的授权身份；不传则不启用准入层。"
+            "启用后，可见性判定由注入的准入层执行（ADR-0022）。"
+        ),
     )
 
     @field_validator("namespace")
@@ -612,12 +637,38 @@ class RecallMemoryResponse(BaseModel):
 
     ``degraded=True`` 时表示发生了降级（典型场景：L3 后端不可用，只返回 L1/L2）；
     ``degradation_reasons`` 给出降级原因供调用方排查。
+
+    **动作语义**（``suggested_action``，ADR-0023）是**建议**，不是决定：最终
+    说什么由调用方决定，因为「这次该不该答」是业务判断，只有应用知道。
+    Thinkback 提供的是「召回到什么、请求者有权看多少」的依据。
+
+    ``degraded`` 与 ``suggested_action`` 是**两个正交维度**：前者说「服务没
+    做好」（引擎挂了、召回不全），后者说「服务做好了，且明确告知这次该
+    怎么说」。两者可以同时发生（降级召回 + 建议 no_memory）。
     """
 
     status: str = Field(description="召回结果状态。")
     degraded: bool = Field(default=False, description="是否发生降级召回。")
     degradation_reasons: list[str] = Field(default_factory=list, description="降级原因列表。")
     items: list[MemoryItem] = Field(default_factory=list, description="召回到的记忆条目。")
+    suggested_action: SuggestedAction = Field(
+        default=SuggestedAction.NO_MEMORY,
+        description=(
+            "建议的作答动作（ADR-0023）。"
+            "answer=正常作答；answer_redacted=只给高层摘要；"
+            "refuse=请求者无权访问（我知道但你不能看）；"
+            "no_memory=没有相关记忆（我没记住）。"
+        ),
+    )
+    filtered_out: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "因准入被挡掉的条数（ADR-0022）。**只含条数，不含内容** —— "
+            "被挡的内容绝不能出现在响应里。但条数本身也是信息：严格的场景"
+            "连条数都不该给，那一档由准入层决定。"
+        ),
+    )
 
 
 class EraseProofDetail(BaseModel):

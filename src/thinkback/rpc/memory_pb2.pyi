@@ -259,6 +259,7 @@ class RecallRequest(_message.Message):
         "l3_score_threshold",
         "token_budget",
         "namespace",
+        "requester",
     )
     USER_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -267,6 +268,7 @@ class RecallRequest(_message.Message):
     L3_SCORE_THRESHOLD_FIELD_NUMBER: _ClassVar[int]
     TOKEN_BUDGET_FIELD_NUMBER: _ClassVar[int]
     NAMESPACE_FIELD_NUMBER: _ClassVar[int]
+    REQUESTER_FIELD_NUMBER: _ClassVar[int]
     user_id: str
     session_id: str
     query: str
@@ -274,6 +276,7 @@ class RecallRequest(_message.Message):
     l3_score_threshold: float
     token_budget: int
     namespace: str
+    requester: Requester
     def __init__(
         self,
         user_id: _Optional[str] = ...,
@@ -283,6 +286,30 @@ class RecallRequest(_message.Message):
         l3_score_threshold: _Optional[float] = ...,
         token_budget: _Optional[int] = ...,
         namespace: _Optional[str] = ...,
+        requester: _Optional[_Union[Requester, _Mapping]] = ...,
+    ) -> None: ...
+
+class Requester(_message.Message):
+    __slots__ = ("requester_id", "group_ids", "attributes")
+    class AttributesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
+    REQUESTER_ID_FIELD_NUMBER: _ClassVar[int]
+    GROUP_IDS_FIELD_NUMBER: _ClassVar[int]
+    ATTRIBUTES_FIELD_NUMBER: _ClassVar[int]
+    requester_id: str
+    group_ids: _containers.RepeatedScalarFieldContainer[str]
+    attributes: _containers.ScalarMap[str, str]
+    def __init__(
+        self,
+        requester_id: _Optional[str] = ...,
+        group_ids: _Optional[_Iterable[str]] = ...,
+        attributes: _Optional[_Mapping[str, str]] = ...,
     ) -> None: ...
 
 class MemoryItem(_message.Message):

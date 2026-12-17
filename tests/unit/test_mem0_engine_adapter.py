@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from thinkback.domain.admission import AdmissionFilter
 from thinkback.domain.engine import (
     EngineCapabilities,
     EngineScope,
@@ -363,3 +364,40 @@ def test_adapter_reads_the_score_the_real_backend_returns() -> None:
     hits = adapter.recall("一条记忆", scope=scope, limit=5)
 
     assert hits[0].score == pytest.approx(1.0)
+
+
+def test_recall_forwards_admission_filters_to_the_engine(
+    adapter: Mem0EngineAdapter, scope: EngineScope
+) -> None:
+    """准入条件必须**传给引擎**，而不是在服务层取回后裁剪。
+
+    取回后裁剪会把 top-k 名额浪费在越权记录上 —— 裁剪后 limit 不够
+    （ADR-0022 §2）。所以过滤条件要一路传到 mem0 的 ``filters``。
+
+    mem0 的 Milvus 后端只认**顶层标量等值**（``_create_filter`` 明确拒绝
+    ``$or`` 与 ``in``），所以「标量组的并集」落成**每个组一次查询**。
+    """
+    adapter.recall(
+        "工艺",
+        scope=scope,
+        limit=5,
+        admission_filter=AdmissionFilter.for_audiences(["user:alice", "group:team-a"]),
+    )
+
+    backend = adapter._backend  # noqa: SLF001
+    searched = backend.searched  # type: ignore[attr-defined]
+    assert len(searched) == 2
+    assert searched[0]["filters"] == {"acl_audience": "user:alice"}
+    assert searched[1]["filters"] == {"acl_audience": "group:team-a"}
+
+
+def test_recall_without_filters_passes_none(adapter: Mem0EngineAdapter, scope: EngineScope) -> None:
+    """没有准入条件时**不传** ``filters``。
+
+    空字典会被 mem0 当成「有 filters」走 ``_create_filter``，产出空表达式
+    —— 与「不过滤」的语义可能不同。
+    """
+    adapter.recall("工艺", scope=scope, limit=5)
+
+    backend = adapter._backend  # noqa: SLF001
+    assert backend.searched[0].get("filters") is None  # type: ignore[attr-defined]

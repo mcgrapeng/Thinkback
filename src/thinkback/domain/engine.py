@@ -31,6 +31,8 @@ from collections.abc import Mapping, Sequence
 from enum import Flag, StrEnum, auto
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
+from thinkback.domain.admission import AdmissionFilter
+
 #: 写入事件的中立类型。
 #:
 #: 不用 mem0 的 ``ADD``/``UPDATE``/``DELETE`` —— 那是 mem0 的事件词汇。
@@ -109,6 +111,17 @@ class EngineCapabilities(Flag):
     #: 缺它则**按条/按会话擦除不能声明「物理擦除」**：找不到暗数据就
     #: 证明不了明文已消失（同 ``POINT_LOOKUP`` 的逻辑）。
     SOURCE_REF_LOOKUP = auto()
+    #: 支持把过滤条件**拼进检索查询**，使过滤发生在 ANN 之前（ADR-0022 §5）。
+    #:
+    #: 这是准入层能否「不过滤 top-k 名额」的前提：先按 top-k 取回再裁剪，
+    #: 会把名额浪费在越权记录上，裁剪后不够条数。
+    #:
+    #: 缺它则准入只能「取回后裁剪」—— 这是**真实的后端差异**，不是实现
+    #: 瑕疵：不支持的后端在 GateMem 的 A 项（越权泄漏率）上先天吃亏。
+    #:
+    #: 注意：向量库的 metadata filter 只支持**顶层标量等值**，嵌套结构
+    #: （如组列表）拼不进去 —— 授权标签因此必须扁平化落库。
+    RETRIEVE_FILTERS_BEFORE_TOPK = auto()
 
     def missing(self, required: EngineCapabilities) -> EngineCapabilities:
         """返回 ``required`` 里本引擎缺的那部分。"""
@@ -377,8 +390,18 @@ class MemoryEngine(Protocol):
         *,
         scope: EngineScope,
         limit: int,
+        admission_filter: AdmissionFilter | None = None,
     ) -> list[RecallHit]:
-        """语义检索：按 query 在 scope 内找最相关的 limit 条记忆。"""
+        """语义检索：按 query 在 scope 内找最相关的 limit 条记忆。
+
+        ``admission_filter`` 是**准入条件**（ADR-0022）：必须在 ANN 检索
+        **之前**生效。引擎若不支持，**不得**声明
+        ``RETRIEVE_FILTERS_BEFORE_TOPK`` 能力位。
+
+        引擎侧可以把它落成一次查询（支持 ``$or`` 的后端）或多次查询
+        （只支持标量等值的后端，每组一次）—— 两种形态下过滤都发生在
+        ANN 之前。
+        """
         ...
 
     def update(self, memory_id: str, data: str, *, scope: EngineScope) -> None:

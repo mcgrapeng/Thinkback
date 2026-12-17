@@ -6,6 +6,7 @@ recall_count → strength → 排名提前 → 更容易召回，形成自我强
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from thinkback.memory.repositories import InMemoryMemoryRepository
@@ -28,6 +29,7 @@ class _StubBackend:
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         _ = (query, user_id, memory_scope_id, limit, threshold)
         return list(self.results)

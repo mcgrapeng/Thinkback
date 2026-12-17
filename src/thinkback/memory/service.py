@@ -22,6 +22,14 @@ from typing import Any, Literal
 
 from loguru import logger
 
+from thinkback.domain.admission import (
+    ACL_AUDIENCE_KEY,
+    ACL_VISIBILITY_KEY,
+    AdmissionContext,
+    AdmissionFilter,
+    AdmissionLayer,
+    SuggestedAction,
+)
 from thinkback.domain.attribution import resolve_attribution, verify_grounding
 from thinkback.domain.classification import (
     assert_storable,
@@ -156,6 +164,10 @@ _RESERVED_METADATA_KEYS = frozenset(
         "source_text",
         "source_timestamp",
         "source_type",
+        # 可见性标签（ADR-0022）：已经在顶层落过一份，不再重复进
+        # ``custom_metadata``（那里是嵌套子字典，向量库过滤不了）。
+        ACL_AUDIENCE_KEY,
+        ACL_VISIBILITY_KEY,
     }
 )
 
@@ -385,6 +397,7 @@ class MemoryService:
         attribution_mode: Literal["off", "shadow", "enforce"] = "enforce",
         extraction_mode: Literal["mem0", "own"] = "mem0",
         own_extractor: OwnExtractor | None = None,
+        admission_layer: AdmissionLayer | None = None,
     ) -> None:
         """初始化记忆服务的核心依赖与运行边界。
 
@@ -473,6 +486,10 @@ class MemoryService:
             )
         self.extraction_mode = extraction_mode
         self.own_extractor = own_extractor
+        # 召回准入层（ADR-0022）。None = 不启用准入（请求里也没带
+        # requester 时同样不启用）。启用后由请求里的 ``requester`` 身份
+        # 驱动判定；判定不可用时 **fail-closed**（返回空集，不是全集）。
+        self.admission_layer = admission_layer
         # 最近一次 _add_l3_from_messages 的拒记录（append 写进 task.result 用）。
         self._last_attribution_rejected: list[dict[str, Any]] = []
         self.l3_write_mode = l3_write_mode
@@ -532,6 +549,41 @@ class MemoryService:
         """只返回 metadata 键名，避免把用户正文、密钥或大对象写入日志。"""
 
         return sorted(str(key) for key in metadata or {})[:20]
+
+    def _engine_admission_filter(
+        self, admission: AdmissionContext | None
+    ) -> AdmissionFilter | None:
+        """给引擎的准入过滤条件；引擎不支持时返回 ``None``。
+
+        **能力位在这里生效**：引擎没声明 ``RETRIEVE_FILTERS_BEFORE_TOPK``
+        就不能拿到过滤条件 —— 给了它也只会「取回后裁剪」（而且会吃掉
+        top-k 名额），那正是 ADR-0022 §2 要避免的形态。
+
+        引擎不支持时，服务层仍然**必须**在取回后做准入判定（那是权威
+        判定）；引擎支持时，服务层仍然做同一遍判定（纵深防御：引擎侧的
+        过滤条件可能因为后端限制而表达得比语义更窄）。
+        """
+        if admission is None:
+            return None
+        if EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK not in self.engine_capabilities:
+            return None
+        return admission.engine_filter()
+
+    def _admission_context(self, request: RecallMemoryRequest) -> AdmissionContext | None:
+        """本次召回的准入上下文；不启用准入时返回 ``None``。
+
+        **不启用**的两种情形：
+
+        - 请求里没带 ``requester`` —— 调用方没要求准入（显式选择）。
+        - 服务层没配准入层 —— 没装这个组件。
+
+        两者都不是「判定失败」。判定失败是第三种情形：配了准入层、
+        请求带了 requester，但判定过程抛异常 —— 那时
+        :class:`AdmissionContext` 内部 fail-closed（返回空集）。
+        """
+        if request.requester is None or self.admission_layer is None:
+            return None
+        return AdmissionContext(requester=request.requester, layer=self.admission_layer)
 
     def _engine_delete_one(self, memory_id: str) -> None:
         """删一条引擎侧记录。
@@ -792,6 +844,12 @@ L2 更新 (缓存失效)
                 f"memory type {type_spec.name!r} requires review; no approval path is configured"
             )
         effective_metadata = dict(request.metadata or {})
+        # 可见性标签（ADR-0022）只从 ``access_grant`` 来。
+        # 原始 metadata 里若自带 ACL 键，一律剔除：那是绕过校验的路径 ——
+        # 比如「group 可见但不带 group_id」会静默把这条记忆藏给所有人，
+        # 而调用方以为它可见。标签只有一个入口。
+        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY):
+            effective_metadata.pop(acl_key, None)
         # 分类取「请求」与「类型策略」中更严格的一级：调用方不能把策略
         # 定成 sensitive 的类型降级成 normal 后写入。
         effective_metadata["data_classification"] = strictest_classification(
@@ -805,6 +863,14 @@ L2 更新 (缓存失效)
         expiration_date = self._expiration_date(type_spec)
         if expiration_date:
             effective_metadata["expires_at"] = expiration_date
+        # 可见性标签（ADR-0022）落成 metadata 的**顶层标量**。
+        # 扁平化不是为了好看：向量库的过滤条件只能表达顶层标量等值
+        # （mem0 的 ``_create_filter`` 就是这样），嵌套结构拼不进 ANN
+        # 前的检索查询，准入就退化成「取回后裁剪」。
+        # 不传 access_grant 时不落标签 —— 默认准入层把「无标签」当 private
+        # （fail-closed），不需要显式写一个 private 标签。
+        if request.access_grant is not None:
+            effective_metadata.update(request.access_grant.as_metadata())
         # 存库的类型名以注册表为准，避免「配置说是 state、存下来是 profile」。
         effective_metadata["memory_type"] = type_spec.name
         # 来源时间进生效元数据：事实新旧按它判定（round_id 的字典序与新旧
@@ -2053,6 +2119,9 @@ L2 更新 (缓存失效)
 
         items: list[MemoryItem] = []
         degradation_reasons: list[str] = []
+        # 准入上下文（ADR-0022）。请求带 requester 且服务配了准入层 ⇒
+        # 启用准入；否则不启用（未启用 ≠ 判定失败）。
+        admission = self._admission_context(request)
         # 与重建/摘要同口径：已删/被取代/被遗忘事实的来源轮次不进召回。
         # delete 只 clear_l1 不墓碑 journal（多事实共享轮次时保留原文），
         # 但 get_l1 冷缓存会回源 journal —— 不过滤就等于把已删除事实原文复活。
@@ -2079,9 +2148,26 @@ L2 更新 (缓存失效)
                 for message in entry.messages
                 if not self._text_is_restricted_or_unsafe(message.get("content", ""))
             )
+            # L1 逐轮过准入：轮次自带 request_metadata（含受众标签）。
+            if admission is not None and not admission.admit_metadata(
+                entry.request_metadata.get(ACL_AUDIENCE_KEY)
+                and {ACL_AUDIENCE_KEY: str(entry.request_metadata[ACL_AUDIENCE_KEY])}
+            ):
+                continue
             items.append(MemoryItem(layer="L1", content=content, source=entry.round_id))
 
         summary = recall_inputs.summary
+        # L2 是**聚合产物**（多轮合成）—— 同样要过准入，不能因「是摘要」
+        # 而绕过（ADR-0022 §4）。摘要有自己的受众标签（所聚合各轮的
+        # 交集）；没有标签 ⇒ 挡住（fail-closed）。
+        if (
+            summary
+            and admission is not None
+            and not admission.admit_metadata(
+                {ACL_AUDIENCE_KEY: summary.acl_audience} if summary.acl_audience else {}
+            )
+        ):
+            summary = None
         if summary and summary.summary_state is SummaryState.ACTIVE and summary.summary_text:
             items.append(
                 MemoryItem(layer="L2", content=summary.summary_text, source=summary.summary_id)
@@ -2118,6 +2204,11 @@ L2 更新 (缓存失效)
             recalled_entries.extend(backfilled)
         # 语义检索始终执行：命中固定槽位只是「可能问到哪条事实」的提示，
         # 不能当成跳过检索的理由 —— 复合提问（位置 + 饮食）会因此丢掉一半答案。
+        # 准入条件进引擎查询（ADR-0022 §2）：过滤必须发生在 ANN **之前**，
+        # 否则越权记录会占掉 top-k 名额，裁剪后 limit 不够。
+        # 引擎若不支持这个能力位，服务层退化为「取回后裁剪」并如实说明
+        # （见 ``_engine_admission_filter``）。
+        admission_filter = self._engine_admission_filter(admission)
         try:
             backend_items = self.engine.recall(
                 request.query,
@@ -2128,6 +2219,7 @@ L2 更新 (缓存失效)
                 # 有分量的，所以关掉引擎的语义门，改由服务侧按「语义分达标
                 # **或** 综合分达标」放行（ADR-0004）。
                 limit=max(request.l3_limit * 2, 10),
+                admission_filter=admission_filter,
             )
         except RuntimeError as exc:
             recall_log.bind(
@@ -2145,6 +2237,16 @@ L2 更新 (缓存失效)
             memory_id = item.memory_id
             indexed_memory = active_memory_by_backend_id.get(memory_id)
             if indexed_memory is None:
+                continue
+            # 准入判定（权威）。引擎侧已经过滤过一遍（能力位支持时），
+            # 这里再判一次是**纵深防御**：引擎侧的过滤条件可能被后端
+            # 限制表达得更窄（mem0 的 Milvus 只认顶层标量等值），
+            # 服务层这一遍才是最终判定。
+            if admission is not None and not admission.admit_metadata(
+                {ACL_AUDIENCE_KEY: str(item.metadata.get(ACL_AUDIENCE_KEY) or "")}
+                if item.metadata.get(ACL_AUDIENCE_KEY)
+                else {}
+            ):
                 continue
             # 过期事实不进上下文：后端会隐藏它，本地索引也必须挡住它。
             if memory_is_expired(indexed_memory):
@@ -2207,11 +2309,26 @@ L2 更新 (缓存失效)
             degradation_reasons=degradation_reasons,
             queried_l3=True,
         ).info("memory recall completed")
+        # 动作建议（ADR-0023）。可见内容非空 ⇒ answer；没有可见内容但
+        # 有被挡的 ⇒ refuse（我知道，但你不能看）；两者都没有 ⇒ no_memory。
+        if admission is None:
+            suggested_action = (
+                SuggestedAction.ANSWER if clipped_items else SuggestedAction.NO_MEMORY
+            )
+            filtered_out = 0
+        else:
+            suggested_action = admission.suggested_action(has_items=bool(clipped_items))
+            filtered_out = admission.filtered_out
+            if admission.fail_closed:
+                # 准入不可用是**降级**（服务没做好），与动作建议正交。
+                degradation_reasons.append("admission_unavailable")
         return RecallMemoryResponse(
             status="ok",
             degraded=bool(degradation_reasons),
             degradation_reasons=degradation_reasons,
             items=clipped_items,
+            suggested_action=suggested_action,
+            filtered_out=filtered_out,
         )
 
     def delete(self, request: DeleteMemoryRequest) -> DeleteMemoryResponse:
@@ -6580,6 +6697,14 @@ L2 更新 (缓存失效)
         if expires_at:
             # 写入时定的到期日：重放沿用它，不按重放时刻重算 TTL。
             metadata["expires_at"] = str(expires_at)
+        # 可见性标签（ADR-0022）必须是**顶层标量**。
+        # 不能进 ``custom_metadata`` —— 那是嵌套子字典，向量库的过滤条件
+        # 表达不了它；准入条件就拼不进 ANN 前的检索查询，准入退化成
+        # 「取回后裁剪」（吃掉 top-k 名额）。
+        for acl_key in (ACL_AUDIENCE_KEY, ACL_VISIBILITY_KEY):
+            acl_value = request_metadata.get(acl_key)
+            if acl_value:
+                metadata[acl_key] = str(acl_value)
         if request_metadata.get("source_text"):
             metadata["source_text"] = str(request_metadata["source_text"])
         # 产生这条事实的策略版本（ADR-0009）：策略或引擎变更后仍能解释它，

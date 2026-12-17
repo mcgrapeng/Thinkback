@@ -1660,3 +1660,75 @@ def test_mem0_get_all_survives_an_engine_method_it_cannot_introspect() -> None:
 
     assert rows == [{"id": "m1"}]
     assert "show_expired" not in client.calls[0]
+
+
+def test_mem0_library_backend_merges_admission_filters_into_the_scope_filter() -> None:
+    """准入条件与作用域条件**合并**进同一个 ``filters``，一起进检索查询。
+
+    两者都要在 ANN 之前生效：作用域防跨用户，准入条件防越权。
+    分两次传（先查再筛）会把 top-k 名额浪费在越权记录上（ADR-0022 §2）。
+
+    这里用**现代 mem0 签名**（``search(query, *, top_k, filters, threshold,
+    ...)``，没有顶层 user_id/agent_id）—— 当前 mem0 就是这个签名。
+    """
+    from thinkback.memory.backends import Mem0LibraryMemoryBackend
+
+    class FakeMemoryClient:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def search(self, query, *, top_k, filters, threshold):  # type: ignore[no-untyped-def]
+            self.calls.append({"top_k": top_k, "filters": filters, "threshold": threshold})
+            return {"results": []}
+
+    client = FakeMemoryClient()
+    backend = Mem0LibraryMemoryBackend(
+        config={"history_db_path": ".mem0/history.db"}, memory_client=client
+    )
+
+    backend.search(
+        "猫",
+        user_id="user-1",
+        memory_scope_id="thinkback",
+        limit=3,
+        filters={"acl_visibility": "group", "acl_group": "team-a"},
+    )
+
+    assert client.calls[0]["filters"] == {
+        "user_id": "user-1",
+        "agent_id": "thinkback",
+        "acl_visibility": "group",
+        "acl_group": "team-a",
+    }
+
+
+def test_mem0_library_backend_refuses_to_let_admission_filters_override_the_scope() -> None:
+    """准入条件**不能覆盖**作用域条件。
+
+    覆盖了就能把 ``user_id`` 改成别人的 —— 那是彻底的越权。
+    """
+    from thinkback.memory.backends import Mem0LibraryMemoryBackend
+
+    class FakeMemoryClient:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def search(self, query, *, top_k, filters, threshold):  # type: ignore[no-untyped-def]
+            self.calls.append({"filters": filters})
+            return {"results": []}
+
+    client = FakeMemoryClient()
+    backend = Mem0LibraryMemoryBackend(
+        config={"history_db_path": ".mem0/history.db"}, memory_client=client
+    )
+
+    backend.search(
+        "猫",
+        user_id="user-1",
+        memory_scope_id="thinkback",
+        limit=3,
+        filters={"user_id": "someone-else"},
+    )
+
+    assert client.calls[0]["filters"]["user_id"] == "user-1"
+    assert client.calls[0]["filters"]["agent_id"] == "thinkback"

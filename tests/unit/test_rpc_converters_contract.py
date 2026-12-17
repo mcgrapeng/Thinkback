@@ -506,3 +506,64 @@ def test_converter_enforces_the_namespace_whitelist(monkeypatch: pytest.MonkeyPa
     request.namespace = "gamma"
     with pytest.raises(ValueError, match="fail-closed"):
         to_append_event_request(request)
+
+
+# ---------------------------------------------------------------------------
+# 召回请求的请求者身份（ADR-0022）
+# ---------------------------------------------------------------------------
+
+
+def test_recall_request_carries_the_requester_identity() -> None:
+    """请求者身份与组别必须过 proto → 域模型这一跳，不许丢。
+
+    丢了等于准入层拿到空身份 —— fail-closed 的话整个召回变哑，
+    fail-open 的话就是越权。两种都不该静默发生。
+    """
+    req = to_recall_request(
+        pb.RecallRequest(
+            user_id="u1",
+            session_id="s1",
+            query="q",
+            requester=pb.Requester(
+                requester_id="alice",
+                group_ids=["team-a", "team-b"],
+                attributes={"role": "attending_physician"},
+            ),
+        )
+    )
+
+    assert req.requester is not None
+    assert req.requester.requester_id == "alice"
+    assert req.requester.has_group("team-a")
+    assert req.requester.has_group("team-b")
+    assert req.requester.attributes["role"] == "attending_physician"
+
+
+def test_recall_request_without_requester_leaves_it_unset() -> None:
+    """没传 requester ⇒ 域模型里也是 None（没启用准入层）。"""
+    req = to_recall_request(pb.RecallRequest(user_id="u1", session_id="s1", query="q"))
+
+    assert req.requester is None
+
+
+def test_recall_request_rejects_a_requester_without_an_id() -> None:
+    """传了 requester 却没有 requester_id ⇒ 报错。
+
+    空身份让准入无法判定。静默降级成「不过滤」就是越权。
+
+    **错误文案要精确断言**：它是调用方能匹配的部分，也是本层的对外
+    契约。用子串匹配的话，改文案不会被发现。
+    """
+    with pytest.raises(ValueError) as excinfo:
+        to_recall_request(
+            pb.RecallRequest(
+                user_id="u1",
+                session_id="s1",
+                query="q",
+                requester=pb.Requester(requester_id="   "),
+            )
+        )
+
+    assert str(excinfo.value) == (
+        "requester.requester_id must be non-empty when requester is provided"
+    )

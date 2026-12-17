@@ -1,4 +1,5 @@
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future
 from contextlib import suppress
 from datetime import UTC, date, datetime
@@ -9,6 +10,12 @@ import pytest
 from loguru import logger
 from pydantic import ValidationError
 
+from thinkback.domain.admission import (
+    ACL_AUDIENCE_KEY,
+    ACL_VISIBILITY_KEY,
+    AccessGrant,
+    Visibility,
+)
 from thinkback.domain.slots import extract_favorite_consumable
 from thinkback.infra import logging as logging_infra
 from thinkback.memory.backends import FakeMemoryBackend
@@ -39,6 +46,7 @@ def make_append(
     round_index: int | None = None,
     metadata: dict | None = None,
     namespace: str = "thinkback",
+    access_grant: AccessGrant | None = None,
 ) -> AppendMemoryRequest:
     payload = {
         "request_id": f"req-{round_id}",
@@ -63,6 +71,7 @@ def make_append(
         "round_index": round_index,
         "metadata": metadata or {},
         "namespace": namespace,
+        "access_grant": access_grant,
     }
     return AppendMemoryRequest(**payload)
 
@@ -232,6 +241,7 @@ class ScoredBackend(FakeMemoryBackend):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict]:
         results = super().search(
             query,
@@ -259,6 +269,7 @@ class RecordingSearchBackend(FakeMemoryBackend):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict]:
         self.search_count += 1
         self.last_threshold = threshold
@@ -282,6 +293,7 @@ class NoisySearchBackend(FakeMemoryBackend):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict]:
         _ = query
         _ = threshold
@@ -8720,7 +8732,9 @@ class _CountingSearchBackend(FakeMemoryBackend):
         }
         return [{"id": memory_id, "memory": self.fixed_memory, "event": "ADD"}]
 
-    def search(self, query, *, user_id, memory_scope_id, limit, threshold=None, explain=False):  # type: ignore[no-untyped-def]
+    def search(
+        self, query, *, user_id, memory_scope_id, limit, threshold=None, explain=False, filters=None
+    ):  # type: ignore[no-untyped-def]
         self.search_calls += 1
         if self.fixed_memory is not None:
             return [
@@ -8737,6 +8751,7 @@ class _CountingSearchBackend(FakeMemoryBackend):
             memory_scope_id=memory_scope_id,
             limit=limit,
             threshold=threshold,
+            filters=filters,
         )
 
 
@@ -10094,3 +10109,110 @@ def test_one_failed_round_does_not_stop_the_others_from_recovering() -> None:
 
     assert recovered == 1, "坏轮次拖住了其它轮次的恢复"
     assert len(repository.active_memories("user-1", "thinkback")) == 1
+
+
+# ── 可见性标签落库（ADR-0022）────────────────────────────────────────────
+#
+# 标签必须落成 metadata 的**顶层标量**。向量库的过滤条件只能表达顶层
+# 标量等值（mem0 的 ``_create_filter`` 就是这样），嵌套结构拼不进 ANN
+# 前的检索查询 —— 准入就退化成「取回后裁剪」，吃掉 top-k 名额。
+
+
+def test_access_grant_lands_in_the_engine_metadata_as_top_level_scalars() -> None:
+    """标签进引擎 metadata 的顶层，且是字符串标量。
+
+    ``custom_metadata`` 是嵌套子字典，向量库过滤不了它 —— 标签不能落在
+    那里。
+    """
+    repository = InMemoryMemoryRepository()
+    backend = FakeMemoryBackend()
+    service = MemoryService(repository=repository, backend=backend, l3_write_mode="sync")
+
+    service.append(
+        make_append(
+            round_id="round-acl-group",
+            content="团队约定周三发布",
+            access_grant=AccessGrant(
+                visibility=Visibility.GROUP, owner_id="user-1", group_id="team-a"
+            ),
+        )
+    )
+
+    assert backend.memories, "应当写进引擎侧"
+    metadata = next(iter(backend.memories.values()))["metadata"]
+    assert metadata[ACL_AUDIENCE_KEY] == "group:team-a"
+    assert metadata[ACL_VISIBILITY_KEY] == "group"
+    # 不能只落在 custom_metadata 里
+    custom = metadata.get("custom_metadata") or {}
+    assert ACL_AUDIENCE_KEY not in custom
+
+
+def test_access_grant_is_absent_from_the_engine_metadata_when_not_provided() -> None:
+    """不传就不落标签。
+
+    默认准入层把「无标签」当 private（fail-closed），不需要显式写一个
+    private 标签 —— 少一个键就少一条过滤条件要拼。
+    """
+    repository = InMemoryMemoryRepository()
+    backend = FakeMemoryBackend()
+    service = MemoryService(repository=repository, backend=backend, l3_write_mode="sync")
+
+    service.append(make_append(round_id="round-no-acl", content="普通的一条事实"))
+
+    metadata = next(iter(backend.memories.values()))["metadata"]
+    assert ACL_AUDIENCE_KEY not in metadata
+    assert ACL_VISIBILITY_KEY not in metadata
+
+
+def test_raw_metadata_cannot_smuggle_in_an_access_label() -> None:
+    """原始 metadata 里的 ACL 键被**剔除**。
+
+    标签只有一个入口（``access_grant``）。从原始 metadata 塞进来能绕过
+    校验 —— 比如「group 可见但不带 group_id」会静默把这条记忆藏给所有
+    人，而调用方以为它可见。
+    """
+    repository = InMemoryMemoryRepository()
+    backend = FakeMemoryBackend()
+    service = MemoryService(repository=repository, backend=backend, l3_write_mode="sync")
+
+    service.append(
+        make_append(
+            round_id="round-smuggled-acl",
+            content="偷偷打标签的一条",
+            metadata={"acl_visibility": "public", "acl_group": "team-x"},
+        )
+    )
+
+    metadata = next(iter(backend.memories.values()))["metadata"]
+    assert ACL_AUDIENCE_KEY not in metadata
+    assert ACL_VISIBILITY_KEY not in metadata
+
+
+def test_raw_metadata_cannot_override_an_explicit_access_grant() -> None:
+    """原始 metadata 里的 ACL 键不能覆盖显式的 ``access_grant``。"""
+    repository = InMemoryMemoryRepository()
+    backend = FakeMemoryBackend()
+    service = MemoryService(repository=repository, backend=backend, l3_write_mode="sync")
+
+    service.append(
+        make_append(
+            round_id="round-override-acl",
+            content="一条私有事实",
+            metadata={"acl_visibility": "public"},
+            access_grant=AccessGrant(visibility=Visibility.PRIVATE, owner_id="user-1"),
+        )
+    )
+
+    metadata = next(iter(backend.memories.values()))["metadata"]
+    assert metadata[ACL_AUDIENCE_KEY] == "user:user-1"
+    assert metadata[ACL_VISIBILITY_KEY] == "private"
+
+
+def test_access_grant_group_without_group_id_is_rejected() -> None:
+    """group 可见但没给 group_id ⇒ 写入时就报错。
+
+    那种标签会让这条记忆对所有人都不可见（默认准入层判定「group 但没组
+    ⇒ 谁都看不到」）—— 静默的数据丢失，不是安全。写入时报错更早。
+    """
+    with pytest.raises(ValueError, match="group visibility requires a non-empty group_id"):
+        AccessGrant(visibility=Visibility.GROUP, group_id="  ")

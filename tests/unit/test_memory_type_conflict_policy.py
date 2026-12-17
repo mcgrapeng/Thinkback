@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from thinkback.memory.backends import FakeMemoryBackend
@@ -79,6 +80,7 @@ class _FailingSearchBackend(FakeMemoryBackend):
         limit: int,
         threshold: float | None = None,
         explain: bool = False,
+        filters: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         raise RuntimeError("simulated backend outage")
 

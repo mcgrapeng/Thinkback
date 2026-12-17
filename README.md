@@ -464,7 +464,7 @@ The business plane buckets by client IP: 600 requests/minute, burst 50. Over the
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
-| [docs/adr/](docs/adr/) | 28 architecture decision records, each stating the decision, the reason and the cost |
+| [docs/adr/](docs/adr/) | 29 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 
