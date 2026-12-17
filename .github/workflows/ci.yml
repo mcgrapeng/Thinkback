@@ -174,7 +174,7 @@ jobs:
         run: uv run --group dev python tests/script/eval/check_baseline.py --report-dir docs/memory/report/semiconductor --baseline tests/eval/baseline_semiconductor.json
 
   web-gates:
-    name: admin console (build + unit + e2e + audit)
+    name: admin console (build + unit + behaviour + e2e + audit)
     needs: lint-and-typecheck
     runs-on: ubuntu-latest
     steps:
@@ -194,6 +194,16 @@ jobs:
       - name: Frontend production build
         working-directory: web
         run: npm run build
+      # 渲染层回归（Playwright + mock，不依赖后端 / PG / Milvus / LLM）。
+      # 与 npm run test-ui 互补：那一层断言源码文本，这一层断言渲染后的行为
+      # —— 键盘选择错行、选中条盖住分页器、治理同 tick 双发这类缺陷，
+      # 源码断言看不见（曾经 touch-targets.test.ts 还把 bug 固化成了绿测试）。
+      - name: Install Playwright browsers (frontend)
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Frontend behaviour tests
+        working-directory: web
+        run: npm run test-behaviour
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
