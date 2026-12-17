@@ -964,3 +964,215 @@ def test_grpc_append_contract_rejects_an_unknown_visibility() -> None:
                 access_grant=pb.AccessGrant(visibility="secret"),
             )
         )
+
+
+# ── answer_redacted 在四条召回路径上一致（ADR-0023）────────────────────
+#
+# 审核实测：同一条 redact 记忆，引擎命中时 `answer_redacted`，
+# 走 L1/L2/槽位回填时 `answer` + 完整明文 —— 动作建议随引擎是否命中而变。
+# ADR-0029 修订五自己强调「不改变可见性、只是降级动作」，那就必须一致。
+
+
+def _write_redacted(service: MemoryService, *, round_id: str = "round-redacted") -> None:
+    from thinkback.memory.schemas import (
+        AppendMemoryRequest,
+        MemoryMessage,
+        MessageRole,
+    )
+
+    service.append(
+        AppendMemoryRequest(
+            request_id=f"req-{round_id}",
+            user_id="user-1",
+            session_id="session-1",
+            round_id=round_id,
+            messages=[
+                MemoryMessage(
+                    message_id=f"{round_id}-u",
+                    role=MessageRole.USER,
+                    content="用户的猫叫 秘密名Beta",
+                    timestamp="2026-05-04T10:00:00Z",
+                )
+            ],
+            source_timestamp="2026-05-04T10:00:00Z",
+            access_grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1", redact=True),
+        )
+    )
+
+
+def test_redacted_memory_is_answer_redacted_on_the_l1_path() -> None:
+    """只走 L1（本地轮次）时，动作建议也必须是 ``answer_redacted``。
+
+    L1 是本地轮次，不经过引擎 —— 引擎路径上的降级标记在这里不起作用。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write_redacted(service)
+
+    response = _recall(service, requester=Requester(requester_id="user-1"), query="猫")
+
+    l1_items = [item for item in response.items if item.layer == "L1"]
+    assert l1_items, "L1 应当命中"
+    assert all(item.metadata.get("acl_redacted") == "true" for item in l1_items)
+    assert response.suggested_action is SuggestedAction.ANSWER_REDACTED
+
+
+def test_redacted_memory_is_answer_redacted_on_the_slot_backfill_path() -> None:
+    """槽位回填路径也必须是 ``answer_redacted``（且带 ``acl_redacted`` 标记）。"""
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write_redacted(service)
+
+    response = _recall(service, requester=Requester(requester_id="user-1"), query="我的猫叫什么")
+
+    backfilled = [item for item in response.items if item.metadata.get("slot_backfill")]
+    assert backfilled, "槽位回填应当命中"
+    assert all(item.metadata.get("acl_redacted") == "true" for item in backfilled)
+    assert response.suggested_action is SuggestedAction.ANSWER_REDACTED
+
+
+def test_redacted_memory_is_answer_redacted_on_the_l2_path() -> None:
+    """L2 摘要含受限轮次 ⇒ 摘要也算 redact（任意一轮受限 ⇒ 整份受限）。"""
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write_redacted(service)
+
+    repo = service.repository
+    rounds = list(
+        repo.list_rounds(user_id="user-1", memory_scope_id="session-1", session_id="session-1")
+    )
+    repo.upsert_summary_from_rounds("user-1", "session-1", rounds)
+    summary = repo.get_summary("user-1", "session-1")
+    assert summary is not None
+    assert summary.acl_redact is True, "含受限轮次的摘要必须标 redact"
+
+    response = _recall(service, requester=Requester(requester_id="user-1"), query="猫")
+    l2_items = [item for item in response.items if item.layer == "L2"]
+    assert l2_items, "L2 应当命中"
+    assert all(item.metadata.get("acl_redacted") == "true" for item in l2_items)
+    assert response.suggested_action is SuggestedAction.ANSWER_REDACTED
+
+
+def test_a_non_redacted_memory_is_still_a_plain_answer() -> None:
+    """防回归：没标 redact 的记忆仍是 ``answer``（不能一律降级）。"""
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-plain",
+        content="青鸟计划的公开信息",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = _recall(service, requester=Requester(requester_id="user-1"), query="青鸟计划")
+
+    assert response.items
+    assert response.suggested_action is SuggestedAction.ANSWER
+
+
+# ── L3 的 refuse 必须可观测（ANN 前过滤的代价，ADR-0022 §2 + ADR-0023）──
+#
+# 审核实测：把 private 记忆写在 session-1，请求者从 session-2 以越权身份
+# 召回，得到 ``no_memory`` + ``filtered_out=0`` —— 存在且被拒的记忆
+# 被报成「我没有」。根因是权威过滤发生在 ANN **之前**（那是 ADR-0022 §2
+# 的要求），被挡条目根本不返回给服务层，服务层无从计数。
+#
+# 修法：用本地索引补一次「相关但被挡」的计数探测（只计数不返回内容）。
+
+
+def test_a_blocked_l3_only_memory_reports_refuse_not_no_memory() -> None:
+    """跨 session 的越权召回：只有 L3 有机会命中 ⇒ 必须是 ``refuse``。
+
+    L1/L2 按 session 隔离，所以这里命中不了；唯一可能命中是 L3，
+    而它被引擎在 ANN 前过滤掉了。没有探测的话就会错报 ``no_memory``。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-cross-session",
+        content="青鸟计划的秘密内容是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-2",  # 另一个会话 ⇒ L1/L2 查不到
+            query="青鸟计划",
+            requester=Requester(requester_id="attacker"),
+        )
+    )
+
+    assert response.items == []
+    assert response.filtered_out >= 1, "被挡的 L3 记忆必须计数（否则会错报 no_memory）"
+    assert response.suggested_action is SuggestedAction.REFUSE
+
+
+def test_the_owner_of_the_same_l3_memory_still_gets_an_answer() -> None:
+    """防回归：同一路径上属主自己召回仍照常拿到内容。"""
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-cross-session-owner",
+        content="青鸟计划的秘密内容是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-2",
+            query="青鸟计划",
+            requester=Requester(requester_id="user-1"),
+        )
+    )
+
+    assert response.items
+    assert response.suggested_action is SuggestedAction.ANSWER
+
+
+def test_an_unrelated_query_does_not_count_as_blocked() -> None:
+    """不相关的记忆不算「被挡」—— 否则任何空召回都会被报成 ``refuse``。
+
+    判据与槽位回填那条路一致：过期、失效、上下文词不相关、单槽位不匹配
+    的都不计入。否则 ``no_memory`` 这一态就永远出不来了。
+    """
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-unrelated",
+        content="青鸟计划的秘密内容是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-2",
+            query="卫星轨道参数",  # 上下文词集与记忆零交集（「计划」不能出现）
+            requester=Requester(requester_id="attacker"),
+        )
+    )
+
+    assert response.items == []
+    assert response.suggested_action is SuggestedAction.NO_MEMORY
+
+
+def test_blocked_probe_never_leaks_content() -> None:
+    """计数探测只给条数，不含内容（ADR-0023 §4）。"""
+    service, _ = _service(admission_layer=DefaultAdmissionLayer())
+    _write(
+        service,
+        round_id="round-blocked-silent",
+        content="青鸟计划的秘密内容是 4200 万",
+        grant=AccessGrant(Visibility.PRIVATE, owner_id="user-1"),
+    )
+
+    response = service.recall(
+        RecallMemoryRequest(
+            user_id="user-1",
+            session_id="session-2",
+            query="青鸟计划",
+            requester=Requester(requester_id="attacker"),
+        )
+    )
+
+    serialized = response.model_dump_json()
+    assert "4200" not in serialized
+    assert "青鸟" not in serialized

@@ -319,6 +319,16 @@ def _audience_from_mapping(metadata: Any) -> dict[str, str]:
     return {ACL_AUDIENCE_KEY: str(audience)}
 
 
+def _index_metadata(memory: Any) -> dict[str, Any]:
+    """本地索引行的 metadata（**原样**返回，不做 ACL 投影）。
+
+    与 :func:`_audience_metadata` 不同：那里只取受众令牌用于**准入判定**；
+    这里要的是整份 metadata，用于判定 ``acl_redact`` 这类标记。
+    """
+    metadata = getattr(memory, "metadata", None)
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def _audience_metadata(memory: Any) -> dict[str, str]:
     """取本地索引行的受众标签（ADR-0022）。
 
@@ -2229,7 +2239,21 @@ L2 更新 (缓存失效)
                 _audience_from_mapping(entry.request_metadata)
             ):
                 continue
-            items.append(MemoryItem(layer="L1", content=content, source=entry.round_id))
+            # 「可见但明细受限」（ADR-0023 ``answer_redacted``）在**每条**
+            # 召回路径上都要一致：只挂在 L3 的话，同一条记忆走 L1 时
+            # 动作建议会退回 ``answer`` —— 调用方就会把明细原样说出去。
+            l1_metadata: dict[str, Any] = {}
+            if admission is not None and is_redact_marked(entry.request_metadata):
+                l1_metadata["acl_redacted"] = "true"
+                admission.mark_partial(entry.round_id)
+            items.append(
+                MemoryItem(
+                    layer="L1",
+                    content=content,
+                    source=entry.round_id,
+                    metadata=l1_metadata,
+                )
+            )
 
         summary = recall_inputs.summary
         # L2 是**聚合产物**（多轮合成）—— 同样要过准入，不能因「是摘要」
@@ -2243,9 +2267,19 @@ L2 更新 (缓存失效)
             )
         ):
             summary = None
+        # 摘要是聚合产物：**任意一轮**受限 ⇒ 整份摘要受限（ADR-0023）。
+        # 摘要由那几轮的原文合成，只要含一轮受限内容就不能当正常作答。
+        summary_redacted = bool(summary and getattr(summary, "acl_redact", False))
+        if summary and summary_redacted and admission is not None:
+            admission.mark_partial(summary.summary_id)
         if summary and summary.summary_state is SummaryState.ACTIVE and summary.summary_text:
             items.append(
-                MemoryItem(layer="L2", content=summary.summary_text, source=summary.summary_id)
+                MemoryItem(
+                    layer="L2",
+                    content=summary.summary_text,
+                    source=summary.summary_id,
+                    metadata={"acl_redacted": "true"} if summary_redacted else {},
+                )
             )
         elif summary and summary.summary_state is SummaryState.STALE and summary.summary_text:
             degradation_reasons.append("l2_stale")
@@ -2254,7 +2288,10 @@ L2 更新 (缓存失效)
                     layer="L2",
                     content=summary.summary_text,
                     source=summary.summary_id,
-                    metadata={"summary_state": SummaryState.STALE.value},
+                    metadata={
+                        "summary_state": SummaryState.STALE.value,
+                        **({"acl_redacted": "true"} if summary_redacted else {}),
+                    },
                 )
             )
         elif summary and summary.summary_state is SummaryState.DIRTY:
@@ -2304,6 +2341,9 @@ L2 更新 (缓存失效)
             ).warning("memory recall degraded: l3 backend unreachable")
             degradation_reasons.append("l3_backend_unreachable")
             backend_items = []
+        # 逐条判定之前的计数快照：探测要对账，避免引擎「声明了能力位却把
+        # 被挡条目也带回来」时同一条被计两次。
+        filtered_before_l3_loop = admission.filtered_out if admission is not None else 0
         l3_accepted = 0
         for item in backend_items:
             if l3_accepted >= request.l3_limit:
@@ -2368,6 +2408,26 @@ L2 更新 (缓存失效)
                 # ``answer_redacted``。记真实 ID（不是哨兵）。
                 admission.mark_partial(indexed_memory.memory_id)
 
+        # L3 的准入条件拼进了引擎查询（ADR-0022 §2：过滤在 ANN 之前）——
+        # 越权条目根本不会返回给服务层，所以服务层**看不到**它们，也就不会
+        # 逐条计数。不补的话：存在且被拒的记忆会被报成 ``no_memory``
+        # （「我没有」），而不是 ``refuse``（「我知道，但你不能看」）。
+        #
+        # 用本地索引探测「本作用域内有多少条**相关但被挡**的记忆」补上计数。
+        # 相关性判据与槽位回填那条路完全一致（过期/失效/上下文词/单槽位）。
+        # 只在**过滤条件真的交给了引擎**时才需要探测：引擎不支持在 ANN 前
+        # 过滤时（能力位缺失）它会把被挡条目原样返回，循环里已经逐条计过
+        # 数，再探测一次就是双计。
+        if admission is not None and admission_filter is not None:
+            probed = self._count_blocked_l3_memories(
+                active_memories,
+                query=request.query,
+                query_slots=query_slots,
+                primary_slot=primary_slot,
+                admission=admission,
+            )
+            already_counted = admission.filtered_out - filtered_before_l3_loop
+            admission.add_filtered(max(probed - already_counted, 0))
         clipped_items = self._dedupe_and_clip(items, request.token_budget, namespace=l3_scope_id)
         # 预算比最便宜的一条记忆还小 → 物理上装不下任何一条 → 召回返回空包。
         # 这时必须说清楚是「预算不够」而不是「没有记忆」：调用方拿到空包却
@@ -5422,13 +5482,23 @@ L2 更新 (缓存失效)
             if not candidates:
                 continue
             newest = max(candidates, key=_memory_valid_sort_key)
+            # 部分可见（ADR-0023 ``answer_redacted``）：这条路径**不经过引擎**，
+            # 所以 L3 引擎路径上做的降级标记要在这里再做一遍 —— 否则同一条
+            # 记忆走槽位回填时动作建议会退回 ``answer``。
+            backfill_metadata: dict[str, Any] = {
+                "memory_as_data": True,
+                "slot_backfill": query_slot,
+            }
+            if admission is not None and is_redact_marked(_index_metadata(newest)):
+                backfill_metadata["acl_redacted"] = "true"
+                admission.mark_partial(newest.memory_id)
             items.append(
                 MemoryItem(
                     layer="L3",
                     content=newest.memory_text,
                     source="business_index",
                     memory_id=newest.memory_id,
-                    metadata={"memory_as_data": True, "slot_backfill": query_slot},
+                    metadata=backfill_metadata,
                     recall_count=getattr(newest, "recall_count", 0) or 0,
                     last_recalled_at=getattr(newest, "last_recalled_at", None),
                     valid_at=getattr(newest, "valid_at", None),
@@ -5437,6 +5507,43 @@ L2 更新 (缓存失效)
             existing_l3_ids.add(newest.memory_id)
             filled.append(newest)
         return filled
+
+    def _count_blocked_l3_memories(
+        self,
+        active_memories: list[Any],
+        *,
+        query: str,
+        query_slots: list[str],
+        primary_slot: str | None,
+        admission: AdmissionContext,
+    ) -> int:
+        """本地探测：本作用域内有多少条**相关但被准入挡住**的 L3 记忆。
+
+        **只计数，不返回内容**（ADR-0023 §4）。合法性判据与槽位回填那条路
+        完全一致：过期/失效跳过、上下文词不相关跳过、单槽位提问的槽位
+        不匹配跳过 —— 剩下还被挡的才是「相关且被拒」。
+
+        为什么需要它：引擎在 ANN 之前就过滤了（那是 ADR-0022 §2 的要求），
+        服务层看不到被过滤的条目，也就不会逐条计数。不补的话「有但无权」
+        会被报成 ``no_memory``。
+        """
+        blocked = 0
+        for memory in active_memories:
+            if getattr(memory, "invalid_at", None) is not None:
+                continue
+            if memory_is_expired(memory):
+                continue
+            if not self._memory_context_allowed(memory, query):
+                continue
+            if (
+                primary_slot is not None
+                and len(query_slots) == 1
+                and self._memory_conflict_slot(memory.memory_text) != primary_slot
+            ):
+                continue
+            if not admission.is_admitted_metadata(_index_metadata(memory)):
+                blocked += 1
+        return blocked
 
     @staticmethod
     def _query_conflict_slot(query: str) -> str | None:

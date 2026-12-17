@@ -9,7 +9,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String, Text, UniqueConstraint, func
+import sqlalchemy as sa
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from thinkback.infra.database.base import Base
@@ -53,6 +64,10 @@ class CurrentSummaryRecord(Base):
     # 空串 = 谁都看不到（fail-closed）。
     acl_audience: Mapped[str] = mapped_column(
         String(128), default="", server_default="", nullable=False
+    )
+    # 摘要是否含「可见但明细受限」的内容（ADR-0023 answer_redacted）。
+    acl_redact: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa.false(), nullable=False
     )
     # 乐观锁版本：任何写入（摘要刷新、删除置脏、状态变更）都 +1，
     # 基于旧版本的在飞刷新写不进来。

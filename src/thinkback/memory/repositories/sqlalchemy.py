@@ -19,7 +19,11 @@ from sqlalchemy import and_, delete, func, literal, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from thinkback.domain.admission import ACL_AUDIENCE_KEY, narrowest_audience
+from thinkback.domain.admission import (
+    ACL_AUDIENCE_KEY,
+    is_redact_marked,
+    narrowest_audience,
+)
 from thinkback.domain.entities import (
     AdminAuditEntry,
     JournalEntry,
@@ -437,6 +441,9 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         acl_audience = narrowest_audience(
             str(round.request_metadata.get(ACL_AUDIENCE_KEY) or "") for round in rounds
         )
+        # 「可见但明细受限」（ADR-0023 answer_redacted）也是聚合的：
+        # 任意一轮打了 redact 标记 ⇒ 整份摘要算 redact。
+        acl_redact = any(is_redact_marked(round.request_metadata or {}) for round in rounds)
         return self._run(
             self._upsert_summary(
                 user_id=user_id,
@@ -449,6 +456,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                 expected_row_version=expected_row_version,
                 namespace=namespace,
                 acl_audience=acl_audience,
+                acl_redact=acl_redact,
             )
         )
 
@@ -465,6 +473,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         expected_row_version: int | None = None,
         namespace: str = DEFAULT_NAMESPACE,
         acl_audience: str = "",
+        acl_redact: bool = False,
     ) -> SummaryEntry:
         async with self.session_factory() as session:
             # 单条条件 UPDATE —— 判据与写在一起，不给并发留窗口。
@@ -508,6 +517,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                         dict(structured_sections) if structured_sections is not None else {}
                     ),
                     acl_audience=acl_audience,
+                    acl_redact=acl_redact,
                     row_version=CurrentSummaryRecord.row_version + 1,
                 )
             )
@@ -538,6 +548,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                     summary_state=SummaryState.ACTIVE.value,
                     structured_sections=dict(structured_sections) if structured_sections else {},
                     acl_audience=acl_audience,
+                    acl_redact=acl_redact,
                     row_version=0,
                 )
                 session.add(record)
@@ -1847,6 +1858,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
             summary_kind=getattr(record, "summary_kind", "concat") or "concat",
             structured_sections=dict(getattr(record, "structured_sections", {}) or {}),
             acl_audience=str(getattr(record, "acl_audience", "") or ""),
+            acl_redact=bool(getattr(record, "acl_redact", False) or False),
             row_version=int(getattr(record, "row_version", 0) or 0),
         )
 

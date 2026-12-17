@@ -24,7 +24,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from thinkback.api.memory import _run_read_memory_call, _run_write_memory_call
-from thinkback.domain.admission import AccessGrant
+from thinkback.domain.admission import AccessGrant, Requester
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.memory.schemas import (
     AppendEventRequest,
@@ -239,6 +239,15 @@ def create_mcp_server(
                 )
             ),
         ] = None,
+        requester: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description=(
+                    "请求者身份（ADR-0022）：requester_id / group_ids / attributes。"
+                    "准入层启用时**必须**传 —— 不传一律拒绝（fail-closed）。"
+                )
+            ),
+        ] = None,
     ) -> RecallMemoryResponse:
         """按 user、session 与 query 召回 L1/L2/L3 记忆。
 
@@ -254,6 +263,11 @@ def create_mcp_server(
             l3_limit=l3_limit,
             l3_score_threshold=l3_score_threshold,
             namespace=namespace,
+            requester=(
+                Requester(**{**requester, "group_ids": frozenset(requester.get("group_ids") or ())})
+                if requester is not None
+                else None
+            ),
         )
         return await _run_read_memory_call(service.recall, request)
 

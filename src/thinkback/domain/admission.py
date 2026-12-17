@@ -592,9 +592,33 @@ class AdmissionContext:
             return False
         return True
 
+    def is_admitted_metadata(self, metadata: Mapping[str, str] | None) -> bool:
+        """单条是否可见（**纯判定，不计数、不改 partial_ids**）。
+
+        与 :meth:`admit_metadata` 的区别只在于副作用。用于「数一数这个
+        作用域里有多少条被挡」这类只读探测 —— 计数由调用方决定加在哪。
+        """
+        candidate = (SINGLE_CANDIDATE_ID, dict(metadata or {}))
+        try:
+            result = self.layer.admit(requester=self.requester, candidates=[candidate])
+        except Exception:  # noqa: BLE001 — 判定不可用 ⇒ fail-closed
+            return False
+        return bool(result.admitted_ids)
+
     def count_filtered(self) -> None:
         """记一次「被准入挡掉」。"""
         self.filtered_out += 1
+
+    def add_filtered(self, count: int) -> None:
+        """把一次**批量探测**到的被挡条数记进来。
+
+        用于 L3：引擎在 ANN 之前就过滤了，越权条目根本不会返回给服务层
+        —— 服务层看不到它们也就不会逐条 ``count_filtered``。此时用本地
+        索引探测「本作用域内有多少条会被挡」来补上计数，否则存在且被拒的
+        记忆会被报成 ``no_memory``（「我没有」）。
+        """
+        if count > 0:
+            self.filtered_out += count
 
     def mark_partial(self, memory_id: str) -> None:
         """记一条「可见但明细受限」的条目（ADR-0023 ``answer_redacted``）。
