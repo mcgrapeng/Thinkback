@@ -22,6 +22,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useReturnFocus } from "@/lib/use-return-focus";
 
 type PageItem = { to: string; label: string; icon: typeof Database };
 
@@ -47,22 +48,42 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
   const needle = query.trim().toLowerCase();
+  // 关闭后把焦点还给触发它的元素：面板是受控 state 打开的（不是 DialogTrigger），
+  // Radix 的 triggerRef 为空，旧实现关闭后焦点掉到 body（实测）。
+  const returnFocus = useReturnFocus();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        returnFocus.remember();
         setOpen((v) => !v);
       }
     };
-    const onCustom = () => setOpen((v) => !v);
+    const onCustom = () => {
+      returnFocus.remember();
+      setOpen((v) => !v);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("open-command-palette", onCustom);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("open-command-palette", onCustom);
     };
-  }, []);
+  }, [returnFocus]);
+
+  // 关闭时把焦点还给触发元素。放在这里而不是 onOpenChange 里：onOpenChange
+  // 在「打开」时也会被调（open=true），那时不该 restore。
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      wasOpenRef.current = true;
+      return;
+    }
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+    returnFocus.restore();
+  }, [open, returnFocus]);
 
   useEffect(() => {
     if (!open) {
@@ -117,7 +138,7 @@ export function CommandPalette() {
       >
         <DialogTitle className="sr-only">命令面板</DialogTitle>
         <DialogDescription id="command-palette-hint" className="sr-only">
-          输入页面名筛选,方向键选择,回车跳转,esc 关闭。
+          输入页面名筛选，方向键选择，回车跳转，Esc 关闭。
         </DialogDescription>
         <div className="flex items-center gap-3 border-b border-border-muted px-5 py-4">
           <Search aria-hidden="true" className="size-5 text-foreground-muted" />

@@ -168,7 +168,7 @@ function EndpointTable({
     <Card className="border-border-muted overflow-hidden p-0">
       {/* 横向滚动容器必须可聚焦：旧实现 tabindex=null，窄屏下键盘滚不动表格（实测）。
           role=region + aria-label 让读屏知道这是一个可滚区域。 */}
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={caption}>
+      <div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label={caption}>
         <table className="w-full text-sm">
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-background-subtle">
@@ -215,7 +215,7 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
           <CopyButton text={code} />
         </div>
         <div
-          className="overflow-x-auto rounded-xl bg-foreground-intense p-4 font-mono text-xs text-background"
+          className="min-w-0 overflow-x-auto rounded-xl bg-foreground-intense p-4 font-mono text-xs text-background"
           tabIndex={0}
           role="region"
           aria-label={`${title} 代码示例`}
@@ -235,7 +235,7 @@ export function IntegrationPage() {
         title="接入协议"
         description="业务面 /v2/memory/* · 管理面 /admin/api/* · 内网部署，全部端点免鉴权"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="info">业务面免鉴权</Badge>
             <Badge variant="info">管理面免鉴权</Badge>
           </div>
@@ -410,7 +410,11 @@ export function IntegrationPage() {
           <CodeBlock title="召回相关记忆" code={RECALL_CURL} />
           <CodeBlock title="调用管理端点" code={ADMIN_CURL} />
         </div>
-        <p className="text-body text-foreground-muted">
+        {/* break-words：这段正文含长英文标识符
+            （event[event_id, source, role, payload, occurred_at]），在 200%
+            根字号下不换行会把页面撑出横向滚动条（实测 scrollWidth 564 >
+            clientWidth 326，整页 sw=596 > 390）。 */}
+        <p className="break-words text-body text-foreground-muted">
           必填字段：request_id、user_id、session_id、event[event_id, source, role, payload,
           occurred_at]；namespace、memory_type 与 metadata 可选。event_id 即幂等锚点，必须全局唯一。完整 schema 见{" "}
           <code className="font-mono">src/thinkback/memory/schemas.py</code>，接口文档见{" "}
@@ -426,7 +430,7 @@ export function IntegrationPage() {
           <AlertTriangle className="size-4" /> 错误码
         </h2>
         <Card className="border-border-muted overflow-hidden p-0">
-          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="标准化错误码">
+          <div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label="标准化错误码">
             <table className="w-full text-sm">
               <caption className="sr-only">标准化错误码：错误码 / HTTP 状态 / 语义</caption>
               <thead className="bg-background-subtle">

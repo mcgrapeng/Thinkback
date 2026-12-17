@@ -85,6 +85,22 @@ check: format-check lint typecheck test test-baseline test-order mutation-audit 
 test-ui:
 	cd web && npm run test-ui
 
+# 管理台渲染层回归（Playwright + VITE_USE_MOCK，自动起 vite dev）。
+#
+# 为什么单独一层：vitest 那层几乎全是 `expect(SOURCE).toMatch(...)` ——
+# 断言**源码文本**里有没有某个字符串，而不是断言**渲染后的行为**。
+# 这类测试会把 bug 固化（touch-targets.test.ts 曾要求源码里必须出现 `-m-4`，
+# 而那正是热区侵占邻居的根因）。这一层用真实浏览器验证交互。
+#
+# 浏览器缺失时跳过而不是失败：CI 镜像不一定装了 Playwright 浏览器，
+# 让「没装浏览器」变成「门禁红」会让人绕过整个门禁。
+test-behaviour:
+	@if [ -d "$$HOME/Library/Caches/ms-playwright" ] || [ -d "$$HOME/.cache/ms-playwright" ]; then \
+		cd web && npm run test-behaviour; \
+	else \
+		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
+	fi
+
 # 管理台端到端冒烟（Playwright + VITE_USE_MOCK，自动起 vite dev）
 test-e2e:
 	uv run --group dev pytest tests/e2e -v

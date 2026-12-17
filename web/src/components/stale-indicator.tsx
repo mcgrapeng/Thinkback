@@ -1,4 +1,4 @@
-/** 数据新鲜度指示器:从某 timestamp 算 elapsed seconds,每 1s 重渲染。
+/** 数据新鲜度指示器：从某 timestamp 算 elapsed seconds，每 1s 重渲染。
  * 用于"数据 X 秒前更新"实时滚动显示。
  *
  * F11：时间词改中文。界面 lang="zh-CN"，旧实现却是 just now / 5s ago / 3m ago ——
@@ -6,7 +6,7 @@
  * 那是既定设计；旁白是给人读的话，与界面语言一致。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /** 秒数 → 中文相对时间。 */
@@ -29,13 +29,36 @@ export function StaleIndicator({
   className?: string;
   prefix?: string;
 }) {
-  const [now, setNow] = useState(() => Date.now());
+  // 旧实现每 1s 无条件 setNow → 整个组件树每秒重渲染一次，即使显示的文字
+  // 根本没变（实测：overview 空闲 5s 内 18 次 characterData 变更 ≈ 3.6 次/秒，
+  // 其中两个数字在同一屏里跳）。而且 overview 上有两个 StaleIndicator 实例，
+  // 全站一共 4 个 1s 定时器。
+  //
+  // 现在：定时器算出「应该显示的文本」，**只在文本真的变了时才 setState**。
+  // React 对相同值（Object.is）的 setState 会直接 bail out，不重渲染。
+  // 效果：「刚刚 → N 秒前」阶段每秒变一次（有意义的更新）；
+  // 进入「N 分钟前」后粒度变粗，只在跨过分钟边界时重渲染一次。
+  const [label, setLabel] = useState<string | null>(null);
+  const updatedAtRef = useRef(updatedAt);
+  updatedAtRef.current = updatedAt;
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const compute = () => {
+      const ts = updatedAtRef.current;
+      if (!ts) {
+        setLabel(null);
+        return;
+      }
+      const elapsed = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      const next = formatElapsed(elapsed);
+      setLabel((prev) => (prev === next ? prev : next));
+    };
+    compute();
+    const id = setInterval(compute, 1000);
     return () => clearInterval(id);
   }, []);
-  if (!updatedAt) return null;
-  const elapsed = Math.max(0, Math.floor((now - updatedAt) / 1000));
+
+  if (!updatedAt || label === null) return null;
+  const elapsed = Math.max(0, Math.floor((Date.now() - updatedAt) / 1000));
   const isStale = elapsed > 30;
   return (
     <span
@@ -53,7 +76,7 @@ export function StaleIndicator({
           isStale ? "bg-warning" : "bg-success",
         )}
       />
-      {prefix} {formatElapsed(elapsed)}
+      {prefix} {label}
     </span>
   );
 }

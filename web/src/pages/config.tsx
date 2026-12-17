@@ -1,6 +1,6 @@
-/** P6 系统配置:Editorial Premium 重做。
+/** P6 系统配置：Editorial Premium 重做。
  *
- * 分组 key-value + 敏感值脱敏 + 搜索;含 secret 标记(URL/TOKEN/KEY/PASSWORD/SECRET 关键词)。 */
+ * 分组 key-value + 敏感值脱敏 + 搜索；含 secret 标记（URL/TOKEN/KEY/PASSWORD/SECRET 关键词）。 */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -145,11 +145,20 @@ export function ConfigPage() {
 
   // q 同步 URL（可深链 / 刷新保持）。旧实现不写 URL：搜「数据库」后 URL 仍是 ?q=
   // （实测），刷新即丢搜索词。
+  //
+  // 防抖 300ms：旧实现每次击键都调一次 navigate(replace:true)，每次都产生一次
+  // replaceState + 路由更新。实测 14 次采样中位数 33ms、最差 51ms —— 本轮没有
+  // 复现之前记录的 151ms（那是不同采样口径），但「每击键一次历史写入」本身
+  // 就不该发生：连续输入 8 个字会往历史里塞 8 条记录。
+  // 过滤本身保持同步：过滤的是本地数组，延迟会让输入框看起来滞后。
   const lastUrlRef = useRef<string | null>(null);
   useEffect(() => {
     if (lastUrlRef.current === searchInput) return;
     lastUrlRef.current = searchInput;
-    void navigate({ search: { q: searchInput }, replace: true, resetScroll: false });
+    const timer = window.setTimeout(() => {
+      void navigate({ search: { q: searchInput }, replace: true, resetScroll: false });
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [searchInput, navigate]);
 
   const groups = useMemo(() => {
@@ -190,7 +199,7 @@ export function ConfigPage() {
         description="运行时只读视图 · 敏感值已脱敏（本端点不回明文）"
         actions={
           data ? (
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-foreground-muted">环境</span>
               <Badge variant="secondary" className="font-mono">
                 {data.environment}
@@ -221,7 +230,7 @@ export function ConfigPage() {
         </div>
         <p id="config-search-hint" className="flex items-center gap-1.5 text-body text-foreground-muted">
           <Info aria-hidden="true" className="size-3" />
-          提示:支持中英文搜索 + 分组别名。例如搜「数据库」命中 PostgreSQL,搜「向量库」命中 Milvus。
+          提示：支持中英文搜索 + 分组别名。例如搜「数据库」命中 PostgreSQL，搜「向量库」命中 Milvus。
         </p>
       </section>
 
@@ -280,7 +289,7 @@ export function ConfigPage() {
                               <button
                                 type="button"
                                 aria-label={`敏感字段 ${field.name}:值已脱敏,不回明文`}
-                                className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-warning focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+                                className="touch-target inline-flex size-11 items-center justify-center rounded-full text-warning focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
                               >
                                 <span className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-xs font-medium text-warning">
                                   <Lock aria-hidden="true" className="size-2.5" />
@@ -289,7 +298,7 @@ export function ConfigPage() {
                               </button>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-xs">
-                              敏感字段:值已脱敏,不回明文。
+                              敏感字段：值已脱敏，不回明文。
                             </TooltipContent>
                           </Tooltip>
                         ) : null}

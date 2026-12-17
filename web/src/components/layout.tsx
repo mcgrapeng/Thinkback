@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
-import { useIsFetching } from "@tanstack/react-query";
+import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import {
   Activity,
   Cable,
@@ -32,7 +32,9 @@ import {
 } from "@/components/ui/sheet";
 import { CommandPalette } from "@/components/command-palette";
 import { OnboardingDialog, openOnboarding } from "@/components/onboarding-dialog";
+import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { OfflineBanner } from "@/components/offline-banner";
+import { useModalScrollLock } from "@/lib/use-modal-scroll-lock";
 
 const NAV_GROUPS = [
   {
@@ -91,9 +93,9 @@ function useSidebarCollapsed() {
   return { collapsed, toggle: () => setCollapsed((value) => !value) };
 }
 
-function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
+function BrandMark({ collapsed = false, responsive = false }: { collapsed?: boolean; responsive?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex min-w-0 items-center gap-2.5">
       <svg
         aria-hidden="true"
         viewBox="0 0 24 24"
@@ -116,11 +118,26 @@ function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
         <circle cx="12" cy="18" r="1.3" className="fill-background-subtle" />
       </svg>
       {/* 收起时只留 logo 图形（图标栏 64px 装不下「Thinkback · 治理台」）。
-          展开 208px 时也要 nowrap：实测不加会折成「Thinkback · 治理」+「台」两行。 */}
+          展开 208px 时也要 nowrap：实测不加会折成「Thinkback · 治理」+「台」两行。
+
+          移动顶栏用 responsive 模式（truncate）：全局 nowrap 在 200% 根字号下
+          会把整个页面撑出横向滚动条（实测 390px 视口 + 32px 根字号 →
+          scrollWidth 467px，7 页全部溢出；根因就是这一行）。 */}
       {collapsed ? null : (
-        <p className="whitespace-nowrap text-sm font-semibold text-foreground-intense">
-          Thinkback
-          <span className="font-normal text-foreground-muted"> · 治理台</span>
+        <p
+          className={cn(
+            "text-sm font-semibold text-foreground-intense",
+            // truncate 在嵌套 inline 元素上不生效：text-overflow 只裁剪**单个**
+            // 行内盒子，嵌套的 <span> 会把它撑开（实测 200% 根字号下
+            // <p> right=312 但内部 span right=435，整页横向溢出）。
+            // 改成 flex：两个子元素各自可收缩，span 单独 truncate。
+            responsive ? "flex min-w-0 items-center gap-0.5" : "whitespace-nowrap",
+          )}
+        >
+          <span className={cn(responsive && "truncate")}>Thinkback</span>
+          <span className={cn("font-normal text-foreground-muted", responsive && "truncate")}>
+            · 治理台
+          </span>
         </p>
       )}
     </div>
@@ -199,11 +216,45 @@ function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  // 模态期间锁住 html 滚动 + 给背景加 aria-hidden。
+  // Radix 只锁 body，真正滚动的 html 仍是 visible → 背景在抽屉后继续滚。
+  useModalScrollLock();
   const { dark, toggle } = useDarkMode();
   const { collapsed, toggle: toggleSidebar } = useSidebarCollapsed();
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
+  // 快捷键面板（? 打开）。旧实现引导页列了「? 打开快捷键列表」但全站没有
+  // 任何 ? 的 keydown 处理 —— 实测按 ? 什么都不发生。
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  // ? 打开快捷键面板。有文本输入焦点时让路 —— 否则用户打字会打出问号。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "?") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      // 已有弹层打开时不抢：Radix 的 dismissable-layer 在 document 的 capture
+      // 阶段处理 Escape，不影响这里；但同时开两个模态会让人困惑。
+      if (document.querySelector("[role='dialog'][data-state='open']")) return;
+      event.preventDefault();
+      setShortcutsOpen((v) => !v);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const isFetching = useIsFetching();
+  // 进度条也要算 mutation：旧实现只用 useIsFetching()（只数 query），
+  // 治理操作（mutation）期间进度条不亮 —— 而那正是用户最需要反馈的时候。
+  const isMutating = useIsMutating();
 
   const active = (to: string) =>
     to === "/" ? location.pathname === "/" : location.pathname.startsWith(to);
@@ -238,21 +289,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-[100dvh] bg-background">
+    // --sidebar-w：侧栏与底部选中条的宽度唯一真源。
+    // 收起 64px / 展开 208px，写在壳上（inline style）供两处共用。
+    <div
+      className="min-h-[100dvh] bg-background"
+      style={{ "--sidebar-w": collapsed ? "64px" : "208px" } as React.CSSProperties}
+    >
       {/* 网络状态：离线时明确告知「数据是旧的」（旧实现完全无感知）。 */}
       <OfflineBanner />
       {/* 应用外壳：onboarding 模态打开时会被打上 aria-hidden（背景不可被读屏读穿）。 */}
       <div id="app-shell">
-      {/* 全局 fetch 进度条：任何 query 正在 refetch 时顶部出现 */}
-      <div
-        aria-hidden="true"
-        className={cn(
-          "fixed left-0 right-0 top-0 z-50 h-0.5 overflow-hidden bg-transparent transition-opacity",
-          isFetching > 0 ? "opacity-100" : "opacity-0",
-        )}
-      >
-        <div className="h-full w-1/3 origin-left animate-[fetch-bar_1.1s_ease-in-out_infinite] bg-primary" />
-      </div>
+      {/* 全局 fetch 进度条：任何 query 正在 refetch 时顶部出现。
+          内层动画只在真正显示时才渲染：旧实现常驻一个
+          `animate-[fetch-bar_1.1s_ease-in-out_infinite]` 的 div，即使 opacity:0
+          也在跑（实测：空闲页面 document.getAnimations() 始终报 1 个 running）。
+          无限动画在不可见时仍然耗 CPU，也算一种持续的注意力捕获。 */}
+      {isFetching > 0 || isMutating > 0 ? (
+        <div
+          aria-hidden="true"
+          className="fixed left-0 right-0 top-0 z-50 h-0.5 overflow-hidden bg-transparent"
+        >
+          <div className="h-full w-1/3 origin-left animate-[fetch-bar_1.1s_ease-in-out_infinite] bg-primary" />
+        </div>
+      ) : null}
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground"
@@ -262,18 +321,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-[100dvh] flex-col md:flex-row">
         {/* 移动顶栏：汉堡 + 标题 + 主题切换 */}
         <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-background px-2 py-1.5 md:hidden">
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1">
             <Button
               variant="ghost"
               size="icon"
-              className="size-11 text-foreground-muted"
+              className="size-11 shrink-0 text-foreground-muted"
               aria-label="打开导航菜单"
               aria-expanded={navOpen}
               onClick={() => setNavOpen(true)}
             >
               <Menu aria-hidden="true" />
             </Button>
-            <BrandMark />
+            <BrandMark responsive />
           </div>
           <ThemeButton dark={dark} toggle={toggle} />
         </header>
@@ -290,9 +349,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
           //
           // 宽度：收起 64px（图标栏）/ 展开 208px。固定 256px 时 7 个导航项只占到
           // y=530，下面整片是死的（实测）——窄屏下主区多回 192px。
+          // 宽度读 --sidebar-w（由 Layout 按 collapsed 状态写在壳上）：
+          // 记忆页底部选中条读同一个变量，避免两处宽度各写一份而错位
+          // （旧实现选中条写死 md:left-64=256px，侧栏却是 64/208px）。
           className={cn(
-            "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto",
-            collapsed ? "px-2 md:w-16" : "px-4 md:w-52",
+            "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto md:w-[var(--sidebar-w)]",
+            collapsed ? "px-2" : "px-4",
           )}
         >
           <div className={cn("pb-1 pt-1", collapsed ? "flex justify-center" : "px-2")}>
@@ -338,7 +400,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <SheetHeader className="border-b border-border pb-3">
               <SheetTitle className="sr-only">Thinkback 治理台</SheetTitle>
               <SheetDescription className="sr-only">主导航</SheetDescription>
-              <BrandMark />
+              <BrandMark responsive />
             </SheetHeader>
             <nav aria-label="移动导航" className="flex flex-col gap-4 overflow-y-auto p-3">
               {navList(() => setNavOpen(false))}
@@ -355,6 +417,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </div>
       </div>
       <CommandPalette />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <OnboardingDialog />
     </div>
   );

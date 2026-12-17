@@ -1,4 +1,4 @@
-/** Radix Tooltip 包装:轻量悬浮提示,用于字段名解释等场景。 */
+/** Radix Tooltip 包装：轻量悬浮提示，用于字段名解释等场景。 */
 
 import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";

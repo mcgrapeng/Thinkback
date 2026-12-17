@@ -1,4 +1,4 @@
-/** 统一页头:大标题 + 描述 + 右侧操作槽(Editorial Premium 规格 text-4xl/600)。
+/** 统一页头：大标题 + 描述 + 右侧操作槽（Editorial Premium 规格 text-4xl/600）。
  *
  * 标题是纯中文，与侧栏导航同名。旧实现 6 页写「MEMORY BROWSER · 记忆浏览器」式
  * 拉丁大写前缀、只有总览是纯中文 —— 36px 下拉丁字母视觉重量明显大于汉字，标题读
@@ -33,7 +33,12 @@ export function PageHeader({
           </p>
         ) : null}
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        // flex-wrap：200% 根字号下（390px 视口）右侧操作组排不开，
+        // 整页横向溢出（实测 /overview 606px、/audit 637px、/integration 596px，
+        // 而基准 16px 下 390px 视口是干净的）。
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }

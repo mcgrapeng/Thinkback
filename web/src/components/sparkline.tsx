@@ -1,4 +1,4 @@
-/** 轻量 sparkline 组件:纯 SVG,无依赖。给定一组数值,绘制 1px-2px 折线 + 可选末端高亮点。
+/** 轻量 sparkline 组件：纯 SVG，无依赖。给定一组数值，绘制 1px-2px 折线 + 可选末端高亮点。
  * 用于总览 KPI 趋势展示。 */
 
 import { useId } from "react";
@@ -8,16 +8,16 @@ type SparklineProps = {
   data: number[];
   width?: number;
   height?: number;
-  /** 描边色,默认用 --foreground-emphasis */
+  /** 描边色，默认用 --foreground-emphasis */
   strokeClass?: string;
-  /** 末端高亮点颜色,默认 success 状态色 */
+  /** 末端高亮点颜色，默认 success 状态色 */
   endClass?: string;
-  /** 是否绘制末端高亮(0/1 元素) */
+  /** 是否绘制末端高亮（0/1 元素） */
   showEnd?: boolean;
-  /** 是否填充淡渐变(0 → max) */
+  /** 是否填充淡渐变（0 → max） */
   fill?: boolean;
   className?: string;
-  /** 是否平滑曲线(默认 true) */
+  /** 是否平滑曲线（默认 true） */
   smooth?: boolean;
   ariaLabel?: string;
 };
@@ -101,7 +101,7 @@ export function Sparkline({
   );
 }
 
-/** Catmull-Rom → Bezier 平滑路径,让 sparkline 看起来更顺。 */
+/** Catmull-Rom → Bezier 平滑路径，让 sparkline 看起来更顺。 */
 function buildSmoothPath(pts: ReadonlyArray<readonly [number, number]>): string {
   if (pts.length < 2) return "";
   if (pts.length === 2) {

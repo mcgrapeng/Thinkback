@@ -19,8 +19,39 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='40' fill='%230C1222'/%3E%3Cline x1='50' y1='50' x2='90' y2='130' stroke='%233B6FD4' stroke-width='10' stroke-linecap='round' opacity='0.75'/%3E%3Cline x1='130' y1='50' x2='90' y2='130' stroke='%233B6FD4' stroke-width='10' stroke-linecap='round' opacity='0.75'/%3E%3Cline x1='50' y1='50' x2='130' y2='50' stroke='%233B6FD4' stroke-width='8' stroke-linecap='round' opacity='0.4'/%3E%3Ccircle cx='50' cy='50' r='16' fill='%233B6FD4'/%3E%3Ccircle cx='130' cy='50' r='16' fill='%233B6FD4'/%3E%3Ccircle cx='90' cy='130' r='20' fill='%233B6FD4'/%3E%3Ccircle cx='90' cy='130' r='8' fill='%230C1222'/%3E%3C/svg%3E"
     />
     <title>Thinkback 记忆治理台</title>
+    <!--
+      主题预绘脚本：必须在首屏绘制前给 <html> 打上 .dark，否则深色偏好的用户
+      会先看到一帧浅色底再跳到深色（FOUC）。
+      旧实现把这件事放在 layout.tsx 的 useEffect 里 —— 那已经是 React 提交
+      之后（实测 FCP 64ms 之后 .dark 才落地），闪一下是必然的。
+      这三行是纯同步 JS，不依赖任何模块，随 <head> 一起解析。
+      存储键与 layout.tsx 的 useDarkMode 必须一致：thinkback-admin-theme。
+    -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("thinkback-admin-theme");
+          var prefersDark =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var dark = stored ? stored === "dark" : prefersDark;
+          if (dark) document.documentElement.classList.add("dark");
+        } catch (e) {
+          /* 隐私模式下 localStorage 会抛错：忽略，按默认浅色走。 */
+        }
+      })();
+    </script>
   </head>
   <body>
+    <!-- 无 JavaScript 降级：这是纯客户端渲染的 SPA，没 JS 就只剩一个空
+         <div id="root">（实测白屏）。内网运维台虽不面向公众，但空白页
+         无法向用户解释任何原因 —— 给一句人话。 -->
+    <noscript>
+      <div style="max-width: 34rem; margin: 4rem auto; padding: 0 1.5rem; font-family: system-ui, sans-serif; line-height: 1.7; color: #1a1a18">
+        <h1 style="font-size: 1.375rem; margin: 0 0 0.75rem">Thinkback 记忆治理台需要 JavaScript</h1>
+        <p style="margin: 0 0 0.75rem">这是一个运行在浏览器里的单页应用，没有 JavaScript 时页面无法渲染。</p>
+        <p style="margin: 0">请开启 JavaScript 后重新打开本页，或直接访问后端的 <code>/docs</code> 接口文档。</p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,4 +1,4 @@
-/** 热力图:60 格 5×12 网格,每格颜色深浅代表数值大小,悬停 tooltip。
+/** 热力图：60 格 5×12 网格，每格颜色深浅代表数值大小，悬停 tooltip。
  * 用于总览 5min 吞吐可视化。底部带色带图例 + 时间轴标注。 */
 
 import { useId, useState } from "react";
@@ -94,7 +94,7 @@ export function Heatmap({
       <p id={summaryId} className="sr-only">
         每格次数（从旧到新）：{summary}
       </p>
-      {/* 图例:色带 + 少→多 + 时间轴 */}
+      {/* 图例：色带 + 少→多 + 时间轴 */}
       {showLegend ? (
         <div className="flex items-center gap-2 text-xs text-foreground-soft">
           <span>少</span>

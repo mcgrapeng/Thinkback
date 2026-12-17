@@ -1,6 +1,6 @@
-/** P3 任务监控:Editorial Premium 重做。
+/** P3 任务监控：Editorial Premium 重做。
  *
- * 布局:Hero KPI 4 卡(运行中/失败/死信/pending,带 sparkline) → Tab 长条(全部/运行中/失败/死信) → 任务卡片列表(每行可展开) */
+ * 布局：Hero KPI 4 卡（运行中/失败/死信/pending，带 sparkline）→ Tab 长条（全部/运行中/失败/死信） → 任务卡片列表（每行可展开） */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -25,7 +25,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { copyText, copyFailureMessage } from "@/lib/clipboard";
 import { useDocumentTitle } from "@/lib/document-title";
-import { useFlipList } from "@/lib/use-flip-list";
 
 const TABS = [
   { value: "all", label: "全部", statuses: undefined },
@@ -98,11 +97,10 @@ function TaskCard({
   const tone = retryTone(retry);
   return (
     <li
-      data-flip-key={task.task_id}
       // 不逐条 stagger：实测翻页 / 切换筛选后每行重放入场动画（30ms 步进、640ms
       // 时长），末行有近 0.8s 不可见。入场动画只留给路由切换。
-      // 重排（展开一行把下面的行推开）由 useFlipList 的 FLIP 动画处理 ——
-      // 那是位置滑动，不是入场。
+      // 重排（展开一行把下面的行推开）由详情区的 grid-template-rows 过渡
+      // 完成 —— 那层过渡本来就在推移后续行，不需要额外的 FLIP。
       className="group row-hover-warm border-l-2 pl-4 -ml-4 pr-2 py-4 transition-colors border-transparent"
     >
       <div className="flex items-start gap-3">
@@ -124,7 +122,11 @@ function TaskCard({
               type="button"
               // 旧实现只有 14×16px（纯文字按钮），远低于 44px 触达指引。
               // min-w-11 也必要：短 ID（如 "t1"）只有 14px 宽，没有宽度下限手指点不中。
-              className="-my-2 inline-flex min-h-11 min-w-11 max-w-full items-center justify-center truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              //
+              // `-my-2` 已删：它把按钮盒子向下扩 8px，压到下一行的「重试 N」徽章
+              // （实测：复制按钮最底行 3 个采样点被徽章抢走，9×9 采样 4% 命中区
+              // 落到别人身上）。触达高度由 min-h-11 给足，不再需要负 margin 撑。
+              className="inline-flex min-h-11 min-w-11 max-w-full items-center justify-center truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               title={`${task.task_id}（点击复制）`}
               aria-label={`复制任务 ID ${task.task_id}`}
               onClick={(e) => {
@@ -156,7 +158,10 @@ function TaskCard({
                   <button
                     type="button"
                     aria-label={`已重试 ${retry} 次，5 次后进入死信`}
-                    className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center p-4"
+                    // 本体保持内容尺寸（不占 44×44 的方块），触屏热区由
+                    // .touch-target 的伪元素补足。旧实现用 size-11 让它变成
+                    // 44×44 的大方块，向下溢出压到错误文本行。
+                    className="touch-target inline-flex items-center justify-center"
                   >
                     <span
                       className={cn(
@@ -283,8 +288,6 @@ export function TasksPage() {
   // 依赖 expanded：只有展开 / 收起会改变行位置。翻页 / 切 tab 会整批替换
   // 列表，那些行的 key 全变了 —— FLIP 对「上次没出现过的 key」不处理
   // （那属于入场，项目已明确移除）。
-  const listRef = useRef<HTMLUListElement>(null);
-  useFlipList(listRef, [expanded]);
 
   return (
     <div className="space-y-6">
@@ -292,7 +295,7 @@ export function TasksPage() {
         title="任务监控"
         description="后台任务队列实时视图 · 展开行查看错误与结果"
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
             <Button variant="outline" size="sm" onClick={() => refetch()}>
               <RefreshCw aria-hidden="true" /> 刷新
@@ -415,7 +418,6 @@ export function TasksPage() {
             {hasMore ? " · 还有更多" : " · 已到底"}
           </p>
           <ul
-            ref={listRef}
             className={cn(
               "divide-y divide-border-muted border-t border-b border-border-muted transition-opacity",
               // placeholderData 期间保留上一页内容并变淡，替代「列表消失 → 骨架」

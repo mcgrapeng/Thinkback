@@ -47,10 +47,18 @@ describe("触达尺寸 ≥44px（D12）", () => {
     expect(BUTTON).toMatch(/min-h-11|min-h-\[44px\]/);
   });
 
-  it("ⓘ 提示触发器有 ≥44px 的热区（min-size 声明，负 margin 抵消占位）", () => {
+  it("ⓘ 提示触发器有 ≥44px 的热区（size-11 + touch-target，不侵占邻居）", () => {
     // 旧实现：inline-flex size-3.5（14×14px）。
     // 注意 box-sizing: border-box —— size-3.5 + p-4 会被夹到 32px，padding 吃掉固定尺寸，
     // 所以必须用 min-h-11 / min-w-11 显式声明 44px（实测踩过这个坑）。
+    //
+    // 「负 margin 抵消占位」这条已废除：`-m-4` 让元素**本体的盒子**变大，
+    // 于是它占布局空间并抢走邻居的点击。实测（9×9 点阵 elementFromPoint）：
+    //   - /govern 「用户 ID 字段说明」被自己的输入框抢走 19%
+    //   - /tasks  任务 ID 复制按钮被相邻的「重试 N」徽章抢走 20%
+    //   - /memories 行首 checkbox 被 section-label 抢走 7%
+    // 现在改成 size-11（本体 44px，不占额外布局）+ .touch-target
+    // （触屏上用 ::after 纵向补足命中高度，桌面不扩展）。
     for (const [name, source] of [
       ["memory-detail", MEMORY_DETAIL],
       ["audit", AUDIT],
@@ -58,9 +66,10 @@ describe("触达尺寸 ≥44px（D12）", () => {
     ] as const) {
       const trigger = source.match(/className="[^"]*rounded-full[^"]*"/)?.[0] ?? "";
       expect(trigger, `${name} 找不到 ⓘ 触发器`).not.toBe("");
-      expect(trigger, `${name} ⓘ 触发器缺少 44px 热区`).toMatch(/min-h-11/);
-      expect(trigger, `${name} ⓘ 触发器缺少 44px 热区`).toMatch(/min-w-11/);
-      expect(trigger, `${name} ⓘ 触发器必须用负 margin 抵消占位`).toMatch(/-m-4/);
+      expect(trigger, `${name} ⓘ 触发器缺少 44px 热区`).toMatch(/size-11/);
+      expect(trigger, `${name} ⓘ 触发器缺少 touch-target 类`).toMatch(/touch-target/);
+      // 不能再有负 margin —— 那正是抢占邻居热区的成因
+      expect(trigger, `${name} ⓘ 触发器不应再用负 margin 扩热区`).not.toMatch(/-m-\d/);
       // 不能再有固定 size-*，否则 border-box 下会夹住热区
       expect(trigger, `${name} ⓘ 触发器不应再用固定 size-*`).not.toMatch(/size-3\.5/);
     }
@@ -70,8 +79,31 @@ describe("触达尺寸 ≥44px（D12）", () => {
     // 旧实现：图标 size-4（16×16px）。
     const closeBtn = SHEET.match(/<SheetPrimitive\.Close[^>]*>/)?.[0] ?? "";
     expect(closeBtn).not.toBe("");
-    expect(closeBtn).toMatch(/min-h-11/);
-    expect(closeBtn).toMatch(/min-w-11/);
-    expect(closeBtn).toMatch(/-m-4/);
+    expect(closeBtn).toMatch(/size-11/);
+    expect(closeBtn).toMatch(/touch-target/);
+    expect(closeBtn).not.toMatch(/-m-\d/);
+  });
+
+  it(".touch-target 工具类存在，且只在触屏扩展命中区", () => {
+    expect(CSS).toMatch(/\.touch-target\s*\{/);
+    // 扩展必须在 @media (pointer: coarse) 内 —— 桌面鼠标不需要 44px，
+    // 而扩展本身就是抢占邻居热区的行为。
+    const block = CSS.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n\s{2}\}/)?.[0] ?? "";
+    expect(block, "找不到 @media (pointer: coarse) 块").not.toBe("");
+    expect(block).toMatch(/\.touch-target::after/);
+  });
+
+  it("全站不再有负 margin 扩热区的写法", () => {
+    // 负 margin 扩热区 = 抢邻居点击。这条守住它不再回来。
+    for (const [name, source] of [
+      ["memory-detail", MEMORY_DETAIL],
+      ["audit", AUDIT],
+      ["govern", GOVERN_PARTS],
+      ["tasks", src("src/pages/tasks.tsx")],
+      ["memories", src("src/pages/memories.tsx")],
+      ["sheet", SHEET],
+    ] as const) {
+      expect(source, `${name} 仍在用负 margin 扩热区`).not.toMatch(/className="[^"]*-m-\d[^"]*"/);
+    }
   });
 });

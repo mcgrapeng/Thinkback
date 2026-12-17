@@ -96,6 +96,11 @@ describe("index.css 暗色 token 化（D8）", () => {
   });
 
   it("声明 color-scheme（原生控件/滚动条跟随主题）", () => {
-    expect(CSS).toMatch(/color-scheme:\s*light dark/);
+    // 旧实现写死 `light dark` —— 那意思是「跟随操作系统」而不是「跟随应用」。
+    // 实测：应用切到 .dark 后 computed color-scheme 仍是 `light dark`，
+    // 而系统是浅色偏好 → 原生滚动条与表单控件仍是浅色，与深色界面割裂。
+    // 现在由 html / html.dark 分别声明。
+    expect(CSS).toMatch(/html\s*\{[^}]*color-scheme:\s*light;/);
+    expect(CSS).toMatch(/html\.dark\s*\{[^}]*color-scheme:\s*dark;/);
   });
 });

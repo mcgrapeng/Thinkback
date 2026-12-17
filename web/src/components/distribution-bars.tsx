@@ -73,7 +73,9 @@ export function DistributionBars({
             {total.toLocaleString()}
           </p>
         </div>
-        <CardDescription className="text-xs">{description}</CardDescription>
+        {/* 说明正文升 15px：旧实现 text-xs(12px)，这是完整的一句话而不是
+            表格轴标签，12px 在 1x 视口下已低于舒适阅读下限。 */}
+        <CardDescription className="text-body">{description}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="space-y-2.5">

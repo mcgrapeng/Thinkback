@@ -1,8 +1,8 @@
-/** P4 治理操作台:Editorial Premium 重做。
+/** P4 治理操作台：Editorial Premium 重做。
  *
- * 3 个操作(删除/更新/重建)各一张 elevated 卡,字段 label 在上、控件在下。
- * 删除要求复述 user_id(sc=all);所有操作经 AlertDialog 二次确认。
- * 操作中按钮 disabled + 骨架占位,toast 含\"查看任务\"跳转。
+ * 3 个操作（删除/更新/重建）各一张 elevated 卡，字段 label 在上、控件在下。
+ * 删除要求复述 user_id(sc=all)；所有操作经 AlertDialog 二次确认。
+ * 操作中按钮 disabled + 骨架占位，toast 含\"查看任务\"跳转。
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -84,6 +84,12 @@ export function GovernPage() {
   const [confirmText, setConfirmText] = useState("");
   const [pending, setPending] = useState<PendingOp | null>(null);
   const [running, setRunning] = useState(false);
+  // 在途闩锁：ref 不等 React 提交，同一 tick 内多次调用也能拦住。
+  // 见 runOp 的注释。
+  const inFlightRef = useRef(false);
+  // 在途操作的名字：runOp 会清掉 pending（对话框已卸载），但提示语要告诉
+  // 用户「正在提交什么」，所以在发起时记一份。
+  const pendingTitleRef = useRef<string | null>(null);
 
   // 幂等键状态（每个操作一份）：同一份表单内容重复提交拿到同一个键，
   // 内容变了才换新键。见 lib/operation-key.ts 的说明。
@@ -140,7 +146,14 @@ export function GovernPage() {
     rebuildForm.user_id,
   ]);
 
-  const request_id = () => `admin-${Date.now()}`;
+  const request_id = () =>
+    // randomUUID 而不是 Date.now()：Date.now() 是毫秒精度，同一 tick 内的多次
+    // 调用会拿到同一个值（实测：同一 tick 连点 3 次，request_id 出现
+    // admin-1797486511982 / ...983 / ...983 —— 两个请求撞同一个 id）。
+    // request_id 是后端去重的依据，撞了就等于两个不同操作共享一把钥匙。
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `admin-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
   /** 取（或生成）某个操作的幂等键，并把新状态写回 state。 */
   const takeOperationKey = (
@@ -169,6 +182,18 @@ export function GovernPage() {
   const rebuildReady = rebuildForm.user_id.trim().length > 0;
 
   const runOp = async (op: PendingOp) => {
+    // 在途闩锁（ref 而非 state）：state 更新要等 React 提交，而同一 tick 内的
+    // 多次调用会读到过期的 state 闭包。实测：同一 tick 连点 3 次「确认执行」
+    // → 发出 3 个 POST、3 个不同 operation_id（见下）。
+    //
+    // 为什么会有这个窗口：AlertDialogAction 在 Radix 里就是 DialogPrimitive.Close
+    // （已核对 node_modules/@radix-ui/react-alert-dialog/dist/index.mjs:85），
+    // 点击即同步卸载对话框；而 runOp 是 async，setRunning(true) 只翻转 state，
+    // 同一 tick 内再次调用时 state 还没提交，if (running) return 守不住。
+    // ref 闩锁不等 React 提交，同步生效。
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    pendingTitleRef.current = op.title;
     setRunning(true);
     try {
       const result = (await op.run()) as { task_id?: string };
@@ -178,6 +203,10 @@ export function GovernPage() {
       void queryClient.invalidateQueries({ queryKey: ["admin", "tasks"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
+      // 记忆列表也要失效：治理改了记忆，但 /memories 的缓存不失效，用户回到
+      // 记忆浏览器看到的仍是旧列表（实测：提交删除后 /admin/api/memories 请求
+      // 计数不变；staleTime 15s 内回去拿到的是旧数据）。
+      void queryClient.invalidateQueries({ queryKey: ["admin", "memories"] });
       toast.success(`${op.title} 已提交`, {
         description: taskId ? `任务 ${taskId} · 后台执行中` : "已进入后台任务队列",
         action: taskId
@@ -191,6 +220,8 @@ export function GovernPage() {
         duration: 8000,
       });
     } finally {
+      inFlightRef.current = false;
+      pendingTitleRef.current = null;
       setRunning(false);
       setPending(null);
       setConfirmText("");
@@ -203,6 +234,30 @@ export function GovernPage() {
         title="治理操作"
         description="危险区 · 所有操作记录审计 · 不可逆操作要求复述确认"
       />
+
+      {/* 在途指示：必须放在对话框**外面**。
+          AlertDialogAction 在 Radix 里就是 DialogPrimitive.Close（已核对
+          node_modules/@radix-ui/react-alert-dialog/dist/index.mjs:85），
+          点击即同步卸载对话框 —— 对话框里的「提交中…」来不及被看见。
+          旧实现的骨架条件 `running && pending?.kind === ...` 因此永远不成立：
+          finally 里 setPending(null) 把 pending 清了，而对话框早已卸载。
+          实测：3s 慢后端下，dialog 已关、按钮 disabled，但 shimmer=0、
+          aria-busy=0、aria-live 为空 —— 用户只看到一个不动的 disabled 按钮，
+          没有任何解释。
+          现在指示器挂在页面层（对话框外），随 runOp 的 running 状态出现。 */}
+      {running ? (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          className="flex items-center gap-3 rounded-2xl border border-info/30 bg-info-soft px-4 py-3 animate-editorial-fade-up"
+        >
+          <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
+          <p className="text-sm text-foreground-intense">
+            正在提交「{pendingTitleRef.current ?? "操作"}」· 请勿重复提交
+          </p>
+        </div>
+      ) : null}
 
       {isMobile ? (
         <div className="flex items-start gap-3 rounded-2xl border border-warning-strong/30 bg-warning-soft p-4 animate-editorial-fade-up">
@@ -263,7 +318,7 @@ export function GovernPage() {
               删除记忆
             </CardTitle>
             <CardDescription>
-              按范围删除指定用户的记忆并留下删除屏障;用户全局删除不可逆。
+              按范围删除指定用户的记忆并留下删除屏障；用户全局删除不可逆。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -361,7 +416,7 @@ export function GovernPage() {
                 })()}
                 <p className="flex items-center gap-1.5 text-xs text-error">
                   <AlertTriangle aria-hidden="true" className="size-3.5" />
-                  用户全局删除将抹除该用户全部记忆,且审计记录中标记为不可恢复。
+                  用户全局删除将抹除该用户全部记忆，且审计记录中标记为不可恢复。
                 </p>
               </div>
             ) : null}
@@ -381,7 +436,7 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              执行后进入后台任务队列,结果可在任务监控页跟踪。
+              执行后进入后台任务队列，结果可在任务监控页跟踪。
             </p>
             <Button
               variant="destructive"
@@ -421,7 +476,7 @@ export function GovernPage() {
                 })
               }
             >
-              {running && pending?.kind === "delete" ? (
+              {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行删除
@@ -438,7 +493,7 @@ export function GovernPage() {
               <Wrench aria-hidden="true" className="size-4 text-info" />
               更新记忆正文
             </CardTitle>
-            <CardDescription>覆写指定记忆的文本内容,原内容进入审计留痕。</CardDescription>
+            <CardDescription>覆写指定记忆的文本内容，原内容进入审计留痕。</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -495,7 +550,7 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              执行后进入后台任务队列,结果可在任务监控页跟踪。
+              执行后进入后台任务队列，结果可在任务监控页跟踪。
             </p>
             <Button
               disabled={!updateReady || isMobile || running}
@@ -523,7 +578,7 @@ export function GovernPage() {
                 })
               }
             >
-              {running && pending?.kind === "update" ? (
+              {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行更新
@@ -532,15 +587,20 @@ export function GovernPage() {
         </Card>
       ) : null}
 
-      {/* ── 重建 ─────────────────────────────────────────── */}
+      {/* ── 重建 ───────────────────────────────────────────
+          左边框用 border-l-neutral 而不是 border-l-neutral-strong：
+          亮色下 --neutral-strong (#98a2b3) 对卡面只有 2.51:1，低于
+          WCAG 1.4.11 的 3:1（非文字对比）。--neutral (#364153) 对卡面 10.30:1。
+          这个左边框是装饰性的（卡片标题已说明是「重建」），但装饰在
+          高对比偏好下也不该消失 —— 一律用达标的档位。 */}
       {activeTab === "rebuild" ? (
-        <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-neutral-strong">
+        <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-neutral">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <RefreshCw aria-hidden="true" className="size-4 text-neutral" />
               重建记忆索引
             </CardTitle>
-            <CardDescription>从 journal 原文重放,重建 L2 摘要与 L3 长期索引。</CardDescription>
+            <CardDescription>从 journal 原文重放，重建 L2 摘要与 L3 长期索引。</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -619,7 +679,7 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              重建耗时与用户记忆量成正比,结果可在任务监控页跟踪。
+              重建耗时与用户记忆量成正比，结果可在任务监控页跟踪。
             </p>
             <Button
               disabled={!rebuildReady || isMobile || running}
@@ -653,7 +713,7 @@ export function GovernPage() {
                 })
               }
             >
-              {running && pending?.kind === "rebuild" ? (
+              {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
               执行重建
@@ -675,7 +735,7 @@ export function GovernPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>确认执行:{pending?.title}</AlertDialogTitle>
+            <AlertDialogTitle>确认执行：{pending?.title}</AlertDialogTitle>
             <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -695,7 +755,9 @@ export function GovernPage() {
         <AppLink
           to="/tasks"
           search={{ tab: "all" }}
-          className="font-medium text-foreground-intense underline underline-offset-4"
+          // inline-flex + min-h-11：旧实现是纯内联链接（实测 56×16），
+          // 远低于 44px 触达指引。
+          className="inline-flex min-h-11 items-center font-medium text-foreground-intense underline underline-offset-4"
         >
           任务监控
         </AppLink>{" "}

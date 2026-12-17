@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  Clock,
   Database,
   ListTodo,
   RefreshCw,
@@ -21,6 +20,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Sparkline } from "@/components/sparkline";
 import { Heatmap } from "@/components/heatmap";
 import { StaleIndicator } from "@/components/stale-indicator";
+import { RefreshCountdown } from "@/components/refresh-countdown";
 import { EmptyState } from "@/components/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,9 +52,8 @@ export function OverviewPage() {
   const { data, isPending, isError, error, refetch, dataUpdatedAt } = useOverview();
   const health = useHealthDetail();
   const reclaim = useReclaimOrphanTasks();
-  const [secondsToNext, setSecondsToNext] = useState(REFETCH_SECONDS);
   // delta 计算：每次 fetch 把"上次成功的 snapshot"作为 prev，下一次 fetch 时再换。
-  // 用 ref 保存"上次成功值"，state 保存"当前 prev(供渲染读取)"，避免 prev 永远是当前值的 bug。
+  // 用 ref 保存"上次成功值"，state 保存"当前 prev（供渲染读取）"，避免 prev 永远是当前值的 bug。
   const lastSnapshotRef = useRef<OverviewSnapshot | null>(null);
   const [prevValues, setPrevValues] = useState<OverviewSnapshot | null>(null);
 
@@ -70,17 +69,12 @@ export function OverviewPage() {
   }, [dataUpdatedAt, data]);
 
   useEffect(() => {
-    const startedAt = dataUpdatedAt || Date.now();
-    const tick = () => {
-      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-      setSecondsToNext(Math.max(0, REFETCH_SECONDS - elapsed));
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
+    // 倒计时已抽到 <RefreshCountdown />：旧实现把它放在本页 state 里，
+    // 于是整个 overview 树每秒重渲染一次（实测空闲 5s 内 18 次
+    // characterData 变更）。独立组件把重渲染范围限制在那个数字上。
   }, [dataUpdatedAt]);
 
-  // Hero KPI count-up：data 不可达时用 0 占位,加载完后从 0 缓动到真实值
+  // Hero KPI count-up：data 不可达时用 0 占位，加载完后从 0 缓动到真实值
   const activeMemories = data?.memories.ACTIVE ?? 0;
   const animatedActive = useCountUp(activeMemories);
 
@@ -120,8 +114,8 @@ export function OverviewPage() {
     );
   }
 
-  // Hooks 必须在 early return 之前调用(Rules of Hooks)
-  // data 不可达时 useCountUp 用 0 占位,数据加载后会从 0 缓动到真实值
+  // Hooks 必须在 early return 之前调用（Rules of Hooks)
+  // data 不可达时 useCountUp 用 0 占位，数据加载后会从 0 缓动到真实值
 
   const failed = (data.tasks.failed ?? 0) + (data.tasks.dead_letter ?? 0);
   const failedTasks = data.recent_failed_tasks ?? [];
@@ -196,7 +190,7 @@ export function OverviewPage() {
         >
           <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
           <p className="min-w-0 flex-1 text-sm text-foreground-emphasis">
-            刷新失败,下面是上一次成功的数据。
+            刷新失败，下面是上一次成功的数据。
             <span className="ml-1 break-words font-mono text-xs text-warning">
               {error instanceof Error ? error.message.slice(0, 160) : ""}
             </span>
@@ -209,20 +203,18 @@ export function OverviewPage() {
       <PageHeader
         title="总览"
         actions={
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="sr-only" aria-live="polite">
               {unhealthy ? "存在需关注项" : "状态正常"}
             </span>
             {unhealthy ? <Badge variant="warning">需关注</Badge> : <Badge variant="secondary">正常</Badge>}
-            <span
-              className={cn(
-                "flex items-center text-foreground-muted tabular-nums",
-                secondsToNext <= 3 && "animate-pulse-soft text-warning",
-              )}
-            >
-              <Clock aria-hidden="true" className="-mt-0.5 mr-1 inline size-3" />
-              {secondsToNext}s
-            </span>
+            <RefreshCountdown
+              startedAt={dataUpdatedAt || Date.now()}
+              intervalSeconds={REFETCH_SECONDS}
+              showIcon
+              warnLastSeconds={3}
+              className="text-foreground-muted"
+            />
             <Button
               variant="outline"
               size="sm"
@@ -247,7 +239,7 @@ export function OverviewPage() {
                     );
                   },
                   onError: (err) =>
-                    toast.error(`回收失败: ${err instanceof Error ? err.message : String(err)}`),
+                    toast.error(`回收失败：${err instanceof Error ? err.message : String(err)}`),
                 })
               }
               disabled={reclaim.isPending}
@@ -288,7 +280,7 @@ export function OverviewPage() {
           ) : (
             <p className="pb-2 text-sm text-foreground-muted">
               后端未提供 24h 趋势数据
-              <span className="block text-xs text-foreground-soft">
+              <span className="block text-body text-foreground-soft">
                 下方为当前快照值，30s 刷新一次
               </span>
             </p>
@@ -314,7 +306,13 @@ export function OverviewPage() {
               <span className="text-base text-foreground-muted">持平</span>
             )}
             <span className="text-sm text-foreground-muted">
-              下次刷新 · {secondsToNext} 秒
+              下次刷新 ·{" "}
+              <RefreshCountdown
+                startedAt={dataUpdatedAt || Date.now()}
+                intervalSeconds={REFETCH_SECONDS}
+                className="inline"
+              />{" "}
+              秒
             </span>
             <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
           </div>
@@ -329,7 +327,7 @@ export function OverviewPage() {
       <div className="editorial-rule my-10" />
 
       {/* SYSTEM PULSE: 4 个 48px 副 KPI */}
-      <section className="animate-editorial-fade-up" style={{ animationDelay: "80ms" }}>
+      <section className="animate-editorial-fade-up" style={{ animationDelay: "60ms" }}>
         <p className="section-label mb-5">SYSTEM PULSE · 系统脉搏</p>
         <div className="grid grid-cols-2 gap-8 lg:grid-cols-4">
           {pulses.map((pulse) => (
@@ -385,7 +383,7 @@ export function OverviewPage() {
       {hasFailedTasks || failed > 0 ? (
         <section
           className="animate-editorial-fade-up rounded-r-xl border-l-[3px] border-error bg-error-soft/15 py-4 pl-5 pr-4"
-          style={{ animationDelay: "200ms" }}
+          style={{ animationDelay: "120ms" }}
         >
           <div className="mb-4 flex items-baseline justify-between">
             <p className="section-label text-error">NEEDS ATTENTION · 需关注</p>
@@ -394,7 +392,9 @@ export function OverviewPage() {
               search={{
                 tab: failedTasks[0]?.status === "dead_letter" ? "dead_letter" : "failed",
               }}
-              className="text-sm text-foreground-emphasis hover:underline"
+              // inline-flex + min-h-11：旧实现是纯内联链接（实测 47×20），
+              // 远低于 44px 触达指引。
+              className="inline-flex min-h-11 items-center text-sm text-foreground-emphasis hover:underline"
             >
               {failed} 项 →
             </AppLink>
@@ -415,13 +415,22 @@ export function OverviewPage() {
                     search={{
                       tab: task.status === "dead_letter" ? "dead_letter" : "failed",
                     }}
-                    className="truncate font-mono text-sm text-foreground-emphasis hover:underline"
+                    // inline-flex + min-h-11：旧实现是纯内联链接（实测 176×20），
+                    // 远低于 44px 触达指引。
+                    className="inline-flex min-h-11 items-center truncate font-mono text-sm text-foreground-emphasis hover:underline"
                     title={task.task_id}
                   >
                     {truncateMiddle(task.task_id, 16, 8)}
                   </AppLink>
                   <StatusBadge status={task.status} />
-                  <span className="text-sm text-foreground-muted">{task.op_type}</span>
+                  {/* min-w-0 + truncate：op_type 是不可断的英文标识符
+                      （memory.append）。在 flex 容器里它没有宽度约束时
+                      会撑开整个行 —— 200% 根字号下实测页面横向溢出 81px。
+                      truncate 需要 min-w-0（flex 子项默认 min-width:auto，
+                      不肯收缩到内容以下）。 */}
+                  <span className="min-w-0 truncate text-sm text-foreground-muted">
+                    {task.op_type}
+                  </span>
                 </div>
                 {task.last_error ? (
                   <span
@@ -438,7 +447,7 @@ export function OverviewPage() {
       ) : null}
 
       {/* 服务身份 */}
-      <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "250ms" }}>
+      <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "140ms" }}>
         <CardHeader className="border-b border-border-muted pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Server aria-hidden="true" className="size-4" /> 服务身份
@@ -452,7 +461,7 @@ export function OverviewPage() {
               <Skeleton className="h-4 w-1/3" />
             </div>
           ) : health.isError ? (
-            <p className="text-xs text-foreground-muted">无法加载服务身份</p>
+            <p className="text-body text-foreground-muted">无法加载服务身份</p>
           ) : health.data ? (
             <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
               <Row label="应用版本">
@@ -538,7 +547,7 @@ export function OverviewPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "550ms" }}>
+        <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "200ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <ListTodo aria-hidden="true" className="size-4" /> L3 后台写
@@ -557,7 +566,7 @@ export function OverviewPage() {
           </CardContent>
         </Card>
 
-        <Card variant="elevated" className="animate-editorial-fade-up lg:col-span-2" style={{ animationDelay: "600ms" }}>
+        <Card variant="elevated" className="animate-editorial-fade-up lg:col-span-2" style={{ animationDelay: "240ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-start justify-between">
               <div>
@@ -657,7 +666,7 @@ export function OverviewPage() {
       </div>
 
       {data.recent_audit_actions?.length ? (
-        <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "650ms" }}>
+        <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "280ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">最近治理动作</CardTitle>

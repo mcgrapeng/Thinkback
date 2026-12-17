@@ -30,7 +30,7 @@ export function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 字段:label 在上、ⓘ hint 浮窗、控件在下、底注灰字。
+/** 字段：label 在上、ⓘ hint 浮窗、控件在下、底注灰字。
  *  `error` 非空时渲染在控件**下方**（DESIGN.md：「label 在上、error 在下」），并给控件
  *  接上 aria-invalid / aria-describedby —— 只靠 submit 按钮 disabled 不告诉用户为什么。 */
 export function FormField({
@@ -60,7 +60,7 @@ export function FormField({
               <button
                 type="button"
                 aria-label={`${label} 字段说明`}
-                className="-m-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-4 text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+                className="touch-target inline-flex size-11 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
               >
                 <Info aria-hidden="true" className="size-3" />
               </button>

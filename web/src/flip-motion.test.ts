@@ -5,12 +5,19 @@
  * （docs/report/深度审美报告-记忆治理台-2026-09.md S5）要求「150ms ease-out
  * 高度动画」，一直没实现。
  *
- * 现在两层动画：
- *   1. 详情区高度：CSS grid-template-rows 0fr → 1fr（不测高）
- *   2. 后续行位移：FLIP（useFlipList），只动 transform
+ * 现在只有一层动画：详情区高度用 CSS grid-template-rows 0fr → 1fr（不测高）。
  *
- * 本测试钉住实现结构与动效约束；实际位移效果由 Playwright 实测验证
- * （web/src/ 下的 vitest 跑不了真实布局）。
+ * **FLIP 已删**：旧实现叠了第二层 FLIP（useFlipList），但它测的是 grid 过渡
+ * 的**第一帧**（详情区还没收缩），于是算出 dy=202 并把下一行「拉回原位」——
+ * 此时目标行还没收缩，视觉上两行重叠 202px。实测（逐帧采样）：
+ *   收起时 t=74ms  gap=-202  t=79ms gap=-202（transform 只存活一帧）
+ *   展开时 styleMutations=0（FLIP 根本没介入）
+ * 也就是说 FLIP 造成的是「收起时内容重叠 ~150ms、展开时无动画」的不对称。
+ *
+ * 删掉后实测（同样逐帧采样）：
+ *   展开 nextTop 555 → 758（约 120ms 平滑），gap 恒为 0
+ *   收起 nextTop 758 → 555（约 120ms 平滑），gap 恒为 0
+ * grid 过渡本身就已经在推移后续行 —— 第二层是重复且有害的。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -27,58 +34,22 @@ function code(rel: string): string {
 }
 
 const TASKS = code("src/pages/tasks.tsx");
-const FLIP = code("src/lib/use-flip-list.ts");
 const CSS = code("src/index.css");
 
-describe("FLIP hook 的实现约束（F17）", () => {
-  it("只动 transform（不碰 top / left / height —— 那些会触发重排）", () => {
-    // FLIP 只设置 transform
-    expect(FLIP).toMatch(/el\.style\.transform\s*=/);
-    expect(FLIP).not.toMatch(/el\.style\.(top|left|bottom|right|marginTop|height)\s*=/);
+describe("重排动画只有一层（FLIP 已删，F17）", () => {
+  it("tasks 页不再挂 FLIP", () => {
+    expect(TASKS).not.toMatch(/useFlipList/);
+    expect(TASKS).not.toMatch(/use-flip-list/);
   });
 
-  it("过渡时长与缓动走 CSS token（不写毫秒字面量）", () => {
-    expect(FLIP).toContain("var(--duration-base)");
-    expect(FLIP).toContain("var(--ease-out)");
-    expect(FLIP).not.toMatch(/transform[^;]*\d+ms/);
+  it("FLIP 模块已从仓库移除", () => {
+    // 保留文件会让人以为它还在生效 —— 它测的是 grid 过渡的第一帧，
+    // 只会制造重叠。钉住它不再回来。
+    expect(() => src("src/lib/use-flip-list.ts")).toThrow();
   });
 
-  it("尊重 prefers-reduced-motion（禁用时不播位移动画）", () => {
-    expect(FLIP).toMatch(/prefers-reduced-motion/);
-    // reduced 时直接返回，不进入 Invert / Play
-    expect(FLIP).toMatch(/if \(reduced\) return;/);
-  });
-
-  it("新出现的元素不参与 FLIP（入场动画归项目另行决策）", () => {
-    expect(FLIP).toMatch(/before === undefined \|\| after === undefined/);
-  });
-
-  it("过渡结束后清理内联样式（有兜底定时器）", () => {
-    expect(FLIP).toMatch(/transitionend/);
-    expect(FLIP).toMatch(/setTimeout\(cleanup/);
-    expect(FLIP).toMatch(/removeProperty\("transform"\)/);
-  });
-});
-
-describe("tasks 页挂上 FLIP（F17）", () => {
-  it("列表容器有 ref 且传给 useFlipList", () => {
-    expect(TASKS).toMatch(/useFlipList\(listRef/);
-    expect(TASKS).toMatch(/ref=\{listRef\}/);
-  });
-
-  it("每一行带 data-flip-key（FLIP 靠它匹配前后位置）", () => {
-    expect(TASKS).toMatch(/data-flip-key=\{task\.task_id\}/);
-  });
-
-  it("FLIP 的触发条件是展开状态（只有展开 / 收起会改变行位置）", () => {
-    expect(TASKS).toMatch(/useFlipList\(listRef, \[expanded\]\)/);
-  });
-
-  it("行上仍不挂入场动画（逐条 stagger 会让末行近 0.8s 不可见）", () => {
-    // 行 class 里不应出现 animate-* / stagger
-    const li = TASKS.match(/<li[\s\S]{0,400}?>/)?.[0] ?? "";
-    expect(li).not.toMatch(/animate-/);
-    expect(li).not.toMatch(/stagger/);
+  it("行上不再有 data-flip-key", () => {
+    expect(TASKS).not.toMatch(/data-flip-key/);
   });
 });
 
@@ -108,7 +79,7 @@ describe("详情区高度动画（F17）", () => {
 });
 
 describe("reduced-motion 覆盖新增动画（F17）", () => {
-  it("reduced-motion 块压掉 transition-duration（FLIP 用内联 transition）", () => {
+  it("reduced-motion 块压掉 transition-duration", () => {
     const start = CSS.indexOf("@media (prefers-reduced-motion: reduce)");
     expect(start, "缺少 prefers-reduced-motion media block").toBeGreaterThan(-1);
     const block = CSS.slice(start, start + 800);

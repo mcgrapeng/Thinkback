@@ -26,17 +26,72 @@ export function longestCommonSpan(a: string, b: string): string {
   return best;
 }
 
+/**
+ * 高频泛义词：不作为高亮依据。
+ *
+ * 旧实现把记忆文本按标点切成 ≥2 字符的词元，再拿它们去原文里找子串。
+ * 中文没有空格切词，“用户”“记忆”这类泛义词在任何原文里都能命中 ——
+ * 实测：记忆「用户偏好使用极简暗色主题的代码编辑器」对原文「你好，我是一个用户。
+ * 今天天气不错。」→ 标出了「用户」（与记忆正文毫无关系）；记忆「这条记忆很重要」
+ * 对原文「记忆是记忆，记忆啊。」→ 标出 3 个「记忆」。
+ *
+ * 泛义词高亮会让人以为「命中 = 相关」，而它其实什么都没说。
+ */
+const GENERIC_TOKENS = new Set([
+  "用户",
+  "记忆",
+  "内容",
+  "信息",
+  "数据",
+  "系统",
+  "服务",
+  "这个",
+  "那个",
+  "什么",
+  "可以",
+  "需要",
+  "使用",
+  "进行",
+  "已经",
+  "还是",
+  "以及",
+  "并且",
+  "然后",
+  "所以",
+  "因为",
+]);
+
+/**
+ * 判断一个词元是不是“足够具体、可以拿来当高亮依据”。
+ *
+ * 中文 2 字词太容易撞（“用户”会出现在“用户偏好”里，也会出现在“我是一个用户”里），
+ * 所以纯分词来源的词元至少要 3 个字符。
+ */
+function isSpecificToken(token: string): boolean {
+  if (token.length >= 3) return true;
+  // 纯数字 / 英文短标识（"123"、"DB"）是有意义的，改名保留
+  if (/^[\dA-Za-z]+$/.test(token)) return true;
+  return false;
+}
+
 /** 在原文中按记忆词元 + 中英公共子串（≥2 字符）切片。exec 迭代而非 split+match：
  *  split-with-capture 会把命中片段塞进 parts，导致前后两份相同内容、且 marks 错位。 */
 export function findHighlightSegments(content: string, memoryText: string): Segment[] {
   if (content.length === 0) return [{ kind: "text", value: "" }];
+
+  // 最长公共子串：它**确实**出现在两边（是这条记忆与这段原文的真实关联），
+  // 所以只要 ≥2 字符就保留，不受下面分词规则的限制。
+  const span = longestCommonSpan(memoryText, content);
+
   const tokens = new Set(
     memoryText
       .split(/[\s,.;:!?，。；：！？、]+/)
-      .filter((token) => token.length >= 2),
+      .filter((token) => token.length >= 2)
+      .filter((token) => !GENERIC_TOKENS.has(token))
+      .filter(isSpecificToken),
   );
-  const span = longestCommonSpan(memoryText, content);
-  if (span.length >= 2) tokens.add(span);
+  if (span.length >= 2 && !GENERIC_TOKENS.has(span)) tokens.add(span);
+
   const list = Array.from(tokens).slice(0, 8);
   if (list.length === 0) return [{ kind: "text", value: content }];
 

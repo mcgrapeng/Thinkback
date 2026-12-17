@@ -186,10 +186,22 @@ describe("F5 分布条中性色对轨道 ≥3:1", () => {
     expect(contrast(neutral, track)).toBeGreaterThanOrEqual(3);
   });
 
-  it("--neutral-strong 仍是独立 token（卡片左边框还在用，不动它）", () => {
+  it("--neutral-strong 仍是独立 token，但 govern 卡片左边框不再用它", () => {
     expect(CSS).toMatch(/--neutral-strong:/);
-    // govern 的卡片左边框仍在用（border-l-neutral-strong，3px 语义色条），不能改 token 本身。
-    expect(code("src/pages/govern.tsx")).toContain("border-l-neutral-strong");
+    // 旧实现 govern 的重建卡片左边框用 border-l-neutral-strong：亮色 #98a2b3
+    // 对卡面实测 2.51:1，低于 WCAG 1.4.11 的 3:1。那个边框是装饰性的
+    // （标题已说明是「重建」），但装饰在低对比度下也等于消失 ——
+    // 高对比偏好用户看不到这个分组标记。
+    // 改为 border-l-neutral（对卡面 10.30:1）。断言改的是**对比度**，
+    // 不是具体类名：以后换 token 也不该被这条测试拦住。
+    const govern = code("src/pages/govern.tsx");
+    expect(govern, "govern 仍在用 border-l-neutral-strong").not.toContain("border-l-neutral-strong");
+    expect(govern, "govern 的重建卡片左边框应改用达标的 neutral 档").toContain(
+      "border-l-neutral",
+    );
+    const card = tokenValue("--card", ":root");
+    const neutral = tokenValue("--neutral", ":root");
+    expect(contrast(neutral, card), "--neutral 对卡面").toBeGreaterThanOrEqual(3);
   });
 
   it("时间轴圆点不用 bg-neutral-strong（亮色对卡面 2.51–2.58:1，低于 3:1）", () => {
