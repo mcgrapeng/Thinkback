@@ -245,6 +245,76 @@ async def main() -> int:
             f"ZedSecret{run_id}" not in slot_intruder.model_dump_json(),
             "响应里出现了私密值",
         )
+
+        # ── P0-1：混合标签的 L2 摘要不能泄漏未打标轮次 ────────────────
+        #
+        # 审核复现：``narrowest_audience`` 把空串受众 filter 掉,
+        # 于是「public 轮 + 未打标轮」合成的摘要受众是 public ——
+        # 未打标轮的内容通过摘要流给所有人。
+        from thinkback.domain.admission import narrowest_audience
+
+        check(
+            "混合标签的受众交集为空（含未打标轮次）",
+            narrowest_audience(["public", ""]) == "",
+            f"实际 {narrowest_audience(['public', ''])!r}",
+        )
+
+        # ── P0-2：外部写入契约能打可见性标签 ─────────────────────────
+        #
+        # ``AppendEventRequest``（HTTP /v2/memory/events、gRPC、MCP）
+        # 必须能带 access_grant —— 否则准入开启后，任何外部调用方写的
+        # 记忆都是未打标，对所有人不可见（功能按文档用不了）。
+        from datetime import UTC, datetime
+
+        from thinkback.memory.schemas import AppendEventRequest, SourceEvent
+
+        public_round_id = f"round-{run_id}-public-contract"
+        public_request = AppendEventRequest(
+            request_id=f"req-{run_id}-public-contract",
+            user_id=user_id,
+            session_id=session_id,
+            event=SourceEvent(
+                event_id=public_round_id,
+                source="chat_round",
+                role="user",
+                payload=f"外部契约写入的秘密 PublicContract{run_id}",
+                occurred_at=datetime(2026, 12, 17, 10, tzinfo=UTC),
+            ),
+            access_grant={"visibility": "private", "owner_id": user_id},
+        )
+        check(
+            "外部写入契约能承载 access_grant",
+            public_request.access_grant is not None,
+            f"实际 {public_request.access_grant}",
+        )
+        service.append(public_request.to_internal())
+
+        contract_owner = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"PublicContract{run_id}",
+                requester=Requester(requester_id=user_id),
+            )
+        )
+        check(
+            "外部契约写入的私密记忆属主可召回",
+            any(f"PublicContract{run_id}" in item.content for item in contract_owner.items),
+            f"实际 {[item.content[:40] for item in contract_owner.items]}",
+        )
+        contract_other = service.recall(
+            RecallMemoryRequest(
+                user_id=user_id,
+                session_id=session_id,
+                query=f"PublicContract{run_id}",
+                requester=Requester(requester_id=f"other-{run_id}"),
+            )
+        )
+        check(
+            "外部契约写入的私密记忆越权者看不到",
+            not any(f"PublicContract{run_id}" in item.content for item in contract_other.items),
+            f"实际 {[item.content[:40] for item in contract_other.items]}",
+        )
     finally:
         repository.close()
 
