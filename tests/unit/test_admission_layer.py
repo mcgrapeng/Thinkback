@@ -619,8 +619,9 @@ def test_partial_items_make_the_action_answer_redacted() -> None:
         requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
     )
 
-    context.mark_partial()
+    context.mark_partial("m1")
 
+    assert context.partial_ids == frozenset({"m1"})
     assert context.suggested_action(has_items=True) is SuggestedAction.ANSWER_REDACTED
 
 
@@ -633,7 +634,7 @@ def test_partial_without_items_still_refuses() -> None:
         requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
     )
     context.count_filtered()
-    context.mark_partial()
+    context.mark_partial("m1")
 
     assert context.suggested_action(has_items=False) is SuggestedAction.REFUSE
 
@@ -692,3 +693,198 @@ def test_unrestricted_filter_has_one_empty_group() -> None:
     assert unrestricted.is_empty() is False
     assert unrestricted.is_unrestricted() is True
     assert unrestricted.groups_as_filters() == [{}]
+
+
+# ── fail-closed 结果的字段都要钉死（ADR-0022 §4）──────────────────────
+#
+# 「判定不可用 ⇒ 空集」只说对了一半：结果里的 ``reason`` / ``fail_closed``
+# 是运维与审计看的东西，漏掉它们，一个「空集但标记成正常」的判定就看不出来。
+
+
+def test_fail_closed_result_carries_the_reason_and_the_flag() -> None:
+    """准入层抛异常 ⇒ 结果必须带 ``fail_closed=True`` 与原因（含异常类型名）。
+
+    只断言「空集」是不够的：调用方无法区分「被挡住了」与「判定崩了」。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"),
+        layer=FailingAdmissionLayer(ValueError("boom")),
+    )
+
+    result = context.admit([("m1", {})])
+
+    assert result.admitted_ids == frozenset()
+    assert result.fail_closed is True
+    assert result.reason == "admission_unavailable:ValueError"
+    assert result.filtered_out == 1
+    assert context.fail_closed is True
+    assert context.reason == "admission_unavailable:ValueError"
+
+
+def test_fail_closed_through_admit_metadata_counts_and_blocks() -> None:
+    """经 ``admit_metadata`` 的 fail-closed：挡住 **且** 计数。
+
+    服务层的四条路径都走 ``admit_metadata`` —— 这里不计的话，
+    动作建议会变成 ``no_memory``（「我没记住」）而不是 ``refuse``。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"),
+        layer=FailingAdmissionLayer(),
+    )
+
+    assert context.admit_metadata({"acl_audience": "user:alice"}) is False
+    assert context.filtered_out == 1
+    assert context.suggested_action(has_items=False) is SuggestedAction.REFUSE
+
+
+def test_fail_closed_result_reason_names_the_actual_exception_type() -> None:
+    """原因里带的是**实际抛出的**异常类型名，不是个占位符。
+
+    运行时要看的是「哪一类故障」——判定层超时与实现 bug 的处置不同。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"),
+        layer=FailingAdmissionLayer(KeyError("k")),
+    )
+
+    result = context.admit([("m1", {})])
+
+    assert result.reason.endswith(":KeyError")
+
+
+# ── 命中计数要累加，不是覆盖或翻倍 ──────────────────────────────────────
+
+
+def test_filtered_out_accumulates_across_entries() -> None:
+    """两条被挡 ⇒ ``filtered_out == 2``（不是 1，也不是 2×N）。
+
+    ``count_filtered`` 写成 `= 1` 或 `+= 2` 都会让这个数字失真 ——
+    而它是调用方判断「有没有东西被挡住」的唯一依据（``refuse`` 还是
+    ``no_memory`` 就靠它）。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.count_filtered()
+    context.count_filtered()
+
+    assert context.filtered_out == 2
+
+
+def test_admit_metadata_counts_one_per_blocked_entry() -> None:
+    """``admit_metadata`` 每挡住一条记一次（不多不少）。"""
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    assert context.admit_metadata({}) is False
+    assert context.admit_metadata({}) is False
+    assert context.filtered_out == 2
+
+
+# ── 部分可见的累计与动作建议 ────────────────────────────────────────────
+
+
+def test_partial_ids_accumulate_across_calls() -> None:
+    """多次 ``admit`` 的部分可见条目要**并起来**，不是覆盖也不是求交。
+
+    覆盖/求交都会把上一批的部分可见条目丢掉 —— 那样动作建议会退回
+    ``answer``，明细就被原样说出去了。
+    """
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(DefaultAdmissionLayer())
+    context = AdmissionContext(requester=Requester(requester_id="alice"), layer=layer)
+
+    context.admit([("m1", {"acl_audience": "user:alice", "acl_redact": "true"})])
+    context.admit([("m2", {"acl_audience": "user:alice", "acl_redact": "true"})])
+
+    assert context.partial_ids == frozenset({"m1", "m2"})
+    assert context.suggested_action(has_items=True) is SuggestedAction.ANSWER_REDACTED
+
+
+def test_mark_partial_keeps_the_real_memory_id() -> None:
+    """``mark_partial`` 记的是**真实 ID**，不是哨兵字符串。
+
+    将来要按 ID 过滤掉不该给明细的那几条时，哨兵嵌不入。
+    多次标记要**并起来**（第二次不能把第一条冲掉）。
+    """
+    context = AdmissionContext(
+        requester=Requester(requester_id="alice"), layer=DefaultAdmissionLayer()
+    )
+
+    context.mark_partial("mem-a")
+    context.mark_partial("mem-b")
+
+    assert context.partial_ids == frozenset({"mem-a", "mem-b"})
+
+
+def test_redact_marker_accepts_the_truthy_one() -> None:
+    """``acl_redact="1"`` 也算需降级（真值语义的三种写法都要认）。"""
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    layer = RedactingAdmissionLayer(DefaultAdmissionLayer())
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:alice", "acl_redact": "1"})],
+    )
+
+    assert result.partial_ids == frozenset({"m1"})
+
+
+def test_redacting_layer_passes_through_the_counters_and_flags() -> None:
+    """装饰器要把 ``filtered_out`` / ``reason`` / ``fail_closed`` 原样传出去。
+
+    传丢了，调用方就看不出「有东西被挡」（``refuse`` 退化成
+    ``no_memory``）或「判定崩了」。
+    """
+    from thinkback.domain.admission import RedactingAdmissionLayer
+
+    inner_result = AdmissionResult(
+        admitted_ids=frozenset({"m1"}),
+        filtered_out=3,
+        reason="visibility_not_granted",
+        fail_closed=False,
+    )
+
+    class _FixedLayer:
+        def admit(self, *, requester, candidates):  # type: ignore[no-untyped-def]
+            return inner_result
+
+    layer = RedactingAdmissionLayer(_FixedLayer())  # type: ignore[arg-type]
+    result = layer.admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:alice", "acl_redact": "true"})],
+    )
+
+    assert result.filtered_out == 3
+    assert result.reason == "visibility_not_granted"
+    assert result.fail_closed is False
+
+
+# ── 默认准入层的 reason 语义 ────────────────────────────────────────────
+
+
+def test_no_rejection_means_an_empty_reason() -> None:
+    """一条都没被挡 ⇒ ``reason`` 是空串（不是常填的说明文字）。
+
+    常填说明文字会让「放行了」与「挡住了」在审计日志里长得一样。
+    """
+    result = DefaultAdmissionLayer().admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:alice"})],
+    )
+
+    assert result.reason == ""
+
+
+def test_rejection_carries_a_reason_without_any_content() -> None:
+    """有被挡的 ⇒ reason 是固定标记（不含任何记忆内容）。"""
+    result = DefaultAdmissionLayer().admit(
+        requester=Requester(requester_id="alice"),
+        candidates=[("m1", {"acl_audience": "user:bob"})],
+    )
+
+    assert result.reason == "visibility_not_granted"
+    assert "bob" not in result.reason

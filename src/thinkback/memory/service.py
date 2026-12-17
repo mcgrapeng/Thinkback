@@ -2364,8 +2364,8 @@ L2 更新 (缓存失效)
             l3_accepted += 1
             if redact and admission is not None:
                 # 部分可见（ADR-0023）：内容给了，但动作建议降为
-                # ``answer_redacted``。
-                admission.mark_partial()
+                # ``answer_redacted``。记真实 ID（不是哨兵）。
+                admission.mark_partial(indexed_memory.memory_id)
 
         clipped_items = self._dedupe_and_clip(items, request.token_budget, namespace=l3_scope_id)
         # 预算比最便宜的一条记忆还小 → 物理上装不下任何一条 → 召回返回空包。
