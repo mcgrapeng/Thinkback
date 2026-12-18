@@ -5,6 +5,31 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **logo 改版为细线折线三角 + 镂空内核**：上一版是连续粗带绕三角一圈
+  （带宽 2.4），用户看完说「丑！！！ 边要细，要极具视觉冲击、借鉴主流大厂的
+  logo 设计风格」。所以线宽降到 0.95 —— 冲击来自几何精度、留白与镂空对比，
+  不是堆量。
+  - 折线轮廓：三条边各在 45% / 70% 处一个外凸（+1.2）/ 内凹（−0.8）折点，
+    折点精确插值算出（非样条），miter 尖角。曲折来自线条走法，不来自加粗。
+  - 镂空内核：三角中心挖一圈实心环（evenodd），呼应「记忆可验证」。
+  - 节点留白：折线从节点边缘起笔，不从圆心 —— 否则必然有一道线穿过镂空节点
+    的孔，放大后节点上出现斜线。
+  - 轮廓与内核两个渐变方向相反：轮廓 `t0`→`t4`，内核反向，中心最亮、
+    边缘最深。
+  - 尺寸分档：hero / social-preview / 应用内 BrandMark / apple-touch 用
+    折线 + 镂空内核；favicon（16px）用**无内核** + 线宽 1.7 —— 内核在 16px
+    会填成一团，三角读不出来，实测四档对比只有这一档在 16px 下最清楚。
+  - `assets/hero.svg` 拆成 `hero-light.svg` / `hero-dark.svg` 两份，README 用
+    `<picture>` + `prefers-color-scheme` 切换（GitHub 支持 `<picture>`）。
+  - 字标用 Caveat Brush 轮廓路径而非 `<text>`，不依赖读者机器上的字体。
+  - `web/index.html` 两个 data URI 图标同步更新：favicon 4.3KB → 1.7KB，
+    apple-touch-icon 23.5KB → 2.4KB。
+  - `DESIGN.md` 的 logo 参数表整段重写。
+
 ## [0.1.9] - 2026-12-18
 
 ### Fixed
