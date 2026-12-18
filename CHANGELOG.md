@@ -5,6 +5,39 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-18
+
+### Fixed
+
+- **README 首屏 logo 在 GitHub 上成了破图**：`assets/hero.svg` 的 XML 注释里写了
+  `--brand-t0..t4`。XML 规范规定注释内容**不得包含 `--`** —— 宽松解析器（浏览器）
+  照样画得出来，本地预览也是好的；GitHub 渲染 README 里的 `<img>` 用的是严格
+  XML 解析器，整张图解析失败。`assets/social-preview.svg` 同一句注释、同一个问题。
+  改成 `brand-t0..t4`。配套 `web/src/svg-assets.test.ts`：用真 XML 解析器
+  （`DOMParser` 的 `image/svg+xml` 严格模式）解析 `assets/*.svg` 与 `index.html`
+  的两个 data-URI 图标，并断言注释里没有 `--`（解析器只说「not well-formed」，
+  不指出元凶）。回归验证：把旧版 hero.svg 放回去，三条断言立刻变红。
+
+### Changed
+
+- **管理台侧栏收窄到 152px，全局控件收回侧栏尾部**：收起/展开的全局控件
+  （主题 · 产品引导 · 侧栏收放）从主区右上角那条独立工具栏搬回侧栏尾部，
+  `mt-auto` 贴底竖排。旧实现的那一行只为三个 44px 图标而存在（白占 52px 高），
+  而「侧栏」开关离开被它控制的东西跑到主区，视觉上找不到归属。三个控件统一成
+  `SidebarControl`：展开态是整行「图标 + 文字」（127×44，控件自己带名字），
+  收起态退回 44px 图标 + tooltip；移动抽屉底部同样竖排展开态。
+  展开宽度 208px → 152px，按内容量出来（导航项 116px、品牌行 110.3px，
+  两侧 `px-3` 后内容区 128px）；配套把 `BrandMark` 的 responsive 分支去掉，
+  全局用 `truncate` 而非 `nowrap`。
+
+### Added
+
+- **README 按「可验证的记忆治理」重写定位与证据**（ADR-0025）：开头从「解决什么」
+  入手（这条谁能看 / 是不是真的没了 / 这条从哪来 / 答案是不是变差了），新增
+  「别处不容易拿到的能力」一节，补准入层写读字段表、按身份过滤召回的 curl 示例、
+  擦除证明的真实响应样例与「诚实到什么程度、还缺什么」；运维段补四个默认关闭的
+  开关，API 表补 `requester` / `access_grant` / `erase_proof`。中文版同步。
+
 ## [0.1.8] - 2026-12-17
 
 ### Fixed
