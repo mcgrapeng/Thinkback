@@ -140,13 +140,25 @@ navy 上，用第三套（最弱 3.19:1、跨度 3.74:1）。
 | `layout.tsx` BrandMark | 24 | 有 | 有 | 0.95 | 1.0 / 1.3 |
 | `web/index.html` favicon | 32 | 有 | **无** | 1.7 | 1.23 / 1.6 |
 | `web/index.html` apple-touch-icon | 180 | 有 | 有 | 6.59 | 6.94 / 9.02 |
-| `assets/hero-light.svg` / `hero-dark.svg` | 1200×300 | 有 | 有 | 按渲染尺寸算 | 同上比例 |
+| `assets/hero.svg` | 1200×300 | 有 | 有 | 按渲染尺寸算 | 同上比例 |
 | `assets/social-preview.svg` | 1280×640 | 有 | 有 | 按渲染尺寸算 | 同上比例 |
 
-**hero 拆成明暗两套**（`hero-light.svg` / `hero-dark.svg`），README 用 `<picture>` +
-`prefers-color-scheme` 切换。GitHub 支持 `<picture>`，与 microsoft/FreeHand 的
-明暗双资源做法一致。字标用 Caveat Brush 轮廓路径（不是 `<text>`），这样不依赖
-读者机器上是否装了字体。
+**hero 自带深底卡片，不靠 `<picture>` 切主题。** 事故：先做了一版透明底 hero，
+配 `<picture>` + `prefers-color-scheme` 切明暗两套。GitHub 把 README 的
+`<picture>` 渲染成 `<themed-picture>`，靠 JS 异步切主题 —— 首屏那段 JS 还没
+生效时渲染的是亮色版，而亮色版的字标是深色（`#101828`），落在 GitHub 的暗色
+页面上几乎完全隐形（用户报障截图）。
+
+现在的做法是 hero 自带深底圆角卡片（`#0C1222` → `#162032` 渐变），字标恒为
+浅色。**与 GitHub 主题彻底解耦，一份资源在明暗页面上都清晰。** 参考
+microsoft/FreeHand 的 `readme-header-light.svg` —— 它里面也有同样的深底矩形。
+
+字标用 Caveat Brush 轮廓路径（不是 `<text>`），这样不依赖读者机器上是否装了字体。
+
+**hero 的版式按真实墨迹包围盒算，不靠 font metrics 猜。** 字形的墨迹顶/底要
+从轮廓路径坐标里解析出来（`ink_box()`）：副标基线是 `base + wy1 + sub_gap - ay0`，
+其中 `wy1` 是相对基线的墨迹底（不是高度）。用高度算会让副标整体掉到卡片底部 ——
+早期版本就是这么翻车的，肉眼很难看出是哪个系数错了。
 
 **渐变 id 必须在文档内唯一。** `BrandMark` 同时存在三处（移动顶栏 / 桌面侧栏 / 移动
 抽屉），写死 id 会让三处互相引用同一个 `<linearGradient>`，其中一处被卸载时另两处
