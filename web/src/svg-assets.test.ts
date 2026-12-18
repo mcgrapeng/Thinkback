@@ -29,9 +29,8 @@ function xmlError(svg: string): string | null {
 describe("静态 SVG 资源通过严格 XML 解析", () => {
   const svgFiles = readdirSync(ASSETS_DIR).filter((f) => f.endsWith(".svg"));
 
-  it("assets/ 下至少有 hero 明暗两套 + social-preview（防止 glob 失效变成空跑）", () => {
-    expect(svgFiles).toContain("hero-light.svg");
-    expect(svgFiles).toContain("hero-dark.svg");
+  it("assets/ 下至少有 hero / social-preview 两份（防止 glob 失效变成空跑）", () => {
+    expect(svgFiles).toContain("hero.svg");
     expect(svgFiles).toContain("social-preview.svg");
   });
 
@@ -58,13 +57,23 @@ describe("静态 SVG 资源通过严格 XML 解析", () => {
     }
   });
 
-  it("README 首屏 logo 走 <picture> 明暗切换，两套资源都在", () => {
+  it("README 首屏 hero 自带深底，不靠 <picture> 切主题（否则暗色页面上字标隐形）", () => {
+    // 事故：hero 做成透明底 + <picture> 明暗切换。GitHub 把 <picture> 渲染成
+    // <themed-picture>，靠 JS 异步切 prefers-color-scheme —— 首屏那段 JS 还没
+    // 生效时渲染的是亮色版，深色字标落在暗色页面上几乎隐形（用户报障截图）。
+    // 现在的做法是 hero 自带深底卡片，与 GitHub 主题解耦，一份资源通吃明暗。
     for (const readme of ["README.md", "README.zh-CN.md"]) {
       const text = readFileSync(path.join(REPO_ROOT, readme), "utf8");
-      expect(text, `${readme} 的首屏 logo 应该有 <picture>`).toContain("<picture>");
-      expect(text, `${readme} 应引用明色 hero`).toContain("assets/hero-light.svg");
-      expect(text, `${readme} 应引用暗色 hero`).toContain("assets/hero-dark.svg");
+      // 只看首屏那一处：README 里的 <picture> 还有社交预览图的用法，与 hero 无关
+      const heroBlock = text.slice(0, text.indexOf("</p>"));
+      expect(heroBlock, `${readme} 的首屏 hero 不应该用 <picture> 切主题`).not.toContain(
+        "<picture>",
+      );
+      expect(heroBlock, `${readme} 应引用 assets/hero.svg`).toContain("assets/hero.svg");
     }
+    // hero 自身必须带底色，否则放暗色页面上还是隐形
+    const hero = readFileSync(path.join(ASSETS_DIR, "hero.svg"), "utf8");
+    expect(hero, "assets/hero.svg 必须自带底色矩形").toMatch(/<rect[^>]*fill=/);
   });
 
   it("index.html 的两个 data:image/svg+xml 图标良构", () => {
