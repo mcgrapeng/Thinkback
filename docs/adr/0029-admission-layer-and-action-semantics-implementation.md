@@ -58,7 +58,7 @@ domain/admission.py
 | action | 判定 |
 | --- | --- |
 | `answer` | 有可见内容 |
-| `answer_redacted` | （预留：部分访问权，由调用方决定是否使用） |
+| `answer_redacted` | 有可见内容，但其中至少一条标了 `acl_redact`（部分访问权：正文照给，明细受限，见修订五与修订十一） |
 | `refuse` | 没有可见内容，**但有被挡的** —— 我知道，但你不能看 |
 | `no_memory` | 没有可见内容，**也没有被挡的** —— 我没记住 |
 
