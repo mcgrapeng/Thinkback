@@ -4,14 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!--
-      图标是折叠色带三角：一条连续色带绕三角一圈，边向外弓、转角圆角，色调沿路径
-      从浅到深流动；起点与终点都落在右边那条边上，那里带宽收到 42%、色调翻回最浅
-      一档 —— 这一翻就是丝带翻面。5 个色标同色相 220、饱和 64%，与 web/src/index.css
-      细线折线三角 + 镂空内核，与 layout.tsx 的 BrandMark 同源。
+      图标是细线折线三角 + 镂空内核，与 layout.tsx 的 BrandMark 同源。
       折点精确插值（非样条），miter 尖角；折线从节点边缘起笔，不穿过镂空节点。
       favicon 用**无内核 + 加粗线宽**版本：内核在 16px 会填成一团，三角读不出来。
-      改色或改形态时五处要同步：这里两个图标、assets/hero-light.svg、
-      assets/hero-dark.svg、assets/social-preview.svg、web/src/components/layout.tsx。
+      改色或改形态时四处要同步：这里两个图标、assets/hero.svg、
+      assets/social-preview.svg、web/src/components/layout.tsx。
     -->
     <link
       rel="icon"
