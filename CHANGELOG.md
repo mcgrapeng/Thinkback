@@ -5,7 +5,7 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.10] - 2026-12-18
 
 ### Changed
 
@@ -25,9 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     会填成一团，三角读不出来，实测四档对比只有这一档在 16px 下最清楚。
   - `assets/hero.svg` 拆成 `hero-light.svg` / `hero-dark.svg` 两份，README 用
     `<picture>` + `prefers-color-scheme` 切换（GitHub 支持 `<picture>`）。
+    随后又合回单张自带深底卡片的 `assets/hero.svg`（4b7e5be）：GitHub 把 README
+    的 `<picture>` 渲染成 `<themed-picture>`，靠 JS 异步切 `prefers-color-scheme`，
+    而首屏那段 JS 还没生效时渲染的是亮色版 —— 亮色版的深色字标落在 GitHub 暗色
+    页面上几乎完全隐形（用户报障截图）。改成 hero 自带深底卡片，与 GitHub 主题
+    彻底解耦，一份资源在明暗页面上都清晰。
   - 字标用 Caveat Brush 轮廓路径而非 `<text>`，不依赖读者机器上的字体。
   - `web/index.html` 两个 data URI 图标同步更新：favicon 4.3KB → 1.7KB，
     apple-touch-icon 23.5KB → 2.4KB。
+  - `web/index.html` 的图标注释修成当前 logo 形态（086165e）—— 之前是两段拼
+    在一起的残骸：前半段还是旧丝带版的描述（"带宽 42%、丝带翻面"），后半段
+    指向已删除的 `hero-light.svg` / `hero-dark.svg`。注释比代码更容易骗人。
   - `DESIGN.md` 的 logo 参数表整段重写。
 
 ## [0.1.9] - 2026-12-18
