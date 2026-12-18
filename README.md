@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — memory service for AI conversations" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img src="assets/hero-light.svg" alt="Thinkback — memory service for AI conversations" width="100%">
+</picture>
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
