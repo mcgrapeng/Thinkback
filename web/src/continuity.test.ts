@@ -224,8 +224,23 @@ describe("C6 onboarding 重新打开不再是死代码", () => {
   });
 
   it("侧栏有触发按钮", () => {
+    // 引导 / 主题 / 侧栏收放三个控件现在都在侧栏尾部（SidebarControl），
+    // 展开态文字就是可访问名，不再用 aria-label；收起态由 tooltip 提供名字。
     expect(LAYOUT).toContain("openOnboarding");
-    expect(LAYOUT).toMatch(/aria-label="重新打开产品引导"/);
+    expect(LAYOUT).toMatch(/label="产品引导"/);
+  });
+
+  it("侧栏收放开关在侧栏自己身上，不在主区顶栏", () => {
+    // 旧实现：开关跟引导 / 主题并排挂在主区右上角一条独立工具栏里 ——
+    // 那一行只为图标而存在，开关也离开了被它控制的东西。
+    const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(nav).not.toBe("");
+    expect(nav).toContain("toggleSidebar");
+    // aria-expanded 在抽出的小组件里（三个控件共用同一套属性映射）。
+    expect(LAYOUT).toMatch(/aria-expanded=\{expanded\}/);
+    expect(LAYOUT).toMatch(/expanded=\{!collapsed\}/);
+    // 不得再有主区工具栏（hidden ... md:flex 的 justify-end 行）。
+    expect(LAYOUT).not.toMatch(/justify-end gap-1[^"]*md:flex/);
   });
 
   it("重新打开时回到第 1 步", () => {

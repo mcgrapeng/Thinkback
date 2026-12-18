@@ -386,15 +386,29 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 
 ## 5. Layout Principles
 
-- 骨架：桌面 `sticky` 侧栏 **默认收起 64px（图标栏）/ 展开 208px** + 主区
+- 骨架：桌面 `sticky` 侧栏 **默认收起 64px（图标栏）/ 展开 152px** + 主区
   `max-w-[1400px]`；移动端 sticky 顶栏 57px + Sheet 抽屉。视口高度一律用 `100dvh`，
   **不用 `h-screen` / `min-h-screen`**（iOS Safari 地址栏伸缩时 vh 不变，侧栏底部
   控件被推出屏幕）。
+- **展开宽度按内容量出来，不拍脑袋。** 导航项要 `pl-2`(8) + 图标(16) + `gap-2.5`(10) +
+  最宽标签「记忆浏览器」(70) + `pr-3`(12) = 116px；品牌行要 logo(28) + gap(10) +
+  Caveat Brush 的「Thinkback」(72.3) = 110.3px。两侧 `px-3` 后 152px 的内容区是
+  128px，两者都装得下；208px 里多出的 59px 是死区。
 - **侧栏默认收起**，选择记进 `localStorage.thinkback-sidebar-collapsed`。固定 256px
   宽时 7 个导航项只占到 y=530，下面整片是死的（实测）；收起后主区左边距从 256px
   回到 88px。收起态：只渲染图标 + `aria-label` + hover tooltip，品牌名与分组标题
-  隐藏，链接仍 47×44px（≥44px 触达）。展开态 208px 时品牌名要 `whitespace-nowrap`
-  （不加会折成「Thinkback · 治理」+「台」两行，实测）。
+  隐藏，链接仍 47×44px（≥44px 触达）。展开态品牌名用 `truncate` 而非 `nowrap`：
+  字体加载失败回退到 Fraunces 时同一个词宽 100.9px（Caveat Brush 是 72.3px），
+  `nowrap` 会把字标顶出侧栏。
+- **侧栏尾部是全局控件区。** 主题 / 产品引导 / 侧栏收放三个控件竖排在侧栏尾部的
+  `mt-auto` 块里（上方一条细分隔线，与导航分开）。展开态是一整行「图标 + 文字」
+  （`w-full`，127px 宽 44px 高，文字就是可访问名）；收起态退回 44px 图标 +
+  tooltip。移动抽屉里也竖排展开态，与抽屉里的导航一致。
+  旧实现把这三个 44px 图标横排在主区右上角的一条独立工具栏里 —— 那一行只为图标
+  而存在（52px 高），而「侧栏」开关离开被它控制的东西跑到主区，视觉上找不到归属；
+  更早之前横排在侧栏尾部时它们要 132px，侧栏收到 152px 后装不下，且
+  `justify-between` 把三个图标拉开 21px，在一片空白底下显得突兀。
+  不做 `sticky` 后桌面仍然没有吸顶栏，`memories.tsx` 的 `md:scroll-mt-6` 不用改。
 - **激活态不叠底色**：`bg-background-muted` 是 hover 的底色，叠上后「当前页」与
   「鼠标悬停」长得一样。激活只留左边 3px 指示条 + 字重/前景色，且不改 padding
   （旧实现 `pl-4`→`pl-3` 实测文字跳 4px）。

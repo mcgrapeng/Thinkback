@@ -81,7 +81,7 @@ const SIDEBAR_KEY = "thinkback-sidebar-collapsed";
 /** 侧栏收放状态，默认收起。
  *
  * 固定 256px 宽时 7 个导航项只占到 y=530，下面整片是死的（实测）——运维台需要的是
- * 导航，不是常驻的 256px 装饰。收起成 64px 图标栏（图标 + tooltip），展开 208px。
+ * 导航，不是常驻的 256px 装饰。收起成 64px 图标栏（图标 + tooltip），展开 152px。
  * 选择记进 localStorage。 */
 function useSidebarCollapsed() {
   const [collapsed, setCollapsed] = useState(() =>
@@ -122,7 +122,7 @@ const RIBBON_RUNS = [
 const CONVERGENCE_RING =
   "M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z";
 
-function BrandMark({ collapsed = false, responsive = false }: { collapsed?: boolean; responsive?: boolean }) {
+function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
   // 渐变 id 必须在文档内唯一：BrandMark 同时存在三处（移动顶栏 / 桌面侧栏 / 移动抽屉），
   // 写死 id 会让三处互相引用同一个 <linearGradient>，其中一处被卸载时另两处的填充
   // 会一起失效。useId 的返回值含冒号（`:r1:`），去掉才能安全拼进 url(#…)。
@@ -161,22 +161,17 @@ function BrandMark({ collapsed = false, responsive = false }: { collapsed?: bool
         <path d={CONVERGENCE_RING} fillRule="evenodd" className="fill-brand-band" />
       </svg>
       {/* 收起时只留 logo 图形（图标栏 64px 装不下字标）。
-          展开 208px 时也要 nowrap：实测不加会折成两行。
-
-          移动顶栏用 responsive 模式（truncate）：全局 nowrap 在 200% 根字号下
-          会把整个页面撑出横向滚动条（实测 390px 视口 + 32px 根字号 →
-          scrollWidth 467px，7 页全部溢出；根因就是这一行）。
           字标现在只有一个词、没有嵌套 <span>，truncate 直接落在 <p> 上即可
-          （旧实现两个子元素时才需要 flex + 各自 truncate）。 */}
+          （旧实现两个子元素时才需要 flex + 各自 truncate）。
+
+          全局用 truncate 而非 nowrap：移动顶栏在 200% 根字号下靠它不把页面撑出
+          横向滚动条（实测 390px 视口 + 32px 根字号 → scrollWidth 467px，7 页全部
+          溢出；根因就是当时那条全局 nowrap）。桌面侧栏收窄到 152px 后字标可用
+          112px，装 Caveat Brush 的 72.3px 刚好；但字体加载失败回退到 Fraunces
+          时同一个词宽 100.9px，nowrap 会把字标顶出侧栏。 */}
       {collapsed ? null : (
         <p
-          className={cn(
-            // 字标专用：手写体（仅 latin 子集）+ 品牌墨色。
-            // 手写体只有 400 一个字重，再叠 font-semibold 会被合成伪粗体（笔画糊成一片），
-            // 所以这里**不声明字重**；负字距也不给 —— 手写体的字距是字形自带的。
-            "font-display text-xl leading-none text-brand-ink",
-            responsive ? "min-w-0 truncate" : "whitespace-nowrap",
-          )}
+          className="font-display min-w-0 truncate text-xl leading-none text-brand-ink"
         >
           Thinkback
         </p>
@@ -241,18 +236,79 @@ function NavLink({
   );
 }
 
-function ThemeButton({ dark, toggle }: { dark: boolean; toggle: () => void }) {
-  return (
+/** 全局控件（主题 / 产品引导 / 侧栏收放）。长在侧栏尾部，不占主区的一行。
+ *
+ * 旧实现把这三个 44px 图标按钮放在主区右上角的一条独立工具栏里 —— 那一行只为
+ * 它们而存在（占掉 52px 高），而「侧栏」开关离开被它控制的东西跑到了主区，视觉上
+ * 找不到归属。现在收回侧栏尾部竖直排列：展开态是整行「图标 + 文字」（控件自己有
+ * 名字，不靠 tooltip 猜），收起态退回 44px 图标 + tooltip，与导航项同一套语言。
+ *
+ * 展开态文字限 4 字以内：152px 侧栏的内容区只有 128px，4 字 + 图标 + 间距 = 98px。 */
+function SidebarControl({
+  icon: Icon,
+  label,
+  collapsed,
+  onClick,
+  pressed,
+  expanded,
+}: {
+  icon: typeof Sun;
+  label: string;
+  collapsed: boolean;
+  onClick: () => void;
+  /** 开关型控件（主题）的按下态。 */
+  pressed?: boolean;
+  /** 伸缩型控件（侧栏收放）的展开态。 */
+  expanded?: boolean;
+}) {
+  const button = (
     <Button
       variant="ghost"
-      size="icon"
-      className="size-11 text-foreground"
-      onClick={toggle}
-      aria-label={dark ? "切换到浅色模式" : "切换到深色模式"}
-      aria-pressed={dark}
+      size={collapsed ? "icon" : "default"}
+      className={cn(
+        "text-foreground-muted hover:text-foreground-intense",
+        // 展开态与 NavLink 同一套内边距，图标左缘才能与导航图标对齐。
+        collapsed ? "size-11" : "w-full justify-start gap-2.5 pl-2 pr-3",
+      )}
+      onClick={onClick}
+      // 展开态文字就是可访问名，不再叠 aria-label（与 NavLink 同一处理）。
+      aria-label={collapsed ? label : undefined}
+      aria-pressed={pressed}
+      aria-expanded={expanded}
     >
-      {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+      <Icon aria-hidden="true" />
+      {collapsed ? null : label}
     </Button>
+  );
+
+  // 收起态图标旁没有文字，用 tooltip 补上（TooltipProvider 在 main.tsx 根部）。
+  if (!collapsed) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function ThemeButton({
+  dark,
+  toggle,
+  collapsed = true,
+}: {
+  dark: boolean;
+  toggle: () => void;
+  /** 移动端只有图标位置，桌面侧栏展开时给文字。 */
+  collapsed?: boolean;
+}) {
+  return (
+    <SidebarControl
+      collapsed={collapsed}
+      icon={dark ? Sun : Moon}
+      label="主题"
+      pressed={dark}
+      onClick={toggle}
+    />
   );
 }
 
@@ -331,10 +387,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     // --sidebar-w：侧栏与底部选中条的宽度唯一真源。
-    // 收起 64px / 展开 208px，写在壳上（inline style）供两处共用。
+    // 收起 64px / 展开 152px，写在壳上（inline style）供两处共用。
     <div
       className="min-h-[100dvh] bg-background"
-      style={{ "--sidebar-w": collapsed ? "64px" : "208px" } as React.CSSProperties}
+      style={{ "--sidebar-w": collapsed ? "64px" : "152px" } as React.CSSProperties}
     >
       {/* 网络状态：离线时明确告知「数据是旧的」（旧实现完全无感知）。 */}
       <OfflineBanner />
@@ -373,7 +429,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               <Menu aria-hidden="true" />
             </Button>
-            <BrandMark responsive />
+            <BrandMark />
           </div>
           <ThemeButton dark={dark} toggle={toggle} />
         </header>
@@ -388,14 +444,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
           // 用 100dvh 而非 h-screen：iOS Safari 地址栏伸缩时 vh 不变，sticky 侧栏
           // 高度与实际可见高度不符，底部主题按钮被推出屏幕。
           //
-          // 宽度：收起 64px（图标栏）/ 展开 208px。固定 256px 时 7 个导航项只占到
+          // 宽度：收起 64px（图标栏）/ 展开 152px。固定 256px 时 7 个导航项只占到
           // y=530，下面整片是死的（实测）——窄屏下主区多回 192px。
+          // 152px 按内容量出来：导航项要 pl-2(8) + 图标(16) + gap(10) + 最宽标签
+          // 「记忆浏览器」(70) + pr-3(12) = 116px；字标行要 logo(28) + gap(10) +
+          // Caveat Brush 的「Thinkback」(72.3) = 110.3px。208px 里多出的是死区。
           // 宽度读 --sidebar-w（由 Layout 按 collapsed 状态写在壳上）：
           // 记忆页底部选中条读同一个变量，避免两处宽度各写一份而错位
           // （旧实现选中条写死 md:left-64=256px，侧栏却是 64/208px）。
           className={cn(
             "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto md:w-[var(--sidebar-w)]",
-            collapsed ? "px-2" : "px-4",
+            // 展开态 px-3（不是 px-4）：152px 扣掉两侧 24px 后内容区 128px，
+            // 导航项 116px 与字标行 110.3px 都装得下；px-4 会把内容区压到 120px，
+            // 而品牌行自带 px-2，再扣 16px 字标只剩 104px 就装不下了。
+            collapsed ? "px-2" : "px-3",
           )}
         >
           <div className={cn("pb-1 pt-1", collapsed ? "flex justify-center" : "px-2")}>
@@ -404,34 +466,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {navList(undefined, collapsed)}
           <div
             className={cn(
-              "mt-auto flex items-center px-2",
-              collapsed ? "flex-col gap-1" : "justify-between",
+              "mt-auto flex flex-col gap-1 border-t border-border pt-3",
+              collapsed && "items-center",
             )}
           >
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-11 text-foreground-muted"
+            <ThemeButton dark={dark} toggle={toggle} collapsed={collapsed} />
+            <SidebarControl
+              icon={HelpCircle}
+              label="产品引导"
+              collapsed={collapsed}
               onClick={openOnboarding}
-              aria-label="重新打开产品引导"
-            >
-              <HelpCircle aria-hidden="true" />
-            </Button>
-            <ThemeButton dark={dark} toggle={toggle} />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-11 text-foreground-muted"
+            />
+            <SidebarControl
+              icon={collapsed ? PanelLeftOpen : PanelLeftClose}
+              label={collapsed ? "展开侧栏" : "收起侧栏"}
+              collapsed={collapsed}
+              expanded={!collapsed}
               onClick={toggleSidebar}
-              aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
-              aria-expanded={!collapsed}
-            >
-              {collapsed ? (
-                <PanelLeftOpen aria-hidden="true" />
-              ) : (
-                <PanelLeftClose aria-hidden="true" />
-              )}
-            </Button>
+            />
           </div>
         </nav>
 
@@ -441,18 +493,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <SheetHeader className="border-b border-border pb-3">
               <SheetTitle className="sr-only">Thinkback 治理台</SheetTitle>
               <SheetDescription className="sr-only">主导航</SheetDescription>
-              <BrandMark responsive />
+              <BrandMark />
             </SheetHeader>
             <nav aria-label="移动导航" className="flex flex-col gap-4 overflow-y-auto p-3">
               {navList(() => setNavOpen(false))}
             </nav>
-            <div className="mt-auto border-t border-border px-3 py-2">
-              <ThemeButton dark={dark} toggle={toggle} />
+            <div className="mt-auto flex flex-col gap-1 border-t border-border px-3 py-2">
+              {/* 抽屉里的导航是展开态（带文字），底部控件也跟展开态一套，
+                  不再退回只有图标的形态（图标形态会额外弹 tooltip 气泡）。 */}
+              <ThemeButton dark={dark} toggle={toggle} collapsed={false} />
+              <SidebarControl
+                icon={HelpCircle}
+                label="产品引导"
+                collapsed={false}
+                onClick={openOnboarding}
+              />
             </div>
           </SheetContent>
         </Sheet>
 
-        <main id="main" tabIndex={-1} className="min-w-0 flex-1 mx-auto w-full max-w-[1400px] p-4 md:p-6 lg:p-8">
+        {/* 主区。全局控件（主题 / 引导 / 侧栏收放）都在侧栏尾部，这里不再开一条
+            工具栏 —— 那一行只为图标而存在，它跟着内容滚走，桌面仍然没有吸顶栏，
+            memories.tsx 的 md:scroll-mt-6 不用改。 */}
+        <main
+          id="main"
+          tabIndex={-1}
+          className="min-w-0 flex-1 mx-auto w-full max-w-[1400px] p-4 md:p-6 lg:p-8"
+        >
           {children}
         </main>
       </div>
