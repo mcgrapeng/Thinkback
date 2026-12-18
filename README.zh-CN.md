@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback —— 面向 AI 会话的自托管记忆服务" width="100%">
+<img src="assets/hero.svg" alt="Thinkback —— 面向 AI 会话的记忆服务" width="100%">
 
 <p>
   <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>
@@ -19,7 +19,7 @@
 
 [English](README.md) · **简体中文**
 
-**自托管的 AI 会话记忆服务。三层显式记忆，一套幂等 API。**
+**可被验证的记忆治理。** 三层显式记忆，召回前就先按身份过滤，擦除会告诉你原文还在哪，外加一个从不撒谎的 `degraded`。
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -80,9 +80,9 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 | | 章节 | 内容 |
 | --- | --- | --- |
-| **01** | [60 秒看懂 Thinkback](#01--60-秒看懂-thinkback) | 它是什么，你能得到什么 |
-| **02** | [它如何工作](#02--它如何工作) | L1 / L2 / L3、请求流程 |
-| **03** | [快速开始](#03--快速开始) | 跑起来、写入一轮、召回 |
+| **01** | [Thinkback 到底解决什么](#01--thinkback-到底解决什么) | 它解决的四个问题，以及别处拿不到的东西 |
+| **02** | [它如何工作](#02--它如何工作) | L1 / L2 / L3、请求流程、可插拔引擎端口 |
+| **03** | [快速开始](#03--快速开始) | 跑起来、写入一轮、召回、按身份过滤召回 |
 | **04** | [治理台](#04--治理台) | 7 个页面导览 |
 | **05** | [生产运维](#05--生产运维) | 性能、配置、目录结构 |
 | **06** | [许可证](#06--许可证) | Apache 2.0，可自由商用 |
@@ -90,37 +90,59 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 <img src="assets/rule.svg" alt="" width="100%">
 
-## 01 · 60 秒看懂 Thinkback
+## 01 · Thinkback 到底解决什么
 
 大多数 AI 应用在第一轮对话里表现良好，到第十轮就崩了：助手忘了用户偏好，忘了昨天的问题，忘了你花三轮才调通的工具调用。
 
-Thinkback 是让 AI 应用的记忆**可被验证**的那一层，做成一个你自己运行的服务。它把三种记忆放在显式且互相独立的层里，通过一套 HTTP / gRPC API 暴露。长期记忆引擎基于 [Mem0](https://github.com/mem0ai/mem0)，存储用 PostgreSQL 与 Milvus。
+接上一个记忆库能治好「忘」。但它同时带来四个新问题，普通记忆库答不上来 —— Thinkback 就是围着这四个问题建的。
 
-它不是「又一个记忆库」。它补的是记忆系统通常给不了你的东西：**一条事实从哪里来、哪一版策略生成了它、是否还在保留期内，以及擦除之后原文是否真的不在了。**
+<table>
+<tr>
+<th width="25%" align="left">问题</th>
+<th width="40%" align="left">普通记忆库的做法</th>
+<th width="35%" align="left">Thinkback 给出什么</th>
+</tr>
+<tr>
+<td><b>这条谁能看？</b></td>
+<td>返回最相似的几条。共享向量索引下，这意味着别人的私有事实可能落进你的上下文。</td>
+<td>一层<b>准入判定</b>，在检索<b>之前</b>过滤。响应还会告诉调用方该采取哪个动作：<code>answer</code> / <code>answer_redacted</code> / <code>refuse</code> / <code>no_memory</code>。</td>
+</tr>
+<tr>
+<td><b>真的删干净了吗？</b></td>
+<td>回一句「已删除」—— 而原文可能还在引擎历史、备份，或某行没人查过的向量里。</td>
+<td>一份<b>擦除证明</b>：按存储位置分列的带盐散列、每个位置的扫描结论（含「扫不了」），以及一份明确的 <code>residual_locations</code>。</td>
+</tr>
+<tr>
+<td><b>这条事实哪来的？</b></td>
+<td>给你一段字符串和一个相似度分数。</td>
+<td>反链到抽取它的那几轮对话，原文高亮对照 —— 外加写入时盖在记忆元数据里的策略版本。</td>
+</tr>
+<tr>
+<td><b>答案是不是变差了？</b></td>
+<td>向量库或 LLM 挂了就静默少返回几条。</td>
+<td><code>degraded=true</code> 与 <code>degradation_reasons</code>。半截答案绝不会被伪装成完整结果。</td>
+</tr>
+</table>
+
+### 别处很难同时拿到的部分
+
+| 能力 | 不一样在哪 |
+| --- | --- |
+| **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。 |
+| **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
+| **能交给第三方核验的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。 |
+| **四档擦除声明**（ADR-0001） | `unreachable` / `logical` / `physical` / `backup_expiry`。第四档的存在就是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。 |
+| **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` → 准入无法把条件压进查询，只能取回后裁剪；没有 `POINT_LOOKUP` → 写入回读校验直接跳过，而不是抛异常 |
+| **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台能看到是哪一层降级了。 |
+| **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-**三层互不打架**
-
-短期上下文、运行中的会话摘要、长期事实各归各层。不跨层写入，不会被意外覆盖。
-
-</td>
-<td width="50%" valign="top">
-
 **天生幂等**
 
 `journal_id` 与 `request_id` 指纹让每次写入都可安全重放。同一个 round 发两次，结果一致。
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**诚实的失败**
-
-LLM 或向量库不可用时，响应带上 `degraded=true` 与 `degradation_reasons`。不会把半截答案伪装成完整结果。
 
 </td>
 <td width="50%" valign="top">
@@ -153,13 +175,13 @@ Postgres + Milvus + Mem0 全部开源。K8s 原生，带存活与就绪探针和
 
 | 领域 | 你得到什么 |
 | --- | --- |
-| **记忆模型** | 三层结构（L1 / L2 / L3）与双时态有效性。取代一条事实时保留历史，而不是覆盖 |
+| **记忆模型** | 三层结构（L1 / L2 / L3）与双时态有效性（`valid_at` / `invalid_at`）。取代一条事实时保留历史，而不是覆盖 |
 | **生命周期** | 索引状态机 `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`，与后端存储状态解耦 |
-| **可靠性** | 任务状态机、乐观锁、重试预算、死信队列，冷启动时回收孤儿任务 |
+| **可靠性** | 任务状态机、乐观锁（`row_version`）、5 次重试预算、死信队列，冷启动时回收孤儿任务 |
 | **治理** | 作用域删除（`MEMORY` / `SESSION` / `ALL`）配合墓碑标记，外加完整审计 |
-| **接入** | 内网部署的 HTTP / gRPC 接口面：业务面免鉴权、按调用方限流、`Idempotency-Key` 幂等 |
-| **类型 profile** | `profiles/` 里按 namespace 定义准入、保留期与 TTL |
-| **运维** | K8s 清单、Helm chart、Alembic 迁移、Prometheus 指标、确定性测试套件 |
+| **类型 profile** | `profiles/` 按**记忆类型**定义来源角色、冲突策略、保留期、敏感级与带版本的抽取指令 —— 还能在运行时通过 `GET /v2/memory/types` 读到每个类型的策略 |
+| **接入** | HTTP、gRPC、MCP server（6 个工具）。按调用方限流（600 请求/分钟、突发 50）并有 IP 天花板兜底，`Idempotency-Key` 带 24 小时重放缓存 |
+| **运维** | K8s 清单、Alembic 迁移、Prometheus 指标、确定性测试套件 |
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -201,19 +223,38 @@ Postgres + Milvus + Mem0 全部开源。K8s 原生，带存活与就绪探针和
 
 ```
 POST /v2/memory/events
-  → 幂等校验（event_id 指纹）
+  → 幂等校验（event_id 指纹 / Idempotency-Key）
   → L1 写入 journal
   → L2 更新会话摘要
   → 投递 L3 抽取任务（异步）
   → 返回 task_id
 
 POST /v2/memory/recall
-  → 并行查询 L1 / L2 / L3
+  → 解析准入上下文（requester 身份）
+  → 带着准入条件查询 L1 / L2 / L3（条件压进查询里）
   → 合并、排序、去重
-  → 返回记忆 + degraded 状态
+  → 返回记忆 + suggested_action + filtered_out + degraded
 ```
 
 L3 抽取是异步的：写入返回 `status="accepted"`，轮询 `GET /v2/memory/tasks/{task_id}` 取终态。召回是同步的，LLM 与向量库都在这条路径上，所以延迟由你的端点决定。
+
+### 准入：在检索前过滤，不是检索后裁剪
+
+准入默认关闭 —— 存量数据没有受众标签，打开会看起来像「记忆全丢了」。用 `MEMORY_ADMISSION_ENABLED=true` 打开，写入时打可见性标签，召回时带上请求者身份：
+
+| 侧 | 字段 | 取值 |
+| --- | --- | --- |
+| 写入 | `access_grant.visibility` | `private` / `group` / `public` |
+| 写入 | `access_grant.owner_id` | `private` 的属主 |
+| 写入 | `access_grant.group_id` | `group` 的组标识 |
+| 写入 | `access_grant.redact` | `true` = 可见但明细受限 |
+| 召回 | `requester.requester_id` | 谁在问 |
+| 召回 | `requester.group_ids` | 他属于哪些组 |
+
+有两条硬约束保证准入不会 fail-open：
+
+- **没身份就拒绝**：准入开着时，不带 `requester` 的召回返回空 items、`suggested_action: refuse`、`degraded`，而且**不碰引擎**。
+- **没标签就挡住**：打标之前写入的记忆没有受众令牌，谁都看不到。同一会话内各轮的受众还会做**交集** —— 只要有一轮没打标，整份 L2 摘要就没打标。
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -268,11 +309,85 @@ curl -X POST http://localhost:7002/v2/memory/recall \
   }'
 ```
 
-响应里带 `degraded` 与 `degradation_reasons`：任一依赖不可用时你会知道是哪一层降级了。
+响应里带 `suggested_action`（`answer` / `answer_redacted` / `refuse` / `no_memory`）、`filtered_out`、`degraded` 与 `degradation_reasons`。动作只是建议：最终说什么由业务判断，只有调用方知道。
+
+### 按身份过滤召回
+
+写入时打可见性标签，召回时带请求者身份。打开 `MEMORY_ADMISSION_ENABLED=true` 之后，同一个查询对不同请求者返回不同答案。
+
+```bash
+curl -X POST http://localhost:7002/v2/memory/events \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_id": "req_002",
+    "user_id": "u_8421",
+    "session_id": "s_001",
+    "event": {
+      "event_id": "e_002",
+      "source": "chat_round",
+      "role": "user",
+      "payload": "我的值班轮换是每三周一次。",
+      "occurred_at": "2026-10-27T08:05:00Z"
+    },
+    "namespace": "thinkback",
+    "access_grant": { "visibility": "private", "owner_id": "u_8421" }
+  }'
+
+curl -X POST http://localhost:7002/v2/memory/recall \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_id": "u_8421",
+    "session_id": "s_001",
+    "query": "值班多久轮换一次？",
+    "requester": { "requester_id": "u_8421" },
+    "namespace": "thinkback"
+  }'
+```
+
+换成另一个 `requester_id` 再问，这条私有记忆就被挡住了：`items` 为空，`suggested_action` 是 `refuse`，`filtered_out` 是被挡掉的**非零条数** —— 只有条数，绝不含内容。
+
+### 读擦除证明
+
+`POST /v2/memory/erase` 完成后返回 `erase_tier` 与 `erase_proof`。下面是真实响应的形态（`MEMORY` 作用域、mem0 后端）：
+
+```json
+{
+  "erase_tier": {
+    "tier": "backup_expiry",
+    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "verified": true,
+    "engine_rows_purged": 3
+  },
+  "erase_proof": {
+    "content_digests": [
+      { "location": "vector_store", "digest": "<salt>:<hmac>" },
+      { "location": "l1_round", "digest": "<salt>:<hmac>" }
+    ],
+    "scans": [
+      { "location": "vector_store",                     "outcome": "not_found",     "residual_count": 0 },
+      { "location": "engine_history",                   "outcome": "not_found",     "residual_count": 0 },
+      { "location": "local_index",                      "outcome": "not_found",     "residual_count": 0 },
+      { "location": "backups",                          "outcome": "not_scannable", "residual_count": 0 },
+      { "location": "engine_messages_other_sessions",   "outcome": "not_scannable", "residual_count": 0 }
+    ],
+    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "tier": "backup_expiry"
+  }
+}
+```
+
+`tier` 说擦到哪一档；`residual_locations` 说原文还可能在哪。两者用同一套词汇，所以不会自相矛盾。
+
+**这份证明诚实在哪，以及还缺什么：**
+
+- 散列按位置加盐 —— 盐就在证明里，核对者能拿原文重算，而拿到证明的人无法反推原文。
+- 扫描结论有三态：`not_found` / `found` / `not_scannable`。(「没法看」是独立状态，绝不并进「不在了」—— 备份与其他会话的消息都被报成 `not_scannable`，而不是假定干净。)
+- `physical` 与 `logical` **声明了但不可达**：`residual_locations` 永远非空（备份不在服务控制范围内），所以一次彻底成功的擦除仍然落在 `backup_expiry`。可达性分析见[ADR 一致性评审](docs/research/adr-consistency-review.md)。
+- `verified_at` / `verified_method` 在 schema 里存在，但目前恒为空串；独立扫描器进程也还没有（ADR-0024 定义了它的形态）。
 
 ### 接入业务系统
 
-完整契约见 [docs/API.md](docs/API.md)。SDK 用法见 [docs/SDK.md](docs/SDK.md)，MCP 接入见 [docs/MCP.md](docs/MCP.md)。
+完整契约见 [docs/API.md](docs/API.md)。HTTP / gRPC 示例见 [docs/SDK.md](docs/SDK.md)，gRPC 契约见 [docs/GRPC.md](docs/GRPC.md)，MCP 接入见 [docs/MCP.md](docs/MCP.md)。
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -331,7 +446,19 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 </tr>
 </table>
 
-接入页列出当前 API 契约与错误码，作为对接参考。
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**接入**
+
+列出当前 API 契约与错误码，给对接 Thinkback 的团队当参考。
+
+</td>
+</tr>
+</table>
+
+七个页面分别是总览、记忆、任务、治理、审计、配置与接入。接入页是参考说明，不是操作面。
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -346,7 +473,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 | `POST /v2/memory/events` | 178 ms | 1000 ms |
 | `POST /v2/memory/recall` | 198 ms | 500 ms |
 
-数据来自 [生产就绪报告](docs/report/2026-10-28-thinkback-production-readiness.md)。L3 抽取异步执行，端到端延迟主要由你配置的 LLM 与 embedding 端点决定。
+L3 抽取异步执行，端到端延迟主要由你配置的 LLM 与 embedding 端点决定。
 
 <img src="assets/performance.svg" alt="延迟 p95 对比" width="100%">
 
@@ -354,14 +481,23 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 全部运行时配置来自环境变量。完整清单在 [`.env.example`](.env.example)，复制成 `.env` 再填值。配置与凭据怎么管、为什么变量名写错会静默失效，见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
+**默认关闭**、打开后行为会变的开关：
+
+| 变量 | 默认 | 打开后的效果 |
+| --- | --- | --- |
+| `MEMORY_ADMISSION_ENABLED` | `false` | 启用按身份判定的召回（ADR-0022）。需要写入时带 `access_grant`、召回时带 `requester` |
+| `TRUSTED_USER_HEADER` | 空 | 校验调用方自报的 `user_id` 与网关注入的头一致；头缺失或不一致返回 403 |
+| `MEMORY_RETENTION_ENABLED` | `false` | 时删除过了 `expires_at` + 7 天宽限期的记忆（需要调度器） |
+| `MEMORY_DECAY_ENABLED` | `false` | 抑制同时满足「超过 90 天」且「最近 60 天未被召回」的长尾记忆 |
+
 ### 目录结构
 
 ```
 src/thinkback/
 ├── api/           FastAPI 路由（业务面 /v2/memory，管理面 /admin/api）
-├── domain/        实体、枚举、记忆类型注册表
-├── infra/         配置、数据库、模型
-├── memory/        MemoryService、仓储、抽取
+├── domain/        实体、枚举、类型注册表、准入层、擦除证明、引擎端口
+├── infra/         配置、数据库、模型、milvus
+├── memory/        MemoryService、仓储、抽取、后端适配
 ├── mcp/           MCP server
 └── rpc/           gRPC 生成代码
 web/               React 19 治理台
@@ -400,33 +536,40 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/v2/memory/events` | 写入一条原始事件（`event_id` 即幂等锚点） |
-| POST | `/v2/memory/recall` | 召回 L1 / L2 / L3 记忆，返回降级状态 |
+| POST | `/v2/memory/events` | 写入一条原始事件（`event_id` 即幂等锚点；可带 `access_grant`） |
+| POST | `/v2/memory/recall` | 召回 L1 / L2 / L3 记忆（可带 `requester`），返回动作语义与降级状态 |
 | POST | `/v2/memory/update` | 编辑单条 ACTIVE 长期记忆 |
 | POST | `/v2/memory/delete` | 按单条 / 会话 / 用户全局删除 |
 | POST | `/v2/memory/suppress` | 逻辑下架，不再进入召回 |
-| POST | `/v2/memory/erase` | 物理擦除 L1 / L2 / L3 与后端向量 |
+| POST | `/v2/memory/erase` | 物理擦除 L1 / L2 / L3 与后端向量，返回 `erase_tier` + `erase_proof` |
 | GET | `/v2/memory/types` | 列出已注册的记忆类型与策略 |
 | GET | `/v2/memory/items` | 列出长期记忆（`user_id` 必填） |
 | GET | `/v2/memory/items/{memory_id}` | 单条长期记忆详情 |
 | GET | `/v2/memory/tasks/{task_id}` | 查询后台任务终态 |
 | GET | `/v2/memory/l3/background-status` | L3 后台写队列状态 |
 
-管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。
+管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。健康检查：`/health/live`、`/health/ready`、`/health/metrics`。
 
 ### 常见问题
 
 <details>
 <summary><b>为什么不直接使用 Mem0？</b></summary>
 
-Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双时态有效性、作用域删除与墓碑、任务状态机、审计留痕和治理台。
+Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双时态有效性、作用域删除与墓碑、任务状态机、审计留痕、准入层、擦除证明和治理台。
 
 </details>
 
 <details>
 <summary><b>为什么内网部署不做鉴权？</b></summary>
 
-信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。
+信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。需要在内网里做「按身份隔离」时，打开 `MEMORY_ADMISSION_ENABLED` 并传 `requester` —— 那是另一个问题，不是给调用方做鉴权。
+
+</details>
+
+<details>
+<summary><b><code>refuse</code> 与 <code>no_memory</code> 有什么区别？</b></summary>
+
+`refuse` 是记忆存在、但请求者无权访问。`no_memory` 是没有相关记忆。两者必须分开：真相是「我知道但你不能看」却答「我没有相关记忆」，是用户无法察觉的谎。拒绝时不得复述受保护内容 —— 见 [docs/API.md](docs/API.md)。
 
 </details>
 
@@ -447,7 +590,14 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 <details>
 <summary><b>限流怎么算？</b></summary>
 
-业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带 `Retry-After` 头。
+业务面按调用方分桶 —— 这次请求为谁而写（`namespace` + `user_id`）—— 600 请求/分钟、突发 50，背后还有一层对端 IP 天花板兜底，所以换分桶键绕过不去。超限返回 429（TB-1007）并带 `Retry-After` 头。
+
+</details>
+
+<details>
+<summary><b>Thinkback 符合 GDPR / PIPL 吗？</b></summary>
+
+不符合 —— 而且它不这么宣称。法规要求的是「删除」或「停止处理」，没有一条要求「第三方可复核的擦除证明」。Thinkback 实现了带四档声明的擦除，并能告诉你哪些存储位置仍可能留有原文。「停止处理、只保留存储」那一档记在 [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md)，但**尚未实现** —— 不要依赖它。
 
 </details>
 
@@ -455,10 +605,11 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/API.md](docs/API.md) | 接口契约、错误码、幂等语义 |
+| [docs/API.md](docs/API.md) | 接口契约、错误码、幂等语义、准入与动作语义 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 三层设计、状态机、仓储 |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | 环境变量清单与凭据管理 |
-| [docs/SDK.md](docs/SDK.md) | SDK 用法 |
+| [docs/SDK.md](docs/SDK.md) | HTTP / gRPC 客户端示例 |
+| [docs/GRPC.md](docs/GRPC.md) | gRPC 契约 |
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |

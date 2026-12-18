@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — self-hosted memory service for AI conversations" width="100%">
+<img src="assets/hero.svg" alt="Thinkback — memory service for AI conversations" width="100%">
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
@@ -19,7 +19,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Self-hosted memory for AI conversations. Three explicit layers, one idempotent API.**
+**Memory governance you can actually verify.** Three explicit layers, access control that
+filters before retrieval, an erase that tells you where the text still is, and one honest
+`degraded` flag.
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -82,9 +84,9 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 | | Section | What it covers |
 | --- | --- | --- |
-| **01** | [Thinkback in 60 seconds](#01--thinkback-in-60-seconds) | What it is, what you get |
-| **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow |
-| **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall |
+| **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | The four problems it solves, and the parts nobody else ships |
+| **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow, the pluggable engine port |
+| **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall, then gate recall by identity |
 | **04** | [Admin console](#04--admin-console) | Seven pages |
 | **05** | [Operating it](#05--operating-it) | Performance, config, layout |
 | **06** | [License](#06--license) | Apache 2.0, commercial use permitted |
@@ -92,37 +94,71 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 <img src="assets/rule.svg" alt="" width="100%">
 
-## 01 · Thinkback in 60 seconds
+## 01 · What Thinkback actually does
 
-Most AI applications do well in the first conversation and fall apart by the tenth: the assistant forgets a stated preference, forgets yesterday's problem, forgets the tool call you spent three rounds getting right.
+Most AI applications do well in the first conversation and fall apart by the tenth: the
+assistant forgets a stated preference, forgets yesterday's problem, forgets the tool call
+you spent three rounds getting right.
 
-Thinkback is the layer that makes an AI application's memory **verifiable**. It keeps three kinds of memory in explicit, independent layers and exposes them over one HTTP / gRPC API. The long-term engine is [Mem0](https://github.com/mem0ai/mem0); storage is PostgreSQL and Milvus.
+Adding a memory store fixes the forgetting. It creates four new problems that a plain
+memory store does not answer — and those four are what Thinkback is built around.
 
-It is not "another memory store." What it adds is the part memory systems usually cannot show you: **where a fact came from, which version of your policy produced it, whether it is still within its retention window, and whether the text is really gone after an erase.**
+<table>
+<tr>
+<th width="25%" align="left">Problem</th>
+<th width="40%" align="left">What a plain memory store does</th>
+<th width="35%" align="left">What Thinkback returns</th>
+</tr>
+<tr>
+<td><b>Who may see this?</b></td>
+<td>Returns whatever is most similar. In a shared vector index that means another
+user's private fact can land in your prompt.</td>
+<td>An <b>admission layer</b> that filters <b>before</b> retrieval. The response says
+which action the caller should take: <code>answer</code> / <code>answer_redacted</code> /
+<code>refuse</code> / <code>no_memory</code>.</td>
+</tr>
+<tr>
+<td><b>Is it really gone?</b></td>
+<td>Answers "deleted" — while the original text may still sit in engine history, a
+backup, or a vector row nobody checked.</td>
+<td>An <b>erase proof</b>: per-location salted digests, per-location scan verdicts
+(including "could not scan"), and an explicit list of
+<code>residual_locations</code>.</td>
+</tr>
+<tr>
+<td><b>Where did this fact come from?</b></td>
+<td>Gives you a string and a similarity score.</td>
+<td>A back-link to the conversation rounds it was extracted from, highlighted against
+the original journal text — plus a policy version stamped into the memory metadata at
+write time.</td>
+</tr>
+<tr>
+<td><b>Did the answer get worse?</b></td>
+<td>Silently returns fewer results when the vector store or LLM is down.</td>
+<td><code>degraded=true</code> and <code>degradation_reasons</code>. A partial answer is
+never dressed up as a complete one.</td>
+</tr>
+</table>
+
+### The parts that are hard to find elsewhere
+
+| Capability | What makes it different |
+| --- | --- |
+| **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". |
+| **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
+| **Erase proof you can hand to a third party** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". |
+| **Four declared erase tiers** (ADR-0001) | `unreachable` / `logical` / `physical` / `backup_expiry`. The fourth tier exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. Two of the four are currently reachable in practice (`backup_expiry` and `unreachable`); the reachability gap is written up in [the ADR consistency review](docs/research/adr-consistency-review.md), not hidden. |
+| **A pluggable engine port with declared capabilities** (ADR-0016) | The engine is a port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Missing a capability downgrades honestly and visibly: with no `RETRIEVE_FILTERS_BEFORE_TOPK`, admission cannot narrow the query and has to trim after retrieval; with no `POINT_LOOKUP`, write verification is skipped rather than crashing |
+| **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console surfaces which layer degraded. |
+| **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-**Three layers that never collide**
-
-Short-term context, the running session summary, and durable facts each belong to one layer. No cross-layer writes, no accidental overwrites.
-
-</td>
-<td width="50%" valign="top">
-
 **Idempotent by construction**
 
 `journal_id` and `request_id` fingerprints make every write safe to replay. Send the same round twice, get the same result.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**Honest failure**
-
-When the LLM or the vector store is unavailable, the response carries `degraded=true` and `degradation_reasons`. A partial answer is never dressed up as a complete one.
 
 </td>
 <td width="50%" valign="top">
@@ -155,13 +191,13 @@ Postgres, Milvus and Mem0 are all open source. Kubernetes-native, with liveness 
 
 | Area | What you get |
 | --- | --- |
-| **Memory model** | Three layers (L1 / L2 / L3) with bi-temporal validity. Superseding a fact keeps its history |
+| **Memory model** | Three layers (L1 / L2 / L3) with bi-temporal validity (`valid_at` / `invalid_at`). Superseding a fact keeps its history |
 | **Lifecycle** | Index state machine `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`, decoupled from backend storage state |
-| **Reliability** | Task state machine, optimistic locking, retry budget, dead-letter queue, orphan reclamation on cold start |
+| **Reliability** | Task state machine, optimistic locking (`row_version`), 5-attempt retry budget, dead-letter queue, orphan task reclamation on cold start |
 | **Governance** | Scoped delete (`MEMORY` / `SESSION` / `ALL`) with tombstones, plus full audit trail |
-| **Integration** | Internal-network HTTP / gRPC surface: no caller auth on the business plane, per-caller rate limiting, `Idempotency-Key` idempotency |
-| **Type profiles** | `profiles/` defines admission, retention and TTL per namespace |
-| **Operations** | K8s manifests, Helm chart, Alembic migrations, Prometheus metrics, deterministic test suite |
+| **Type profiles** | `profiles/` defines source roles, conflict policy, retention, classification and a versioned extraction prompt *per memory type* — and reports each type's policy at runtime over `GET /v2/memory/types` |
+| **Integration** | HTTP, gRPC and an MCP server (6 tools). Rate limiting per caller (600 req/min, burst 50) with an IP ceiling behind it, `Idempotency-Key` with a 24h replay cache |
+| **Operations** | K8s manifests, Alembic migrations, Prometheus metrics, deterministic test suite |
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -195,7 +231,8 @@ Persistent facts and preferences extracted from conversation. Written to the vec
 </tr>
 </table>
 
-Writes flow downward: L1 lands, then L2 updates, then L3 extraction is queued. Deletes propagate the same way and leave tombstones, so an erased round cannot be rewritten.
+Writes flow downward: L1 lands, then L2 updates, then L3 extraction is queued. Deletes
+propagate the same way and leave tombstones, so an erased round cannot be rewritten.
 
 <img src="assets/architecture.svg" alt="Thinkback architecture" width="100%">
 
@@ -203,19 +240,46 @@ Writes flow downward: L1 lands, then L2 updates, then L3 extraction is queued. D
 
 ```
 POST /v2/memory/events
-  → idempotency check (event_id fingerprint)
+  → idempotency check (event_id fingerprint / Idempotency-Key)
   → L1 write to journal
   → L2 update session summary
   → queue L3 extraction task (async)
   → return task_id
 
 POST /v2/memory/recall
-  → query L1 / L2 / L3 in parallel
+  → resolve admission context (requester identity)
+  → L1 / L2 / L3 queried with the admission filter pushed into the query
   → merge, rank, deduplicate
-  → return memories + degraded status
+  → return memories + suggested_action + filtered_out + degraded
 ```
 
-L3 extraction is asynchronous: the write returns `status="accepted"` and you poll `GET /v2/memory/tasks/{task_id}` for the terminal state. Recall is synchronous, with the LLM and the vector store on that path, so its latency is set by your endpoints.
+L3 extraction is asynchronous: the write returns `status="accepted"` and you poll
+`GET /v2/memory/tasks/{task_id}` for the terminal state. Recall is synchronous, with the
+LLM and the vector store on that path, so its latency is set by your endpoints.
+
+### Admission: filtering before retrieval, not after
+
+Admission is off by default, because existing deployments have no audience labels and
+turning it on would look like every memory disappeared. Enable it with
+`MEMORY_ADMISSION_ENABLED=true`, then write a visibility label with each event and pass
+the requester at recall time:
+
+| Side | Field | Values |
+| --- | --- | --- |
+| Write | `access_grant.visibility` | `private` / `group` / `public` |
+| Write | `access_grant.owner_id` | owner for `private` |
+| Write | `access_grant.group_id` | group for `group` |
+| Write | `access_grant.redact` | `true` = visible but detail-limited |
+| Recall | `requester.requester_id` | who is asking |
+| Recall | `requester.group_ids` | groups they belong to |
+
+Two hard rules exist so admission cannot fail open:
+
+- **No identity ⇒ refusal.** With the layer on, a recall without `requester` returns
+  empty items, `suggested_action: refuse`, `degraded`, and never reaches the engine.
+- **No label ⇒ invisible.** Memories written before labelling carry no audience token and
+  are visible to nobody. Each round's audience is also narrowed across the L2 summary by
+  intersection — an unlabelled round in a session makes the whole summary unlabelled.
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -254,7 +318,8 @@ curl -X POST http://localhost:7002/v2/memory/events \
   }'
 ```
 
-`event_id` is the idempotency anchor and must be globally unique. In async mode the response is `status="accepted"`; poll the returned `task_id` for the terminal state.
+`event_id` is the idempotency anchor and must be globally unique. In async mode the
+response is `status="accepted"`; poll the returned `task_id` for the terminal state.
 
 ### Recall relevant memory
 
@@ -270,17 +335,109 @@ curl -X POST http://localhost:7002/v2/memory/recall \
   }'
 ```
 
-The response carries `degraded` and `degradation_reasons`: when any dependency is down, you learn which layer degraded.
+The response carries `suggested_action` (`answer` / `answer_redacted` / `refuse` /
+`no_memory`), `filtered_out`, `degraded` and `degradation_reasons`. The action is a
+recommendation: what to finally say is a business judgement only the caller can make.
+
+### Gate recall by identity
+
+Add a visibility label at write time, then pass the requester at recall time. With
+`MEMORY_ADMISSION_ENABLED=true`, the same query returns a different answer for a
+different requester.
+
+```bash
+curl -X POST http://localhost:7002/v2/memory/events \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_id": "req_002",
+    "user_id": "u_8421",
+    "session_id": "s_001",
+    "event": {
+      "event_id": "e_002",
+      "source": "chat_round",
+      "role": "user",
+      "payload": "My on-call rotation is every third week.",
+      "occurred_at": "2026-10-27T08:05:00Z"
+    },
+    "namespace": "thinkback",
+    "access_grant": { "visibility": "private", "owner_id": "u_8421" }
+  }'
+
+curl -X POST http://localhost:7002/v2/memory/recall \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_id": "u_8421",
+    "session_id": "s_001",
+    "query": "How often is the on-call rotation?",
+    "requester": { "requester_id": "u_8421" },
+    "namespace": "thinkback"
+  }'
+```
+
+Ask as a different `requester_id` and the private memory is filtered out: `items` is
+empty, `suggested_action` is `refuse`, and `filtered_out` is a non-zero count of what was
+blocked — a count, never the content.
+
+### Read the erase proof
+
+`POST /v2/memory/erase` returns `erase_tier` and `erase_proof` once the erase completes.
+The shape of a real response (MEMORY scope, mem0 backend):
+
+```json
+{
+  "erase_tier": {
+    "tier": "backup_expiry",
+    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "verified": true,
+    "engine_rows_purged": 3
+  },
+  "erase_proof": {
+    "content_digests": [
+      { "location": "vector_store", "digest": "<salt>:<hmac>" },
+      { "location": "l1_round", "digest": "<salt>:<hmac>" }
+    ],
+    "scans": [
+      { "location": "vector_store",                     "outcome": "not_found",     "residual_count": 0 },
+      { "location": "engine_history",                   "outcome": "not_found",     "residual_count": 0 },
+      { "location": "local_index",                      "outcome": "not_found",     "residual_count": 0 },
+      { "location": "backups",                          "outcome": "not_scannable", "residual_count": 0 },
+      { "location": "engine_messages_other_sessions",   "outcome": "not_scannable", "residual_count": 0 }
+    ],
+    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "tier": "backup_expiry"
+  }
+}
+```
+
+`tier` says how far the erase got; `residual_locations` says where the text may still be.
+Both come from the same vocabulary, so the two can never contradict each other.
+
+**What is honest about it, and what is still missing:**
+
+- Digests are salted per location — the salt is in the proof, so a verifier can recompute
+the digest against the original text without the proof leaking the text.
+- A scan verdict is `not_found` / `found` / `not_scannable`. "Could not look" is a distinct
+state, never folded into "not there" — backups and other sessions' messages are reported
+as `not_scannable` rather than assumed clean.
+- `physical` and `logical` are **declared but not reachable**: `residual_locations` is
+never empty (backups are outside the service's control), so a fully successful erase
+still lands at `backup_expiry`. See [the ADR consistency review](docs/research/adr-consistency-review.md)
+for the reachability analysis.
+- `verified_at` / `verified_method` exist in the schema but are currently always empty;
+there is no standalone scanner process yet (ADR-0024 defines it).
 
 ### Integrating a business system
 
-The full contract is in [docs/API.md](docs/API.md). SDK usage in [docs/SDK.md](docs/SDK.md), MCP integration in [docs/MCP.md](docs/MCP.md).
+The full contract is in [docs/API.md](docs/API.md). HTTP/gRPC examples in
+[docs/SDK.md](docs/SDK.md), the gRPC contract in [docs/GRPC.md](docs/GRPC.md), MCP
+integration in [docs/MCP.md](docs/MCP.md).
 
 <img src="assets/rule.svg" alt="" width="100%">
 
 ## 04 · Admin console
 
-Seven pages covering the full path from system health down to verifying a single memory. The [screenshot tour](#what-it-looks-like) shows the current interface.
+Seven pages covering the full path from system health down to verifying a single memory.
+The [screenshot tour](#what-it-looks-like) shows the current interface.
 
 <table>
 <tr>
@@ -333,7 +490,21 @@ A read-only view of runtime configuration with sensitive values masked. Searchab
 </tr>
 </table>
 
-The integration page lists the current API contract and error codes as a reference.
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Integration**
+
+Lists the current API contract and error codes as a reference for the team wiring
+Thinkback in.
+
+</td>
+</tr>
+</table>
+
+The seven pages are Overview, Memories, Tasks, Govern, Audit, Config and Integration.
+Integration is a reference sheet rather than a control surface.
 
 <img src="assets/rule.svg" alt="" width="100%">
 
@@ -348,7 +519,8 @@ Real stack, 4 concurrent, k6 load test: 168/168 checks passed, `http_req_failed 
 | `POST /v2/memory/events` | 178 ms | 1000 ms |
 | `POST /v2/memory/recall` | 198 ms | 500 ms |
 
-Figures from the [production readiness report](docs/report/2026-10-28-thinkback-production-readiness.md). L3 extraction runs asynchronously, so end-to-end latency is dominated by the LLM and embedding endpoints you configure.
+L3 extraction runs asynchronously, so end-to-end latency is dominated by the LLM and
+embedding endpoints you configure.
 
 <img src="assets/performance.svg" alt="p95 latency comparison" width="100%">
 
@@ -356,14 +528,23 @@ Figures from the [production readiness report](docs/report/2026-10-28-thinkback-
 
 All runtime configuration comes from environment variables. The complete list is in [`.env.example`](.env.example): copy it to `.env` and fill in the values. How to manage configuration and credentials, and why a misspelled variable name fails silently, is covered in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
+Switches that are **off by default** and change behaviour when turned on:
+
+| Variable | Default | Effect when enabled |
+| --- | --- | --- |
+| `MEMORY_ADMISSION_ENABLED` | `false` | Enforces identity-gated recall (ADR-0022). Requires `access_grant` at write time and `requester` at recall time |
+| `TRUSTED_USER_HEADER` | empty | Validates that a caller's `user_id` matches a gateway-injected header; missing or mismatched header returns 403 |
+| `MEMORY_RETENTION_ENABLED` | `false` | Deletes memories past their `expires_at` + 7-day grace period (needs a scheduler) |
+| `MEMORY_DECAY_ENABLED` | `false` | Suppresses long-tail memories that are both older than 90 days and not recalled in the last 60 days |
+
 ### Project layout
 
 ```
 src/thinkback/
 ├── api/           FastAPI routers (business /v2/memory, admin /admin/api)
-├── domain/        Entities, enums, memory type registry
-├── infra/         Configuration, database, models
-├── memory/        MemoryService, repositories, extraction
+├── domain/        Entities, enums, type registry, admission, erase proof, engine port
+├── infra/         Configuration, database, models, milvus
+├── memory/        MemoryService, repositories, extraction, backends
 ├── mcp/           MCP server
 └── rpc/           Generated gRPC code
 web/               React 19 admin console
@@ -402,12 +583,12 @@ Business plane `/v2/memory/*`, internal network, no caller authentication:
 
 | Method | Path | Description |
 | --- | --- | --- |
-| POST | `/v2/memory/events` | Write one raw event (`event_id` is the idempotency anchor) |
-| POST | `/v2/memory/recall` | Recall L1 / L2 / L3 memory, returning degradation status |
+| POST | `/v2/memory/events` | Write one raw event (`event_id` is the idempotency anchor; optional `access_grant`) |
+| POST | `/v2/memory/recall` | Recall L1 / L2 / L3 memory (optional `requester`), returning action + degradation status |
 | POST | `/v2/memory/update` | Edit a single ACTIVE long-term memory |
 | POST | `/v2/memory/delete` | Delete by single memory / session / whole user |
 | POST | `/v2/memory/suppress` | Logical takedown, no longer recallable |
-| POST | `/v2/memory/erase` | Physically erase L1 / L2 / L3 and backend vectors |
+| POST | `/v2/memory/erase` | Physically erase L1 / L2 / L3 and backend vectors, returning `erase_tier` + `erase_proof` |
 | GET | `/v2/memory/types` | List registered memory types and their policies |
 | GET | `/v2/memory/items` | List long-term memories (`user_id` required) |
 | GET | `/v2/memory/items/{memory_id}` | Single long-term memory detail |
@@ -415,20 +596,28 @@ Business plane `/v2/memory/*`, internal network, no caller authentication:
 | GET | `/v2/memory/l3/background-status` | L3 background write queue status |
 
 The admin plane `/admin/api/*` has 12 endpoints, listed in [docs/API.md](docs/API.md).
+Health endpoints: `/health/live`, `/health/ready`, `/health/metrics`.
 
 ### FAQ
 
 <details>
 <summary><b>Why not just wire up Mem0 directly?</b></summary>
 
-Mem0 is the L3 engine, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail and the admin console.
+Mem0 is the L3 engine, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail, the admission layer, the erase proof and the admin console.
 
 </details>
 
 <details>
 <summary><b>Why no authentication on an internal deployment?</b></summary>
 
-The trust boundary is the network boundary. The service assumes callers sit on a controlled internal network (Kubernetes NetworkPolicy default-deny, no public exposure). The admin plane can delete every memory of any user, so the network boundary has to hold it.
+The trust boundary is the network boundary. The service assumes callers sit on a controlled internal network (Kubernetes NetworkPolicy default-deny, no public exposure). The admin plane can delete every memory of any user, so the network boundary has to hold it. When you need per-identity isolation inside that network, turn on `MEMORY_ADMISSION_ENABLED` and pass `requester` — that is a different question from authenticating the caller.
+
+</details>
+
+<details>
+<summary><b>What does <code>refuse</code> vs <code>no_memory</code> mean?</b></summary>
+
+`refuse` means the memory exists and the requester may not see it. `no_memory` means nothing relevant exists. Keep them separate: answering "I have no memory of that" when the truth is "I know but you can't see it" is a lie the user cannot detect. When you refuse, do not restate the protected content — see [docs/API.md](docs/API.md).
 
 </details>
 
@@ -449,7 +638,14 @@ No. Once a round is physically erased, replaying the same `round_id` returns 409
 <details>
 <summary><b>How does rate limiting work?</b></summary>
 
-The business plane buckets by client IP: 600 requests/minute, burst 50. Over the limit returns 429 (TB-1007) with a `Retry-After` header.
+The business plane buckets per caller — the `namespace` + `user_id` this request is for — at 600 requests/minute with burst 50, and keeps a per-peer-IP ceiling behind that so rotating the bucket key does not escape it. Over the limit returns 429 (TB-1007) with a `Retry-After` header.
+
+</details>
+
+<details>
+<summary><b>Is Thinkback GDPR / PIPL compliant?</b></summary>
+
+No, and it does not claim to be. Regulations require erasing the data or stopping its processing; they do not require a third-party-verifiable erase proof. Thinkback implements erasure with four declared tiers and can tell you which storage locations still hold the text. A "stop processing, keep only storage" state is documented in [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md) but **not implemented** — do not rely on it.
 
 </details>
 
@@ -457,10 +653,11 @@ The business plane buckets by client IP: 600 requests/minute, burst 50. Over the
 
 | Document | Contents |
 | --- | --- |
-| [docs/API.md](docs/API.md) | API contract, error codes, idempotency semantics |
+| [docs/API.md](docs/API.md) | API contract, error codes, idempotency semantics, admission & action semantics |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Three-layer design, state machines, repositories |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Environment variable list and credential management |
-| [docs/SDK.md](docs/SDK.md) | SDK usage |
+| [docs/SDK.md](docs/SDK.md) | HTTP / gRPC client examples |
+| [docs/GRPC.md](docs/GRPC.md) | gRPC contract |
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
