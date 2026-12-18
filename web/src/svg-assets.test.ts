@@ -29,8 +29,9 @@ function xmlError(svg: string): string | null {
 describe("静态 SVG 资源通过严格 XML 解析", () => {
   const svgFiles = readdirSync(ASSETS_DIR).filter((f) => f.endsWith(".svg"));
 
-  it("assets/ 下至少有 hero / social-preview 两份（防止 glob 失效变成空跑）", () => {
-    expect(svgFiles).toContain("hero.svg");
+  it("assets/ 下至少有 hero 明暗两套 + social-preview（防止 glob 失效变成空跑）", () => {
+    expect(svgFiles).toContain("hero-light.svg");
+    expect(svgFiles).toContain("hero-dark.svg");
     expect(svgFiles).toContain("social-preview.svg");
   });
 
@@ -44,12 +45,25 @@ describe("静态 SVG 资源通过严格 XML 解析", () => {
   it("README 引用的每份本地 SVG 都能解析（首屏 logo 的回归点）", () => {
     for (const readme of ["README.md", "README.zh-CN.md"]) {
       const text = readFileSync(path.join(REPO_ROOT, readme), "utf8");
-      const refs = [...text.matchAll(/<img\s+src="(assets\/[^"]+\.svg)"/g)].map((m) => m[1]);
+      // 首屏 logo 走 <picture> 明暗切换，所以要同时扫 <img src> 和 <source srcset>
+      const refs = [
+        ...[...text.matchAll(/<img\s+src="(assets\/[^"]+\.svg)"/g)].map((m) => m[1]),
+        ...[...text.matchAll(/<source[^>]*srcset="(assets\/[^"]+\.svg)"/g)].map((m) => m[1]),
+      ];
       expect(refs.length, `${readme} 里找不到本地 SVG 引用`).toBeGreaterThan(0);
       for (const rel of refs) {
         const svg = readFileSync(path.join(REPO_ROOT, rel), "utf8");
         expect(xmlError(svg), `${readme} 引用的 ${rel} 不是良构 XML`).toBeNull();
       }
+    }
+  });
+
+  it("README 首屏 logo 走 <picture> 明暗切换，两套资源都在", () => {
+    for (const readme of ["README.md", "README.zh-CN.md"]) {
+      const text = readFileSync(path.join(REPO_ROOT, readme), "utf8");
+      expect(text, `${readme} 的首屏 logo 应该有 <picture>`).toContain("<picture>");
+      expect(text, `${readme} 应引用明色 hero`).toContain("assets/hero-light.svg");
+      expect(text, `${readme} 应引用暗色 hero`).toContain("assets/hero-dark.svg");
     }
   });
 

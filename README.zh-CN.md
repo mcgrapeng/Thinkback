@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback —— 面向 AI 会话的记忆服务" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img src="assets/hero-light.svg" alt="Thinkback —— 面向 AI 会话的记忆服务" width="100%">
+</picture>
 
 <p>
   <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>

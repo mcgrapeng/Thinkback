@@ -93,34 +93,21 @@ function useSidebarCollapsed() {
   return { collapsed, toggle: () => setCollapsed((value) => !value) };
 }
 
-/** logo 色带的四段（24×24 盒内，三角 6,6 / 18,6 / 12,18）。
- *
- * 一条连续色带绕三角一圈：边向外弓、转角是圆角，色调沿路径从浅到深流动（t0→t4）。
- * 环路的起点与终点都落在**右边那条边**上 —— 那里带宽收到 42%、色调从最暗一档
- * 翻回最浅一档。这一翻就是丝带翻面的样子，所以右边缘读起来是「折了一下」，
- * 而不是一条闭合的平环。
- *
- * 带宽 2.4（上一版 3.8），节点半径 1.7 / 2.1（上一版 2.8 / 3.5）—— 细带 + 小节点，
- * 让丝带本身成为主体。腰部收到 42% 但**不到零**：早期「翻面」版本把带宽收到零，
- * 28px 下三条带子断成六块碎块，三角读不出来。
- *
- * 四段各自跨越相邻两档色标（t0→t1 … t3→t4），所以每段一个 <linearGradient>、两端
- * 直接用 var(--brand-tN)，不需要 color-mix 插中间色。相邻两段共享完全相同的边缘
- * 端点，色调在接缝处连续 —— 生成器实测 3 条接缝 0 处不匹配。
- *
- * 路径由生成器按 28px 实际渲染尺寸做点抽稀后写死在这里（误差 ≤0.12px）。改形态时
- * 五处一起改：这里、web/index.html 两个图标、assets/hero.svg、assets/social-preview.svg。 */
-const RIBBON_RUNS = [
-  { d: "M15.2 11.5L12.6 14.2L12.6 14.3L12.5 14.4L12.4 14.5L11.7 14.7L11.6 14.6L11.6 14.5L11.5 14.4L9.6 15.9L10.3 16.9L10.4 16.9L10.5 17L10.5 17.1L10.6 17.2L10.7 17.2L10.8 17.3L11 17.4L11.1 17.5L11.2 17.5L11.4 17.6L11.5 17.6L11.7 17.6L11.8 17.7L12 17.7L12.2 17.7L12.3 17.6L12.5 17.6L12.6 17.6L12.8 17.5L12.9 17.5L13 17.4L13.1 17.3L13.3 17.3L13.4 17.2L13.4 17.1L13.5 17L13.6 17L13.7 16.9L13.8 16.8L16.1 11.9Z", x1: 15.6, y1: 11.7, x2: 10.6, y2: 15.1, t0: 0, t1: 1 },
-  { d: "M11.5 14.4L11.4 14.3L11.3 14.2L8.6 8.9L8.6 8.7L8.6 8.6L8.6 8.5L8.5 8.4L8.3 7.7L5.9 8.1L9.6 15.9Z", x1: 10.6, y1: 15.1, x2: 7.1, y2: 7.9, t0: 1, t1: 2 },
-  { d: "M8.3 7.7L9.1 7.2L9.2 7.2L9.3 7.2L9.4 7.2L9.6 7.1L9.7 7.1L13.7 6.9L14.3 4.6L7.6 5.1L7.5 5.1L7.4 5.1L7.3 5.2L7.2 5.2L7.1 5.3L7 5.4L6.9 5.4L6.8 5.5L6.7 5.6L6.6 5.7L6.5 5.8L6.4 5.9L6.3 6L6.2 6.1L6.2 6.2L6.1 6.3L6.1 6.5L6 6.6L6 6.7L5.9 6.8L5.9 7L5.9 7.1L5.9 7.2L5.9 7.3L5.8 7.4L5.8 7.5L5.9 7.7L5.9 7.8L5.9 7.9L5.9 8L5.9 8.1Z", x1: 7.1, y1: 7.9, x2: 14, y2: 5.8, t0: 2, t1: 3 },
-  { d: "M13.7 6.9L14.2 7.1L14.3 7.1L14.4 7.1L14.5 7.2L14.7 7.2L14.8 7.2L15.5 8.3L15.5 8.4L15.4 8.5L15.4 8.6L14.5 11.2L16.7 12.2L18.1 7.9L18.1 7.8L18.1 7.6L18.2 7.5L18.2 7.4L18.1 7.3L18.1 7.2L18.1 7.1L18.1 6.9L18.1 6.8L18 6.7L18 6.6L17.9 6.4L17.9 6.3L17.8 6.2L17.8 6.1L17.7 6L17.6 5.9L17.5 5.8L17.4 5.7L17.3 5.6L17.2 5.5L17.1 5.4L17 5.4L16.9 5.3L16.8 5.2L16.7 5.2L16.6 5.1L16.5 5.1L16.4 5.1L16.3 5L14.3 4.6Z", x1: 14, y1: 5.8, x2: 15.6, y2: 11.7, t0: 3, t1: 4 },
-] as const;
+/** 折线轮廓：三条边各在 45% / 70% 处一个外凸（+1.2）/ 内凹（−0.8）折点。
+ *  曲折来自线条走法，不来自加粗 —— 所以线宽只有 0.95（24 盒内）。
+ *  折线从节点**边缘**起笔（不是圆心），否则线必然穿过镂空节点的孔。
+ *  坐标写死在 24 盒里，与 assets/hero-*.svg、web/index.html 两个图标同源。 */
+const MARK_OUTLINE =
+  "M7.033 5.184L11.352 4.224L14.592 6.384L16.967 5.856M18.070 7.015L16.723 11.932L13.171 14.206L12.489 16.696M10.866 17.018L7.925 13.228L8.237 9.022L6.470 6.745";
+
+/** 镂空内核：实心三角环（evenodd 挖孔），呼应「记忆可验证」。 */
+const MARK_CORE =
+  "M9.149 7.939L14.851 7.939L12.000 13.642ZM10.574 8.890L13.426 8.890L12.000 11.741Z";
 
 /** 汇聚节点：一圈圆环（evenodd 挖孔），而不是「圆盘 + 底色小圆」—— 后者会把
  *  logo 所在的底色硬编进去，放到另一种底色上就露馅。 */
 const CONVERGENCE_RING =
-  "M9.9 18a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0 -4.2 0ZM11.2 18a0.9 0.9 0 1 0 1.7 0a0.9 0.9 0 1 0 -1.7 0Z";
+  "M10.700 18.480a1.300 1.300 0 1 0 2.600 0a1.300 1.300 0 1 0 -2.600 0ZM11.441 18.480a0.559 0.559 0 1 0 1.118 0a0.559 0.559 0 1 0 -1.118 0Z";
 
 function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
   // 渐变 id 必须在文档内唯一：BrandMark 同时存在三处（移动顶栏 / 桌面侧栏 / 移动抽屉），
@@ -136,27 +123,50 @@ function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
         fill="none"
       >
         <defs>
-          {RIBBON_RUNS.map((run, i) => (
-            <linearGradient
-              key={i}
-              id={`${uid}-r${i}`}
-              gradientUnits="userSpaceOnUse"
-              x1={run.x1}
-              y1={run.y1}
-              x2={run.x2}
-              y2={run.y2}
-            >
-              <stop offset="0" style={{ stopColor: `var(--brand-t${run.t0})` }} />
-              <stop offset="1" style={{ stopColor: `var(--brand-t${run.t1})` }} />
-            </linearGradient>
-          ))}
+          <linearGradient
+            id={`${uid}-o`}
+            gradientUnits="userSpaceOnUse"
+            x1={7.03}
+            y1={5.18}
+            x2={12.49}
+            y2={16.7}
+          >
+            <stop offset="0" style={{ stopColor: "var(--brand-t0)" }} />
+            <stop offset="0.25" style={{ stopColor: "var(--brand-t1)" }} />
+            <stop offset="0.5" style={{ stopColor: "var(--brand-t2)" }} />
+            <stop offset="0.75" style={{ stopColor: "var(--brand-t3)" }} />
+            <stop offset="1" style={{ stopColor: "var(--brand-t4)" }} />
+          </linearGradient>
+          <linearGradient
+            id={`${uid}-c`}
+            gradientUnits="userSpaceOnUse"
+            x1={9.15}
+            y1={7.94}
+            x2={12}
+            y2={13.64}
+          >
+            <stop offset="0" style={{ stopColor: "var(--brand-t4)" }} />
+            <stop offset="0.25" style={{ stopColor: "var(--brand-t3)" }} />
+            <stop offset="0.5" style={{ stopColor: "var(--brand-t2)" }} />
+            <stop offset="0.75" style={{ stopColor: "var(--brand-t1)" }} />
+            <stop offset="1" style={{ stopColor: "var(--brand-t0)" }} />
+          </linearGradient>
         </defs>
-        {RIBBON_RUNS.map((run, i) => (
-          <path key={i} d={run.d} fill={`url(#${uid}-r${i})`} />
-        ))}
+        {/* 镂空内核 */}
+        <path d={MARK_CORE} fillRule="evenodd" fill={`url(#${uid}-c)`} />
+        {/* 折线轮廓 */}
+        <path
+          d={MARK_OUTLINE}
+          fill="none"
+          stroke={`url(#${uid}-o)`}
+          strokeWidth={0.95}
+          strokeLinejoin="miter"
+          strokeMiterlimit={10}
+          strokeLinecap="round"
+        />
         {/* 两个源节点 */}
-        <circle cx="6" cy="6" r="1.7" className="fill-brand-band" />
-        <circle cx="18" cy="6" r="1.7" className="fill-brand-band" />
+        <circle cx="5.52" cy="5.52" r="1" className="fill-brand-band" />
+        <circle cx="18.48" cy="5.52" r="1" className="fill-brand-band" />
         {/* 汇聚节点：镂空一圈，跟两个源节点区分「汇总」语义 */}
         <path d={CONVERGENCE_RING} fillRule="evenodd" className="fill-brand-band" />
       </svg>
