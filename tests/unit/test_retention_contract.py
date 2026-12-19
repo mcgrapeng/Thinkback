@@ -15,7 +15,10 @@
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +35,45 @@ from thinkback.memory.retention import (
 )
 
 NOW = datetime(2026, 10, 28, tzinfo=UTC)
+
+
+@contextmanager
+def _pinned_timezone(offset: timedelta) -> Generator[None, None, None]:
+    """把进程时区钉到某个偏移量，退出时还原。
+
+    ``datetime.now(None)`` 取的是**本地时间**。在 UTC 时区的机器上它与
+    ``datetime.now(UTC)`` 产出同一个值 —— 凡是「时间戳要是 UTC」这类断言，
+    都会在 UTC 机器上失去区分力（CI 的 runner 就是 UTC）。把时区钉到
+    非零偏移，两种写法就一定差得开。
+
+    ``time.tzset()`` 只在 Unix 上有；Windows 上退化成不改变时区 —— 那种
+    平台仍然可以跑，只是这条断言的区分力依赖机器本身的时区。
+    """
+    if not hasattr(time, "tzset"):
+        yield
+        return
+
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = f"UTC{_format_utc_offset(offset)}"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
+
+
+def _format_utc_offset(offset: timedelta) -> str:
+    """把 UTC 偏移渲染成 POSIX ``TZ`` 字符串（``UTC+08:00``）。"""
+    total_seconds = int(offset.total_seconds())
+    sign = "+" if total_seconds >= 0 else "-"
+    total_seconds = abs(total_seconds)
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes = remainder // 60
+    return f"{sign}{hours:02d}:{minutes:02d}"
 
 
 class _RecordingBackend:
@@ -539,13 +581,20 @@ def test_the_audit_id_is_timestamped() -> None:
 
 
 def test_the_audit_id_carries_the_utc_timestamp() -> None:
-    """审计 ID 里的时间戳是 UTC —— 用本地时间会让跨时区检索对不上。"""
+    """审计 ID 里的时间戳是 UTC —— 用本地时间会让跨时区检索对不上。
+
+    断言不能只写「时间戳在 now 前后一秒」：``datetime.now(None)``（本地时间）
+    在 **UTC 时区的机器上**与 ``datetime.now(UTC)`` 完全相等 —— 那种机器上
+    两种写法产出同一个值，变异体杀不掉。所以这里把进程时区钉到 UTC+8 再断言：
+    本地时间与 UTC 差 8 小时，两种写法在任何机器上都能被区分开。
+    """
     repository = _RecordingRepository([])
     cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
 
-    before = datetime.now(UTC)
-    cleaner.record_audit(PurgeReport())
-    after = datetime.now(UTC)
+    with _pinned_timezone(timedelta(hours=8)):
+        before = datetime.now(UTC)
+        cleaner.record_audit(PurgeReport())
+        after = datetime.now(UTC)
 
     stamp = repository.audits[0].audit_id.removeprefix("audit-retention-")
     parsed = datetime.strptime(stamp, "%Y%m%d%H%M%S%f").replace(tzinfo=UTC)
