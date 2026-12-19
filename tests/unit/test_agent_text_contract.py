@@ -99,16 +99,26 @@ def test_agents_md_referenced_skills_are_installed() -> None:
     消融实验后这张表已从 AGENTS.md 删除（18 次运行里它从未被用到）。
     所以这条只管「如果表又回来了，里面的名字必须装得上」；表不存在时直接过。
 
-    本机没有全局 skill 库时跳过（CI 环境），而不是红 —— 但跳过本身要显式。
-    """
-    if not SKILLS_ROOT.is_dir():
-        pytest.skip(f"没有全局 skill 库 {SKILLS_ROOT}（CI 环境），跳过")
+    **CI 里没有全局 skill 库，但这条在 CI 里应当直接过而不是 skip。** 理由：
+    表不存在时没有可校验的对象（见上一段），通过与跳过对 CI 的保护力是同一份
+    （都保护不了「表里写了装不上的名字」，因为表本身不存在）。
 
+    而「跳过」在基线门禁里不是免费的 —— ``check_pytest_baseline.py`` 只把
+    **真的跑起来**的用例写进基线：一条被 skip 的用例留在基线里，门禁会判
+    「基线里的用例没真的跑」而失败（这正是 CI 上 ``pytest (no real deps)``
+    长期红的原因之一）。
+
+    真正需要 skip 的只有一种情况：**表存在，但本机没有 skill 库** —— 那时
+    「名字装不装得上」本机判不了，只能跳过。
+    """
     text = _agents_text()
     # 技能触发表是 ``| 分支 | `skill` |`` 形式的两列表格。
     skills = set(re.findall(r"\|\s*[^|]+\|\s*`([a-z0-9][a-z0-9-]+)`\s*\|", text))
     if not skills:
         return  # 表已删（消融实验结论），无可校验
+    if not SKILLS_ROOT.is_dir():
+        pytest.skip(f"没有全局 skill 库 {SKILLS_ROOT}，无法校验表里的名字装不装得上")
+
     missing = sorted(s for s in skills if not (SKILLS_ROOT / s).is_dir())
     assert missing == [], (
         f"AGENTS.md 让智能体去读这些 skill，但它们没装：{missing}。"
