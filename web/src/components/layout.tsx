@@ -1,7 +1,7 @@
 /** 应用外壳：桌面侧边导航（分组 + active 指示条）/ 移动顶栏（汉堡 → Sheet 抽屉）、
  * 暗色切换、跳过链接、顶部 fetch 进度条。 */
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import {
@@ -93,98 +93,56 @@ function useSidebarCollapsed() {
   return { collapsed, toggle: () => setCollapsed((value) => !value) };
 }
 
-/** 折线轮廓：三条边各在 45% / 70% 处一个外凸（+1.2）/ 内凹（−0.8）折点。
- *  曲折来自线条走法，不来自加粗 —— 所以线宽只有 0.95（24 盒内）。
- *  折线从节点**边缘**起笔（不是圆心），否则线必然穿过镂空节点的孔。
- *  坐标写死在 24 盒里，与 assets/hero-*.svg、web/index.html 两个图标同源。 */
-const MARK_OUTLINE =
-  "M7.033 5.184L11.352 4.224L14.592 6.384L16.967 5.856M18.070 7.015L16.723 11.932L13.171 14.206L12.489 16.696M10.866 17.018L7.925 13.228L8.237 9.022L6.470 6.745";
+/** 标记：一根线从外框右上角起笔，逆时针绕两圈，落在中心核心上。
+ *  形上是「回」字（回想 = think back）与回纹；线 = 溯源路径，核心 = 被验证过的那条记忆。
+ *  小尺寸切法（24 盒内 18 单位墨迹）：线宽 2.29、间隙 1.53 —— 常规切法 1.87 / 1.87
+ *  在 28px 下会糊成一团。线尾压在核心下 0.23 单位，两色版没有接缝。
+ *  与 assets/hero.svg、assets/social-preview.svg、web/index.html 的两个图标同源
+ *  （小尺寸切法：256 盒内线宽 30 / 间隙 20 / 边距 10）；改形态时四处一起改。 */
+const MARK_LINE =
+  "M3 3L3 21L21 21L21 6.81L6.81 6.81L6.81 17.19L17.19 17.19L17.19 10.86L13.14 10.86L13.14 13.14L14.9 13.14L14.9 14.9L9.1 14.9L9.1 9.1L18.71 9.1L18.71 18.71L5.29 18.71L5.29 5.29L19.86 5.29L19.86 3L3 3Z";
 
-/** 镂空内核：实心三角环（evenodd 挖孔），呼应「记忆可验证」。 */
-const MARK_CORE =
-  "M9.149 7.939L14.851 7.939L12.000 13.642ZM10.574 8.890L13.426 8.890L12.000 11.741Z";
+/** 核心：实心方块，唯一的彩色部件。 */
+const MARK_CORE = "M13.37 10.63L13.37 13.37L10.63 13.37L10.63 10.63L13.37 10.63Z";
 
-/** 汇聚节点：一圈圆环（evenodd 挖孔），而不是「圆盘 + 底色小圆」—— 后者会把
- *  logo 所在的底色硬编进去，放到另一种底色上就露馅。 */
-const CONVERGENCE_RING =
-  "M10.700 18.480a1.300 1.300 0 1 0 2.600 0a1.300 1.300 0 1 0 -2.600 0ZM11.441 18.480a0.559 0.559 0 1 0 1.118 0a0.559 0.559 0 1 0 -1.118 0Z";
+/** 字标「Thinkback」：构造几何，不是字体 —— 9 个字母由同一线宽（升部 150 单位上
+ *  17 单位）、同一组半径与精确角度建成，合成一条 evenodd 路径（12 段：3 个字母各拆
+ *  两段，字母之间包围盒互不相交，evenodd 不会多挖洞）。任何机器上都不依赖字体文件，
+ *  也无法用现成字体敲出来。与 assets/hero.svg、assets/social-preview.svg 里的字标同源。
+ *  路径存的是设计空间 ×0.9：升部 135、线宽 15.3、x 高 90、圆形字过冲 1.34。
+ *  viewBox 取**墨迹包围盒**（32 32 750.09 136.35，墨迹比 5.5:1），所以宽度类等于
+ *  墨迹宽度：w-18（72px）时墨迹高 13.1px、线宽 1.47px。 */
+const WORDMARK =
+  "M78.35 167L63.05 167L63.05 47.3L32 47.3L32 32L109.4 32L109.4 47.3L78.35 47.3L78.35 167ZM136.4 81.99A35.55 35.55 0 0 1 192.2 111.2L192.2 167L176.9 167A443.06 443.06 0 0 0 176.8 109.22A20.25 20.25 0 0 0 136.4 111.2L136.4 167L121.1 167L121.1 32L136.4 32L136.4 81.99ZM214.7 167L214.7 77L230 77L230 167L214.7 167ZM213.02 50.67L213.02 32L231.68 32L231.68 50.67L213.02 50.67ZM271.17 81.99A35.55 35.55 0 0 1 326.97 111.2L326.97 167L311.67 167A443.06 443.06 0 0 0 311.57 109.22A20.25 20.25 0 0 0 271.17 111.2L271.17 167L255.87 167L255.87 77L271.17 77L271.17 81.99ZM364.77 104.03L385.31 77L404.52 77L370.32 122L370.91 122L410.51 167L390.13 167L364.77 138.18L364.77 167L349.47 167L349.47 32L364.77 32L364.77 104.03ZM434.16 87.6A46.35 46.35 0 1 1 434.16 156.4L434.16 167L418.86 167L418.86 32L434.16 32L434.16 87.6ZM496.19 119.97A31.05 31.05 0 1 0 496.24 120.98L496.19 119.97ZM598.86 87.6L598.86 77L614.16 77L614.16 167L598.86 167L598.86 156.4A46.35 46.35 0 1 1 598.86 87.6ZM598.79 119.97A31.05 31.05 0 1 0 598.84 120.98L598.79 119.97ZM709.35 153.01A46.35 46.35 0 1 1 709.35 90.99L697.98 101.23A31.05 31.05 0 1 0 697.98 142.77L709.35 153.01ZM736.35 104.03L756.89 77L776.11 77L741.91 122L742.49 122L782.09 167L761.71 167L736.35 138.18L736.35 167L721.05 167L721.05 32L736.35 32L736.35 104.03Z";
 
 function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
-  // 渐变 id 必须在文档内唯一：BrandMark 同时存在三处（移动顶栏 / 桌面侧栏 / 移动抽屉），
-  // 写死 id 会让三处互相引用同一个 <linearGradient>，其中一处被卸载时另两处的填充
-  // 会一起失效。useId 的返回值含冒号（`:r1:`），去掉才能安全拼进 url(#…)。
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="size-7 shrink-0"
-        fill="none"
-      >
-        <defs>
-          <linearGradient
-            id={`${uid}-o`}
-            gradientUnits="userSpaceOnUse"
-            x1={7.03}
-            y1={5.18}
-            x2={12.49}
-            y2={16.7}
-          >
-            <stop offset="0" style={{ stopColor: "var(--brand-t0)" }} />
-            <stop offset="0.25" style={{ stopColor: "var(--brand-t1)" }} />
-            <stop offset="0.5" style={{ stopColor: "var(--brand-t2)" }} />
-            <stop offset="0.75" style={{ stopColor: "var(--brand-t3)" }} />
-            <stop offset="1" style={{ stopColor: "var(--brand-t4)" }} />
-          </linearGradient>
-          <linearGradient
-            id={`${uid}-c`}
-            gradientUnits="userSpaceOnUse"
-            x1={9.15}
-            y1={7.94}
-            x2={12}
-            y2={13.64}
-          >
-            <stop offset="0" style={{ stopColor: "var(--brand-t4)" }} />
-            <stop offset="0.25" style={{ stopColor: "var(--brand-t3)" }} />
-            <stop offset="0.5" style={{ stopColor: "var(--brand-t2)" }} />
-            <stop offset="0.75" style={{ stopColor: "var(--brand-t1)" }} />
-            <stop offset="1" style={{ stopColor: "var(--brand-t0)" }} />
-          </linearGradient>
-        </defs>
-        {/* 镂空内核 */}
-        <path d={MARK_CORE} fillRule="evenodd" fill={`url(#${uid}-c)`} />
-        {/* 折线轮廓 */}
-        <path
-          d={MARK_OUTLINE}
-          fill="none"
-          stroke={`url(#${uid}-o)`}
-          strokeWidth={0.95}
-          strokeLinejoin="miter"
-          strokeMiterlimit={10}
-          strokeLinecap="round"
-        />
-        {/* 两个源节点 */}
-        <circle cx="5.52" cy="5.52" r="1" className="fill-brand-band" />
-        <circle cx="18.48" cy="5.52" r="1" className="fill-brand-band" />
-        {/* 汇聚节点：镂空一圈，跟两个源节点区分「汇总」语义 */}
-        <path d={CONVERGENCE_RING} fillRule="evenodd" className="fill-brand-band" />
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-7 shrink-0" fill="none">
+        {/* 线跟随前景色（亮 #101828 / 暗 #fafafa），不写死颜色 */}
+        <path d={MARK_LINE} className="fill-foreground-intense" />
+        {/* 核心用品牌色基准：单值跨主题，侧栏上 4.41:1（亮）/ 4.11:1（暗） */}
+        <path d={MARK_CORE} className="fill-brand" />
       </svg>
-      {/* 收起时只留 logo 图形（图标栏 64px 装不下字标）。
-          字标现在只有一个词、没有嵌套 <span>，truncate 直接落在 <p> 上即可
-          （旧实现两个子元素时才需要 flex + 各自 truncate）。
+      {/* 收起时只留标记（图标栏 64px 装不下字标）。
+          字标是构造几何（WORDMARK），不是字体：宽度 w-18 = 4.5rem（72px @16px 根字号，
+          随根字号缩放），高度由 viewBox 的墨迹比例自动得出（13.1px）。
+          min-w-0 让它在装不下时**收缩**而不是撑破：200% 根字号下桌面侧栏内容区只有
+          71px，标记 56 + gap 20 已经超出，字标收缩到 0 —— 旧实现 `<p className="truncate">`
+          是同一行为。移动顶栏同样靠它不把页面撑出横向滚动条。
 
-          全局用 truncate 而非 nowrap：移动顶栏在 200% 根字号下靠它不把页面撑出
-          横向滚动条（实测 390px 视口 + 32px 根字号 → scrollWidth 467px，7 页全部
-          溢出；根因就是当时那条全局 nowrap）。桌面侧栏收窄到 152px 后字标可用
-          112px，装 Caveat Brush 的 72.3px 刚好；但字体加载失败回退到 Fraunces
-          时同一个词宽 100.9px，nowrap 会把字标顶出侧栏。 */}
+          role="img" + aria-label：字标现在是图形，读屏仍要拿到产品名（旧实现是
+          `<p>Thinkback</p>`，可访问名就是文本）。旁边的标记是 aria-hidden，不重复。 */}
       {collapsed ? null : (
-        <p
-          className="font-display min-w-0 truncate text-xl leading-none text-brand-ink"
+        <svg
+          role="img"
+          aria-label="Thinkback"
+          viewBox="32 32 750.09 136.35"
+          className="h-auto w-18 min-w-0"
+          fill="none"
         >
-          Thinkback
-        </p>
+          <path d={WORDMARK} fillRule="evenodd" className="fill-foreground-intense" />
+        </svg>
       )}
     </div>
   );
@@ -457,8 +415,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
           // 宽度：收起 64px（图标栏）/ 展开 152px。固定 256px 时 7 个导航项只占到
           // y=530，下面整片是死的（实测）——窄屏下主区多回 192px。
           // 152px 按内容量出来：导航项要 pl-2(8) + 图标(16) + gap(10) + 最宽标签
-          // 「记忆浏览器」(70) + pr-3(12) = 116px；字标行要 logo(28) + gap(10) +
-          // Caveat Brush 的「Thinkback」(72.3) = 110.3px。208px 里多出的是死区。
+          // 「记忆浏览器」(70) + pr-3(12) = 116px；品牌行要标记(28) + gap(10) +
+          // 构造字标 w-18(72) = 110px。208px 里多出的是死区。
           // 宽度读 --sidebar-w（由 Layout 按 collapsed 状态写在壳上）：
           // 记忆页底部选中条读同一个变量，避免两处宽度各写一份而错位
           // （旧实现选中条写死 md:left-64=256px，侧栏却是 64/208px）。

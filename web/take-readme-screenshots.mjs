@@ -32,6 +32,11 @@ const DSF = 2;
 /** onboarding 弹窗会盖住整页：预置 localStorage 标记抑制它。 */
 const ONBOARDING_KEY = "thinkback-onboarding-done";
 
+/** 侧栏收放（layout.tsx 的 SIDEBAR_KEY）。应用默认收起，但 README 首屏要露出
+ *  品牌行（标记 + 字标）—— 收起态那一行整个不渲染，等于 README 里看不到 logo。
+ *  显式写死，输出就不受应用默认值影响。 */
+const SIDEBAR_KEY = "thinkback-sidebar-collapsed";
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -138,12 +143,16 @@ for (const shot of SHOTS) {
     // 先访问同源页面写入 localStorage，再 reload 生效（about:blank 无法写）。
     await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 20000 });
     await page.evaluate(
-      (key, theme) => {
+      (key, theme, sidebarKey, expanded) => {
         localStorage.setItem(key, "1");
         localStorage.setItem("thinkback-admin-theme", theme);
+        // 移动端顶栏没有侧栏，只有桌面截图需要展开。
+        if (expanded) localStorage.setItem(sidebarKey, "0");
       },
       ONBOARDING_KEY,
       shot.theme,
+      SIDEBAR_KEY,
+      vp === DESKTOP,
     );
 
     await page.goto(`${BASE}${shot.path}`, { waitUntil: "domcontentloaded", timeout: 20000 });
