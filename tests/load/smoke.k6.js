@@ -48,9 +48,9 @@ function headers(iter) {
 }
 
 // 轮询后台任务到终态；返回任务对象，未进入终态返回 null。
-function pollTask(taskId, iter) {
+function pollTask(taskId, userId, iter) {
   for (let i = 0; i < TASK_POLL_MAX; i++) {
-    const res = http.get(`${BASE_URL}/v2/memory/tasks/${encodeURIComponent(taskId)}`, {
+    const res = http.get(`${BASE_URL}/v2/memory/tasks/${encodeURIComponent(taskId)}?user_id=${encodeURIComponent(userId)}`, {
       headers: headers(iter),
       tags: { op: "task" },
     });
@@ -138,7 +138,7 @@ export default function () {
 
   // 写入是否真的落盘：后台任务必须跑到终态且 completed。
   const taskId = append.status === 200 ? jsonField(append, "task_id") : null;
-  const task = taskId ? pollTask(taskId, __ITER) : null;
+  const task = taskId ? pollTask(taskId, userId, __ITER) : null;
   check(task, { "append task completed": (t) => t !== null && t.status === "completed" });
 
   const recall = http.post(

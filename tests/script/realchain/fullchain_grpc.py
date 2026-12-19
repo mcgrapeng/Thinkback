@@ -29,7 +29,7 @@ def wait_task(stub, task_id: str, timeout: float = 420.0) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            resp = stub.GetTask(pb.GetTaskRequest(task_id=task_id), timeout=10)
+            resp = stub.GetTask(pb.GetTaskRequest(task_id=task_id, user_id=USER), timeout=10)
             status_name = pb.TaskStatus.Name(resp.status).lower().removeprefix("task_status_")
             if status_name in {"completed", "failed", "dead_letter"}:
                 return status_name

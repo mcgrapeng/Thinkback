@@ -143,12 +143,18 @@ def _recall(client: httpx.Client, base: str, user: str, session: str, query: str
     return response.json()
 
 
-def _wait_l3(client: httpx.Client, base: str, task_ids: list[str], timeout: float = 420.0) -> None:
+def _wait_l3(
+    client: httpx.Client, base: str, task_ids: list[str], user: str, timeout: float = 420.0
+) -> None:
     deadline = time.monotonic() + timeout
     pending = set(task_ids)
     while pending and time.monotonic() < deadline:
         for task_id in list(pending):
-            response = client.get(f"{base}/v2/memory/tasks/{task_id}", timeout=15)
+            response = client.get(
+                f"{base}/v2/memory/tasks/{task_id}",
+                params={"user_id": user},
+                timeout=15,
+            )
             if response.status_code == 200:
                 status = response.json().get("status")
                 if status in {"completed", "failed", "dead_letter"}:
@@ -194,7 +200,7 @@ def main() -> int:
             _append(client, base, run, user, session, round_id, index, user_text, assistant_text)
             # append 响应里有 task_id，但为简化直接按命名约定轮询
             task_ids.append(f"memory-extract:{run}-{round_id}")
-        _wait_l3(client, base, task_ids)
+        _wait_l3(client, base, task_ids, user)
 
         for question in scenario.questions:
             started = time.monotonic()

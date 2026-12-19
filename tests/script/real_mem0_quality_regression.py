@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -519,6 +520,7 @@ def _wait_for_l3_drain(
 def _await_task(
     base_url: str,
     task_id: str,
+    user_id: str,
     *,
     timeout_seconds: float = 300.0,
     poll_interval_seconds: float = 0.5,
@@ -531,7 +533,10 @@ def _await_task(
     deadline = time.monotonic() + timeout_seconds
     last: dict[str, Any] = {}
     while time.monotonic() < deadline:
-        last = _get_json(base_url, f"/v2/memory/tasks/{task_id}")
+        last = _get_json(
+            base_url,
+            f"/v2/memory/tasks/{task_id}?user_id={quote(user_id)}",
+        )
         if str(last.get("status", "")) in {
             "completed",
             "already_done",
@@ -661,7 +666,7 @@ def _append_round(
         return
     if status == "accepted":
         # async 模式：事实由后台任务写入，等它落终态再继续评测。
-        task = _await_task(base_url, str(response.get("task_id", "")))
+        task = _await_task(base_url, str(response.get("task_id", "")), scope.user_id)
         task_status = str(task.get("status", ""))
         if task_status not in {"completed", "already_done"}:
             raise RuntimeError(f"append round {index} task not completed: {task}")

@@ -56,7 +56,7 @@ def append(round_id: str, user_text: str, assistant_text: str, index: int) -> di
 def wait_task(task_id: str, timeout: float = 420.0) -> tuple[str, dict]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        resp = client.get(f"/v2/memory/tasks/{task_id}")
+        resp = client.get(f"/v2/memory/tasks/{task_id}", params={"user_id": USER})
         if resp.status_code == 200:
             body = resp.json()
             if body["status"] in {"completed", "failed", "dead_letter"}:
