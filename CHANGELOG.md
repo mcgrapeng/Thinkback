@@ -5,6 +5,33 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **logo 彻底重做：「回」字螺旋 + 实心核心**（上一版是折线三角 + 镂空内核 + 沿路径
+  流动的五档色带）。一根线从外框右上角起笔、逆时针绕两圈，落在中心的实心核心上 ——
+  形上是「回」（回想 = think back）与回纹；线是溯源路径，核心是被验证过的那条记忆。
+  - 只剩两个部件、两种颜色：线跟 `--foreground-intense`、核心跟 `--brand`；渐变、
+    滤镜、`useId()` 一起删掉。
+  - 同一墨迹高度下两种切法：常规（线宽 22 / 间隙 22 / 边距 26 / 核心 28）与小尺寸
+    （30 / 20 / 10 / 36）。16px 下常规切法线宽只有 1.38px，所以 favicon 与应用内
+    `BrandMark` 用小尺寸切法，apple-touch / hero / social 用常规切法。
+  - 线尾压在核心下 3 单位，两色版因此没有接缝。
+- **字标从 Caveat Brush 手写体改成构造几何**：「Thinkback」9 个字母由同一线宽、同一组
+  半径与精确角度建成，合成一条 evenodd 路径（`layout.tsx` 的 `WORDMARK`）。任何机器上
+  都不依赖字体文件。侧栏 / 移动顶栏的字标因此不再需要字体回退与 `truncate` 裁切 ——
+  装不下时按 `min-w-0` 收缩，200% 根字号下桌面侧栏收缩到 0、移动顶栏收缩到 108px。
+- **删除**：`@fontsource/caveat-brush` 依赖（67KB woff2 子集）、`--font-display` token、
+  `--brand-t0`…`--brand-t4` 色带、`--brand-ink` 字标墨色与 `--color-brand-band` /
+  `--color-brand-ink` 派生 token。
+- `assets/hero.svg` / `assets/social-preview.svg` 与 `web/index.html` 的两个 data-URI
+  图标同步换成新标记；hero 仍是自带深底卡片的一份资源（GitHub 明暗主题都清晰）。
+- README 的 10 张治理台截图重产：旧图烤着上一版的蓝三角 + 手写体字标。
+  `take-readme-screenshots.mjs` 显式写 `thinkback-sidebar-collapsed=0` —— 侧栏收起时
+  整个品牌行不渲染，截图会拍到没有 logo 的 64px 图标栏。
+- `DESIGN.md` 的 logo / Typography / Layout 三节按新几何重写。
+
 ## [0.1.10] - 2026-12-18
 
 ### Changed

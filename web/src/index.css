@@ -5,10 +5,6 @@
 @import "@fontsource/fraunces/latin-400.css";
 @import "@fontsource/fraunces/latin-500.css";
 @import "@fontsource/fraunces/latin-600.css";
-/* 字标专用字体：只拉 latin-400 一个子集（67KB woff2）。
-   Caveat Brush 是手写体，只有 400 一个字重（叠 font-semibold 会被合成伪粗体）。
-   wordmark 是纯拉丁，中文回退链用不到。 */
-@import "@fontsource/caveat-brush/latin-400.css";
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -130,35 +126,13 @@
      89–95%），是全 UI 唯一彩色元素，而 primary 是黑白 —— 品牌与产品两套语言。
      收敛成单一冷色：色相 220 落在语义色空档（error 4° / warning 17° /
      success 155° / info 202° / violet 252°），饱和度 64% < 80%。
-     对 --background-subtle（logo 所在面）亮色 4.41:1、暗色 4.07:1，均 ≥ 3:1
-     （WCAG 1.4.11 非文字对比）。单值跨主题共用 —— 品牌色不该随主题变色。 */
+     对 --background-subtle（标记所在面）亮色 4.41:1、暗色 4.11:1，均 ≥ 3:1
+     （WCAG 1.4.11 非文字对比）。单值跨主题共用 —— 品牌色不该随主题变色。
+
+     标记只有核心用 --brand；线与字标跟前景色（--foreground-intense）。
+     旧版色带 --brand-t0..t4 与字标墨色 --brand-ink 已随折线三角标记一起删除：
+     新标记是纯平色两件（线 + 核心），没有渐变，字标是构造几何而非文字。 */
   --brand: #3b6fd4;
-
-  /* ── 品牌色带（logo 图形，2026-12-17）────────────────────────
-     logo 是一条绕三角一圈的连续色带，色调**沿路径**从浅到深流动；环路的起点与终点
-     都落在右边那条边上，那里带宽收到 42%、色调翻回最浅一档 —— 这一翻就是丝带
-     翻面（参考图的「一笔 + 折叠」特征）。5 个色标全部同色相 220、饱和度 64%，
-     与 --brand 同源，不引入第二个色相。
-
-     为什么色带按主题分两档，而不是单值跨主题共用：
-     图形要过 WCAG 1.4.11 的 3:1。亮色侧栏 #f8f6f0 要求色标 Y ≤ 0.263；暗色侧栏
-     #0c0c0c 要求 Y ≥ 0.117 —— 单值同时满足两头只剩 Y 0.143–0.263 一个 1.47:1 的
-     窗口，渐变幅度被压到看不见（实测 28px 下与单色无差别）。这与 --brand-ink
-     按主题取档是同一条理由：单个值做不到两头达标。
-     亮色档 5 档最弱 3.12:1（对 #f5f2ec），暗色档最弱 3.24:1（对 #0c0c0c），
-     渐变跨度分别是 3.17:1 / 4.26:1。 */
-  --brand-t0: #5d88dc;
-  --brand-t1: #4979d7;
-  --brand-t2: #3167d2;
-  --brand-t3: #2653ae;
-  --brand-t4: #1a3978;
-
-  /* ── 字标墨色（wordmark 文字）──────────────────────────────
-     --brand 是为**图形**选的（对底 ≥3:1 即可）。文字要过 WCAG 1.4.3 的 4.5:1，
-     而 --brand 在亮色侧栏只有 4.41:1 —— 差一点，所以不能直接拿它染字。
-     同色相 220 压暗一档（饱和度 59% 仍 ≤80%）：亮色 5.63–6.09:1，暗色 3.10–3.27:1
-     （暗色字标所在面 --background-subtle #0c0c0c，3.21:1）。 */
-  --brand-ink: #2f5fb8;
 
   /* ── 高对比度偏好（prefers-contrast: more）──────────────
      这些值只在 @media (prefers-contrast: more) 里被引用；
@@ -241,17 +215,6 @@
      11 个候选里只有它同时满足：饱和 64% ≤80%（§2 禁令）、对底 ≥3:1、白字在其上 ≥4.5:1。
      Semi 的 #54A9FF 与 Axiom 的 #0090ff 都是饱和 100%，白字在其上只有 2.5–3.3:1。 */
   --brand: #3b6fd4;
-  /* 色带暗色档：深色底上亮阶起、往品牌色收（与亮色档方向相反 —— 暗色底要的是
-     「亮处更亮」，亮色底要的是「浅处更浅」）。最弱一档 #2C60C7 对 #0c0c0c 3.24:1。 */
-  --brand-t0: #d1ddf5;
-  --brand-t1: #b4c7ef;
-  --brand-t2: #92afe7;
-  --brand-t3: #678fde;
-  --brand-t4: #2c60c7;
-  /* 字标墨色：暗色下 #2f5fb8 对底只有 3.21:1，达不到文字的 4.5:1 ——
-     改用品牌色亮阶 #7da2ea（同色相 220，饱和 72% ≤80%），对底 7.66–7.80:1。
-     品牌**图形**仍用单值 --brand（不随主题变）；只有文字需要按主题各取一档。 */
-  --brand-ink: #7da2ea;
 }
 
 @theme inline {
@@ -307,12 +270,8 @@
   --color-violet: var(--violet);
   --color-violet-soft: var(--violet-soft);
   --color-violet-strong: var(--violet-strong);
-  /* 品牌单色：logo 图形专用（stroke-brand / fill-brand） */
+  /* 品牌单色：标记核心专用（fill-brand） */
   --color-brand: var(--brand);
-  /* 色带中段：logo 节点圆专用（fill-brand-band），亮暗各一档跟着 --brand-t2 走 */
-  --color-brand-band: var(--brand-t2);
-  /* 字标文字专用（text-brand-ink）：亮暗各一档，均过 WCAG 文字对比 */
-  --color-brand-ink: var(--brand-ink);
   /* 兼容别名：旧类名指向新灰阶，避免全量改写 */
   --color-muted: var(--background-muted);
   --color-muted-foreground: var(--foreground-muted);
@@ -322,10 +281,8 @@
      数字仍是 Geist Mono（--font-mono）：ID / 时间戳 / 代码需要等宽对齐，衬线做不到。 */
   --font-sans: "Fraunces", -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", monospace;
-  /* 字标专用：Caveat Brush（手写体，latin 子集，只有 400 一个字重）。只给 wordmark
-     用，正文与数字不跟它 —— 正文走 Fraunces，数字走 Geist Mono。
-     手写体不触碰「dashboard 禁 serif」，它只在字标一处。 */
-  --font-display: "Caveat Brush", "Fraunces", -apple-system, "Segoe UI", sans-serif;
+  /* 字标不走字体：它是构造几何（layout.tsx 的 WORDMARK 路径），所以没有 --font-display。
+     旧实现用 Caveat Brush 手写体（67KB woff2），与标记的直线/直角几何不是一套语言。 */
   /* 正文 15px（body 声明的 0.9375rem）。
      Tailwind 内置档只有 12/14/16/18，没有 15px —— 旧实现因此把正文全写到 text-xs /
      text-sm 上，body 的 15px 实际 0 处落地（实测 7 页可见 15px 节点为 0）。
