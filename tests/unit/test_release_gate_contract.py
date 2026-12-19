@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -208,3 +209,49 @@ def test_the_env_dependent_guard_rejects_a_pinned_one() -> None:
 
     # 不在清单里的用例不该被误伤。
     assert baseline.find_env_dependent_in_baseline(["tests/unit/test_x.py::test_in"]) == []
+
+
+def test_a_junit_from_another_suite_is_reported_as_such(tmp_path: Path) -> None:
+    """把别的套件的 junit 喂进来，要报「套件对不上」，而不是「没有用例真的跑」。
+
+    --suite 不传时默认 tests/unit，而报告路径常是手写的 —— 把 tests/e2e 的
+    junit 喂给默认套件，键必然一条都对不上。这两种失败的修法完全不同：
+    前者改 --suite，后者去查用例为什么没跑。混着报会把人引到错的方向。
+    """
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<testsuites><testsuite name="pytest" errors="0" failures="0" skipped="0">'
+        '<testcase classname="tests.e2e.test_admin_smoke" name="test_overview_renders" '
+        'time="0.1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+
+    executed, skipped, _ = baseline.executed_test_keys("tests/e2e", report)
+    assert executed == {("tests.e2e.test_admin_smoke", "test_overview_renders")}
+    assert skipped == set()
+
+    # 同一份报告配 tests/unit —— 键一条都对不上。
+    executed_unit, _, _ = baseline.executed_test_keys("tests/unit", report)
+    assert not any(key[0].startswith("tests.unit.") for key in executed_unit)
+
+
+def test_every_baseline_is_sorted() -> None:
+    """基线文件的条目必须按工具写出的顺序（排序）排列。
+
+    ``--update`` 写出的清单是排序过的。手改基线时若不按同样的顺序插入，
+    文件内容就与「重跑 --update」的结果不一致 —— CI 那道「在一台干净
+    runner 上重新生成并比对」的门禁会一直红，而红的原因（顺序）极难一眼看出。
+
+    参数化 ID 的排序尤其容易踩：``[dark]`` 排在 ``[light]`` 前面
+    （d < l），跟人读起来的直觉相反。
+    """
+    for path in sorted(Path("tests/eval").glob("pytest_baseline*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        tests = payload["tests"]
+        assert tests == sorted(tests), (
+            f"{path} 的条目没有按排序排列 —— 手改基线时要用 --update 的输出顺序。"
+            f"第一处不一致在索引 "
+            f"{next(i for i, (a, b) in enumerate(zip(tests, sorted(tests), strict=True)) if a != b)}"
+        )

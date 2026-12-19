@@ -301,6 +301,26 @@ def main() -> int:
         env_dropped = [node_id for node_id in kept if node_id in ENV_DEPENDENT_TESTS]
         kept = [node_id for node_id in kept if node_id not in ENV_DEPENDENT_TESTS]
         if not kept:
+            # 「一条都没匹配上」几乎总是**套件与报告对不上**：
+            # --suite 不传时默认 tests/unit，而报告路径是手写的 —— 把
+            # tests/e2e 的 junit 喂给 tests/unit，键必然对不上。
+            # 直接说「没有用例真的跑起来」会让人去查错的方向。
+            report_modules = sorted(
+                {
+                    key[0].split(".")[1]
+                    for key in executed
+                    if key[0].startswith("tests.") and "." in key[0]
+                }
+            )
+            if report_modules and args.suite not in report_modules:
+                print(
+                    f"基线更新失败：报告 {report_path} 里是别的套件的用例"
+                    f"（{', '.join(report_modules)}），这次校验的是 {args.suite} —— "
+                    f"两边的用例 ID 对不上。确认 --suite 传对了"
+                    f"（应为 {args.suite}），或换一份属于该套件的 junit 报告。",
+                    file=sys.stderr,
+                )
+                return 1
             print(
                 f"基线更新失败：没有任何用例真的跑起来（报告 {report_path}）—— "
                 "写出一份空基线等于取消门禁",

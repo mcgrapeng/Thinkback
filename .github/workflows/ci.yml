@@ -252,6 +252,7 @@ jobs:
         # 「用例改了、基线没跟着改」就是这么变成 CI 红的。
         run: |
           uv run --group dev python tests/eval/check_pytest_baseline.py \
+            --suite tests/e2e \
             --update --junit /tmp/pytest-junit.xml \
             --baseline /tmp/pytest_baseline_e2e_regen.json
           if ! diff -u tests/eval/pytest_baseline_e2e.json /tmp/pytest_baseline_e2e_regen.json; then
