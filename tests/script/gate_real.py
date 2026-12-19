@@ -18,6 +18,9 @@
 8. BM25 英文命中       必须命中
 9. BM25 中文命中       必须命中
 10. 擦除残留           0 条（Milvus / Mem0 history / Mem0 messages / PG 索引）
+                       —— 按**门禁作用域**查（``gate-`` 前缀 / marker 形状），
+                       不只按本次运行的 marker。后者只看得到本次：早先某次
+                       运行留下的原文会一直躺着，而门禁照样绿。
 
 **这套检查项与地板的权威副本是 ``tests/eval/gate_real_checks.json``。**
 门禁少一项检查、地板被调低，都**不会让门禁变红** —— 它照样全绿，只是
@@ -85,6 +88,7 @@ _prepare_environment()
 from thinkback.api.dependencies import build_registry_provider, get_memory_backend  # noqa: E402
 from thinkback.domain.enums import MemoryStatus  # noqa: E402
 from thinkback.infra.config import Settings, get_settings  # noqa: E402
+from thinkback.infra.database.migration import run_migrations  # noqa: E402
 from thinkback.infra.milvus import ensure_milvus_database  # noqa: E402
 from thinkback.memory.repositories import SqlAlchemyMemoryRepository  # noqa: E402
 from thinkback.memory.schemas import (  # noqa: E402
@@ -98,6 +102,22 @@ from thinkback.memory.schemas import (  # noqa: E402
 from thinkback.memory.service import MemoryService  # noqa: E402
 
 REPORT_DIR = Path("docs/memory/report/real")
+
+# 残留检查按**作用域**查，不按本次运行的随机 marker。
+#
+# marker 每次运行都是新的随机串（``GATE<uuid前8位>``），按它查只能证明
+# 「本次跑完自己那份是干净的」—— 而早先某次运行留下的原文会一直躺在那儿，
+# marker 对不上，门禁照样绿。
+#
+# 门禁的痕迹有两处，各有各的稳定标识：
+# - ``messages.session_scope`` 里带 ``user_id=gate-<hex>``：作用域本身；
+# - 事实正文里带 ``GATE<8位十六进制>``：门禁生成的 marker，**任何一次**
+#   运行的都是这个形状（含本次）。
+#
+# 两者都能覆盖历史遗留，所以下面两个模式都是「历史 + 本次」一起查。
+GATE_SCOPE_PREFIX = "gate-"
+# SQLite GLOB：``[0-9a-f]`` 逐位匹配十六进制小写，大小写敏感。
+GATE_MARKER_GLOB = "*GATE" + "[0-9a-f]" * 8 + "*"
 
 # 地板：与真实基线一致，只许升不许降。
 FLOOR_COVERAGE = 0.66
@@ -232,8 +252,25 @@ def _append_request(
     )
 
 
-def history_residue(history_db_path: str, marker: str) -> tuple[int, int]:
-    """引擎侧残留：Mem0 的 history（事实原文）与 messages（对话原文）。"""
+def history_residue(history_db_path: str) -> tuple[int, int]:
+    """引擎侧残留：Mem0 的 history（事实原文）与 messages（对话原文）。
+
+    按**作用域**查，不按本次 marker 查。
+
+    为什么不能只按 marker：marker 是本次运行新生成的随机串（``GATE<uuid>``），
+    按它查只能证明「本次跑完自己那份是干净的」。而真实栈门禁反复在同一个
+    ``history.db`` 上跑，早先某次运行留下的原文（那时那版门禁还没清
+    ``messages`` 表）会一直躺在那儿 —— marker 查不到，门禁照样绿。
+
+    作用域是稳定的：门禁的用户名恒为 ``gate-<hex>``，``messages`` 表的
+    ``session_scope`` 里带着它；事实正文里的 marker 形状也恒为
+    ``GATE<8位十六进制>``。两者都覆盖**历史上任何一次**运行的残留。
+
+    ``history`` 表没有用户列（只有事实正文与 ``memory_id``），所以它按
+    marker 的**形状**查；``messages`` 表带 ``session_scope``，按作用域查。
+
+    返回 ``(history 命中, messages 命中)``。
+    """
     path = Path(history_db_path)
     if not path.is_file():
         return 0, 0
@@ -246,21 +283,61 @@ def history_residue(history_db_path: str, marker: str) -> tuple[int, int]:
         history_hits = 0
         message_hits = 0
         if "history" in tables:
+            # 门禁 marker 的形状（GATE + 8 位十六进制）—— 覆盖历史与本次。
+            # GLOB 的大小写敏感，与 marker 生成方式（uuid4().hex，小写）一致。
             history_hits = connection.execute(
-                "SELECT COUNT(*) FROM history WHERE old_memory LIKE ? OR new_memory LIKE ?",
-                (f"%{marker}%", f"%{marker}%"),
+                "SELECT COUNT(*) FROM history WHERE old_memory GLOB ? OR new_memory GLOB ?",
+                (GATE_MARKER_GLOB, GATE_MARKER_GLOB),
             ).fetchone()[0]
         if "messages" in tables:
+            # 作用域：messages 表带 session_scope，能精确到门禁的用户。
+            # 正文另按 marker 形状查 —— 两者取并集，任一非零就是残留。
             message_hits = connection.execute(
-                "SELECT COUNT(*) FROM messages WHERE content LIKE ?", (f"%{marker}%",)
+                "SELECT COUNT(*) FROM messages WHERE session_scope LIKE ? OR content GLOB ?",
+                (f"%{GATE_SCOPE_PREFIX}%", GATE_MARKER_GLOB),
             ).fetchone()[0]
         return int(history_hits), int(message_hits)
     finally:
         connection.close()
 
 
-def _milvus_rows(settings: Settings, user_id: str) -> int:
-    """该用户在 Milvus 里还剩多少行（主集合 + 迁移窗口的镜像集合）。"""
+def _index_residue(repository: SqlAlchemyMemoryRepository, scope: str) -> int:
+    """本地索引里还剩多少**门禁作用域**的活行。
+
+    按作用域前缀（``gate-``）查，不按本次的 user_id 精确查 —— 精确查只能
+    证明「本次跑完自己那份是干净的」，历史上任何一次运行留下的索引行都查不到。
+
+    墓碑行（DELETED）不算残留：它是删除屏障的一部分，要留下来阻止旧事实复活。
+    """
+    from sqlalchemy import func, select
+
+    from thinkback.infra.database.models import MemoryRecord
+
+    async def count_active() -> int:
+        async with repository.session_factory() as session:
+            return int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(MemoryRecord)
+                    .where(
+                        MemoryRecord.user_id.like(f"{GATE_SCOPE_PREFIX}%"),
+                        MemoryRecord.memory_scope_id == scope,
+                        MemoryRecord.memory_status != MemoryStatus.DELETED.value,
+                    )
+                )
+                or 0
+            )
+
+    return repository._run(count_active())
+
+
+def _milvus_rows(settings: Settings) -> int:
+    """Milvus 里还剩多少行**门禁作用域**的行（主集合 + 迁移窗口的镜像集合）。
+
+    按作用域前缀（``gate-``）查，不按本次的 user_id 精确查 ——
+    精确查只能证明「本次跑完自己那份是干净的」，历史上任何一次运行留下的
+    行都查不到。
+    """
     try:
         from pymilvus import MilvusClient
 
@@ -276,7 +353,7 @@ def _milvus_rows(settings: Settings, user_id: str) -> int:
         for collection in collections:
             rows = client.query(
                 collection_name=collection,
-                filter=f'metadata["user_id"] == "{user_id}"',
+                filter=f'metadata["user_id"] like "{GATE_SCOPE_PREFIX}%"',
                 output_fields=["id"],
             )
             total += len(rows)
@@ -430,6 +507,11 @@ def main() -> int:
         milvus_database=settings.milvus_database,
         milvus_token=settings.milvus_token,
     )
+    # 先跑迁移再建服务：这个脚本不走 FastAPI lifespan（那是应用启动时
+    # 跑迁移的地方），直接建 SqlAlchemyMemoryRepository。CI 的 postgres
+    # service 起的是**空库**，不跑迁移的话第一次查表就是
+    # `relation "ins_summary_round_journal" does not exist`。
+    run_migrations()
 
     service, repository = build_service(settings)
 
@@ -641,13 +723,12 @@ def main() -> int:
         )
     )
     # 墓碑行（DELETED）是删除屏障的一部分，不是残留：它要留下来阻止旧事实复活。
-    index_rows = sum(
-        1
-        for memory in repository.list_memories(user_id, scope)
-        if memory.memory_status != MemoryStatus.DELETED
-    )
-    history_hits, message_hits = history_residue(settings.mem0_history_db_path, marker)
-    milvus_rows = _milvus_rows(settings, user_id)
+    #
+    # 按**作用域前缀**查，不按本次的 user_id 精确查 —— 精确查只能证明「本次
+    # 跑完自己那份是干净的」，历史上任何一次运行留下的索引行都查不到。
+    index_rows = _index_residue(repository, scope)
+    history_hits, message_hits = history_residue(settings.mem0_history_db_path)
+    milvus_rows = _milvus_rows(settings)
     residue = index_rows + history_hits + message_hits + max(milvus_rows, 0)
     record(
         "erase_no_residue",

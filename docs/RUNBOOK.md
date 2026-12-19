@@ -225,6 +225,28 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 **自清理**：门禁用自己的作用域（`gate-<hash>`），跑完擦除，两个集合的行数回到
 跑前的值 —— 跑完看行数对不上，说明有东西没擦干净。
 
+> **数行数用 `query()`，不要用 `get_collection_stats()` 的 `row_count`。**
+> `row_count` 是陈旧/近似值：实测 eval 集合报 112 而实际只有 46 行、v2 报 110
+> 而实际 104。拿它判断「跑完行数回到跑前」会误以为没清干净。
+
+**残留检查按作用域查**：门禁的残留检查查的是整个 `gate-` 作用域，不是本次
+运行的那一个 `user_id`。差别很实在 —— 按本次 marker 查只能证明「本次跑完
+自己那份是干净的」，而早先某次运行留下的原文会一直躺在那儿，门禁照样绿。
+实际踩到过：2026-11-04 的一次运行在 `.mem0/history.db` 里留下 8 行明文，
+到 2026-12-20 才被一次全存储扫描发现，中间 7 周里门禁每次都绿。
+
+现在这几处都按作用域查：
+
+| 位置 | 查法 |
+| --- | --- |
+| Milvus | `metadata["user_id"] like "gate-%"` |
+| 本地索引 | `user_id like 'gate-%'`（DELETED 墓碑行不算残留） |
+| Mem0 history | 正文匹配门禁 marker 的**形状**（`GATE` + 8 位十六进制）—— 该表没有用户列 |
+| Mem0 messages | `session_scope like '%gate-%'` + 正文匹配 marker 形状 |
+
+一致性检查（引擎行 vs 本地索引行）**故意**仍按本次的 `user_id` 精确匹配 ——
+它比的是本次运行的两边，多算历史运行的事实会让孤儿判定变成另一个东西。
+
 **评测集合**：真实栈的评测/探针脚本写独立集合 `agent_semantic_memory_eval`，
 不落生产集合。走 HTTP 驱动运行中服务的脚本（如 `real_mem0_quality_regression.py`）
 由服务进程的配置决定集合，被驱动的服务要用
