@@ -99,3 +99,121 @@ describe("静态 SVG 资源通过严格 XML 解析", () => {
     }
   });
 });
+
+/** 标记几何在五处之间必须同源（2026-12-19 的「回」字螺旋改版）。
+ *
+ * 事故：改版把标记从一份源码复制到五处 ——
+ *   layout.tsx 的 MARK_LINE / MARK_CORE、index.html 的 favicon 与
+ *   apple-touch-icon、assets/hero.svg、assets/social-preview.svg。
+ * 五处手抄，改了一处忘了另一处，界面上就会出现「应用里是新的、README 里是旧的」
+ * 或者 favicon 与 hero 形态不一致 —— 而且没有任何测试会发现。
+ *
+ * 不变量：**路径的命令拓扑**（M + 20 个 L + Z 的螺旋线；M + 4 个 L + Z 的核心）。
+ * 坐标不能直接比 —— 五处用了两套切法（常规 / 小尺寸切法，比例本来就不同，
+ * 见 DESIGN.md 的几何表），坐标不会相等；但同一条螺旋缩放后命令序列必然相同。
+ * 比拓扑既能在切法调整后继续成立，又能抓住「忘改某一处」。
+ */
+describe("标记几何五处同源", () => {
+  /** 抽掉坐标，只留路径命令序列。 */
+  const topology = (d: string) => d.replace(/-?\d+\.?\d*/g, "#");
+
+  /** 从 SVG 文本里取所有 d="..." 的路径。 */
+  const pathsOf = (svg: string) => [...svg.matchAll(/d="([^"]+)"/g)].map((m) => m[1]);
+
+  /** 螺旋线 = 命令数最多的那条（L 段 ≥ 20）；核心 = 短的那条（L 段 ≤ 5）。 */
+  const splitMark = (paths: string[]) => {
+    const spiral = paths.find((p) => (p.match(/L/g) ?? []).length >= 20);
+    const core = paths.find((p) => (p.match(/L/g) ?? []).length <= 5);
+    return { spiral, core };
+  };
+
+  const layoutSrc = readFileSync(path.join(process.cwd(), "src/components/layout.tsx"), "utf8");
+  const html = readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+
+  const dataUris = [...html.matchAll(/href="data:image\/svg\+xml,([^"]+)"/g)].map((m) =>
+    decodeURIComponent(m[1]).replace(/&amp;/g, "&"),
+  );
+
+  const marks: Record<string, { spiral?: string; core?: string }> = {
+    "layout.tsx MARK_LINE/MARK_CORE": {
+      spiral: layoutSrc.match(/const MARK_LINE =\s*"([^"]+)"/)?.[1],
+      core: layoutSrc.match(/const MARK_CORE =\s*"([^"]+)"/)?.[1],
+    },
+    "index.html favicon": splitMark(pathsOf(dataUris[0] ?? "")),
+    "index.html apple-touch-icon": splitMark(pathsOf(dataUris[1] ?? "")),
+    "assets/hero.svg": splitMark(pathsOf(readFileSync(path.join(ASSETS_DIR, "hero.svg"), "utf8"))),
+    "assets/social-preview.svg": splitMark(
+      pathsOf(readFileSync(path.join(ASSETS_DIR, "social-preview.svg"), "utf8")),
+    ),
+  };
+
+  it("五处标记都找得到（缺一处说明源码搬了家，护栏要跟着更新）", () => {
+    expect(Object.keys(marks)).toHaveLength(5);
+    for (const [where, mark] of Object.entries(marks)) {
+      expect(mark.spiral, `${where} 找不到螺旋线路径`).toBeTruthy();
+      expect(mark.core, `${where} 找不到核心路径`).toBeTruthy();
+    }
+  });
+
+  it("五处的螺旋线拓扑一致", () => {
+    const reference = topology(marks["layout.tsx MARK_LINE/MARK_CORE"].spiral ?? "");
+    for (const [where, mark] of Object.entries(marks)) {
+      expect(topology(mark.spiral ?? ""), `${where} 的螺旋线与 layout.tsx 不同源`).toBe(reference);
+    }
+  });
+
+  it("五处的核心拓扑一致", () => {
+    const reference = topology(marks["layout.tsx MARK_LINE/MARK_CORE"].core ?? "");
+    for (const [where, mark] of Object.entries(marks)) {
+      expect(topology(mark.core ?? ""), `${where} 的核心与 layout.tsx 不同源`).toBe(reference);
+    }
+  });
+
+  it("螺旋线是 M + 20 段 L + Z（形状被换掉时这条会红）", () => {
+    // 命令数变了 = 形态改了（五处一起改）。这条把「形态」钉成一个可断言的量，
+    // 免得护栏只保证「五处一样」却放行任何一种形状。
+    // 注意计数用原始路径里的 "L" 出现次数 —— topology() 把每个坐标都替成了 "#"，
+    // 一条 "L3 21" 会变成两段，按它数会把命令数算多一倍。
+    const spiral = marks["layout.tsx MARK_LINE/MARK_CORE"].spiral ?? "";
+    expect((spiral.match(/L/g) ?? []).length, "螺旋线的 L 段数变了").toBe(20);
+    expect(spiral.startsWith("M"), "螺旋线应以 M 开头").toBe(true);
+    expect(spiral.endsWith("Z"), "螺旋线应以 Z 闭合").toBe(true);
+  });
+
+  /** 按墨迹包围盒归一化到 0..1 —— 去掉 viewBox 与切法的影响，只留形状。 */
+  const normalized = (d: string): number[] => {
+    const nums = [...d.matchAll(/-?\d+\.?\d*/g)].map((m) => Number(m[0]));
+    const xs = nums.filter((_, i) => i % 2 === 0);
+    const ys = nums.filter((_, i) => i % 2 === 1);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const sx = x1 - x0 || 1;
+    const sy = y1 - y0 || 1;
+    return [...xs.map((x) => (x - x0) / sx), ...ys.map((y) => (y - y0) / sy)];
+  };
+
+  /** 两处归一化后的最大逐点偏差。 */
+  const maxDiff = (a: number[], b: number[]) =>
+    Math.max(...a.map((x, i) => Math.abs(x - (b[i] ?? NaN))));
+
+  it("同一切法内，螺旋线的归一化几何一致（抄一份到别的 viewBox 时比例不能错）", () => {
+    // 拓扑一致只能保证「同一条螺旋」，抄到别的 viewBox 时**缩放比例**仍可能错
+    // （把 24 盒的坐标按 32 盒等比放大却忘了切法不同）。归一化到墨迹包围盒后
+    // 形状必须逐点吻合 —— 容差 0.005 覆盖源数据只有两位小数带来的舍入误差
+    // （实测同源两处最大偏差 0.00034）。
+    //
+    // 两套切法不能混比：常规（线宽 22 / 间隙 22 / 边距 26 / 核心 28）与
+    // 小尺寸（30 / 20 / 10 / 36）本就是不同的比例，见 DESIGN.md 的几何表。
+    const small = ["layout.tsx MARK_LINE/MARK_CORE", "index.html favicon"];
+    const large = ["index.html apple-touch-icon", "assets/hero.svg", "assets/social-preview.svg"];
+
+    for (const group of [small, large]) {
+      const base = normalized(marks[group[0]].spiral ?? "");
+      for (const where of group.slice(1)) {
+        const diff = maxDiff(base, normalized(marks[where].spiral ?? ""));
+        expect(diff, `${where} 的螺旋线形状与 ${group[0]} 不一致（偏差 ${diff.toFixed(5)}）`).toBeLessThan(
+          0.005,
+        );
+      }
+    }
+  });
+});
