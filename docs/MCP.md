@@ -43,6 +43,22 @@ thinkback-mcp --namespace semiconductor --user-id u-1024
 拉一个 MCP 实例（stdio 形态天然如此），或改用 HTTP/gRPC 面的受信头
 （`TRUSTED_USER_HEADER`，见 docs/API.md）。
 
+### 绑定召回请求者（ADR-0030）
+
+准入需要请求者身份；绑定 `user_id` 不等于已经提供它。用
+`--requester-id` / `THINKBACK_MCP_REQUESTER_ID` 绑定请求者，用
+`--group-ids` / `THINKBACK_MCP_GROUP_IDS` 绑定逗号分隔的组（空串 = 空组）：
+
+```bash
+thinkback-mcp --namespace semiconductor --user-id patient-9 \
+  --requester-id doctor-7 --group-ids cardiology,on-call
+```
+
+助手省略 `requester` 时，服务采用绑定身份；显式提供时必须完全一致，伪造请求者或组
+会报错。请求者可以不同于 `user_id`，以支持合法代理访问。MCP 本身不认证身份；
+stdio 依赖进程边界，HTTP 依赖已收口的部署边界。未绑定请求者时保持原有行为；
+准入开启且没有请求者仍 fail-closed。
+
 ## 工具面
 
 工具面刻意克制：读 3、写 1、删 1、状态 1。客户端靠工具清单做发现，工具一多就没人看得完
@@ -55,7 +71,7 @@ thinkback-mcp --namespace semiconductor --user-id u-1024
 | `list_memories` | 列出可管理的长期记忆（默认只返回 ACTIVE） | `readOnlyHint=true` |
 | `list_memory_types` | 列出本 namespace 可写入的记忆类型及其策略 | `readOnlyHint=true` |
 | `delete_memory` | 逻辑删除一条长期记忆（留墓碑） | `readOnlyHint=false` `destructiveHint=true` |
-| `get_operation` | 查后台任务终态（写工具返回的是任务句柄） | `readOnlyHint=true` |
+| `get_operation` | 查后台任务终态（写工具返回的是任务句柄；需要 `user_id`，只返回本人本 namespace 的任务） | `readOnlyHint=true` |
 
 要点：
 

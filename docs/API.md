@@ -18,7 +18,17 @@ When assistants beyond your own perimeter connect (the plugin deployment shape),
 - the `user_id` in the request body (or query string) must exactly match the header value; a mismatch is rejected with `403` rather than silently rewritten, so "assistant thinks it writes for A while the server writes for B" surfaces immediately;
 - empty setting (default) keeps the D10 behavior unchanged: `user_id` is caller-supplied and the network is the boundary.
 
-The gRPC surface enforces the same rule on metadata (keys are lowercase in gRPC: `x-user-id`), and the MCP surface binds `user_id` at startup (`--user-id`, see [MCP.md](MCP.md)) — three surfaces, one semantic.
+The gRPC surface enforces the same rule on metadata (keys are lowercase in gRPC: `x-user-id`), and the MCP surface binds `user_id` at startup (`--user-id`, see [MCP.md](MCP.md)) — three surfaces, one semantic. Health probes and the network-protected admin surface are exempt from this user binding.
+
+### Optional trusted requester and group headers (ADR-0030)
+
+Admission authorization is not authentication. Set both `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to bind recall's `requester` to an authenticating gateway:
+
+- the gateway must strip client-supplied copies and inject the authenticated requester and comma-separated group IDs (empty groups are valid);
+- every recall must include a matching `requester`; a missing trusted requester or group header, missing requester, or mismatched requester/group IDs returns `403` before the engine runs;
+- group order is irrelevant; a requester can differ from `user_id` for legitimate proxy access;
+- gRPC uses the same metadata keys in lowercase; MCP binds them with `--requester-id` and `--group-ids`;
+- Thinkback does not authenticate the gateway or validate an external group directory. `Requester.attributes` is not covered by this binding.
 
 ### Optional namespace allowlist (per-deployment tenant scoping)
 
@@ -46,7 +56,8 @@ This is **deployment scoping, not access control**: inside an allowed namespace,
 | `GET` | `/v2/memory/items/{memory_id}` | Fetch one memory |
 | `GET` | `/v2/memory/types` | Registered memory types of a namespace and their policies (TTL, classification, conflict, source roles, recall budget) |
 | `POST` | `/v2/memory/update` | Edit the text of one memory |
-| `GET` | `/v2/memory/tasks/{task_id}` | Async task state (retry, last_error, result) |
+| `GET` | `/v2/memory/export` | Export an offline-verifiable compliance report (lineage, retention summary, erase proofs) for a user and namespace |
+| `GET` | `/v2/memory/tasks/{task_id}` | Async task state (retry, last_error, result); requires `user_id` and `namespace`, and only returns a task owned by that user and namespace |
 | `GET` | `/v2/memory/l3/background-status` | L3 background queue and worker status |
 
 Request bodies use the same Pydantic schemas as the service (`thinkback.memory.schemas`). Unknown fields are rejected — for example `intent` no longer exists on `POST /v2/memory/recall` and sending it returns 422.

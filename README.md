@@ -144,10 +144,10 @@ never dressed up as a complete one.</td>
 
 | Capability | What makes it different |
 | --- | --- |
-| **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". |
+| **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". **The caller supplies `requester` and `group_ids`; the service does not authenticate them.** Set `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to have the authenticating gateway inject both values and make the service reject mismatched claims. The gateway must strip client-supplied copies of these headers. A requester may differ from `user_id` for legitimate proxy access. |
 | **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
-| **Erase proof you can hand to a third party** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". |
-| **Four declared erase tiers** (ADR-0001) | `unreachable` / `logical` / `physical` / `backup_expiry`. The fourth tier exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. Two of the four are currently reachable in practice (`backup_expiry` and `unreachable`); the reachability gap is written up in [the ADR consistency review](docs/research/adr-consistency-review.md), not hidden. |
+| **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". **Only `vector_store` is really re-queried**; the other locations are declared or constant, so this is a service-attested proof. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
+| **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. The first three are reachable: `unreachable` when scoped erase isn't available, `logical` when the engine can't purge its history, `physical` on single-replica deployments. `backup_expiry` and `processing_stopped` are what a fully successful erase lands on, because backups are outside the service's control. |
 | **A pluggable engine port with declared capabilities** (ADR-0016) | The engine is a port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Missing a capability downgrades honestly and visibly: with no `RETRIEVE_FILTERS_BEFORE_TOPK`, admission cannot narrow the query and has to trim after retrieval; with no `POINT_LOOKUP`, write verification is skipped rather than crashing |
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console surfaces which layer degraded. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
@@ -194,7 +194,7 @@ Postgres, Milvus and Mem0 are all open source. Kubernetes-native, with liveness 
 | **Memory model** | Three layers (L1 / L2 / L3) with bi-temporal validity (`valid_at` / `invalid_at`). Superseding a fact keeps its history |
 | **Lifecycle** | Index state machine `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`, decoupled from backend storage state |
 | **Reliability** | Task state machine, optimistic locking (`row_version`), 5-attempt retry budget, dead-letter queue, orphan task reclamation on cold start |
-| **Governance** | Scoped delete (`MEMORY` / `SESSION` / `ALL`) with tombstones, plus full audit trail |
+| **Governance** | Scoped delete (`MEMORY` / `SESSION` / `ALL`) with tombstones, plus an append-only admin audit trail (application-level; writes are best-effort and counted, no hash chain or signature) |
 | **Type profiles** | `profiles/` defines source roles, conflict policy, retention, classification and a versioned extraction prompt *per memory type* — and reports each type's policy at runtime over `GET /v2/memory/types` |
 | **Integration** | HTTP, gRPC and an MCP server (6 tools). Rate limiting per caller (600 req/min, burst 50) with an IP ceiling behind it, `Idempotency-Key` with a 24h replay cache |
 | **Operations** | K8s manifests, Alembic migrations, Prometheus metrics, deterministic test suite |
@@ -419,12 +419,18 @@ the digest against the original text without the proof leaking the text.
 - A scan verdict is `not_found` / `found` / `not_scannable`. "Could not look" is a distinct
 state, never folded into "not there" — backups and other sessions' messages are reported
 as `not_scannable` rather than assumed clean.
-- `physical` and `logical` are **declared but not reachable**: `residual_locations` is
-never empty (backups are outside the service's control), so a fully successful erase
-still lands at `backup_expiry`. See [the ADR consistency review](docs/research/adr-consistency-review.md)
-for the reachability analysis.
-- `verified_at` / `verified_method` exist in the schema but are currently always empty;
-there is no standalone scanner process yet (ADR-0024 defines it).
+- `physical` is reachable on single-replica deployments; `logical` is the ceiling when the
+engine can't purge its history; `unreachable` is what a deployment without scoped erase
+gets. But `residual_locations` is never empty on a fully successful erase (backups are
+outside the service's control), so that erase lands at `backup_expiry` — or at
+`processing_stopped` when the deployment explicitly declares it has stopped processing
+the content while keeping the bytes.
+- `verified_at` / `verified_method` are filled for real (verification time + method), and
+`attestation_level` is `service_attested` — it says plainly that this is the service
+vouching for itself, not a third-party check. Independent verification is a separate
+step: `thinkback-verify-erase` (ADR-0024) re-checks a proof against the stores directly
+— without starting the service and without trusting the service's own scan verdicts —
+and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify).
 
 ### Integrating a business system
 
@@ -468,7 +474,7 @@ Running, failed and dead-letter in separate tabs. Expand a row for the error det
 
 **Governance**
 
-Delete, update and rebuild. A global delete requires retyping the `user_id` to confirm, and every operation is audited.
+Delete, update and rebuild. A global delete requires retyping the `user_id` to confirm, and admin actions append an audit row (best-effort — a write failure increments a metric and does not block the action).
 
 </td>
 </tr>
@@ -477,7 +483,7 @@ Delete, update and rebuild. A global delete requires retyping the `user_id` to c
 
 **Audit**
 
-A timeline view, filterable by action, expandable to the detail JSON. Read-only and tamper-evident.
+A timeline view, filterable by action, expandable to the detail JSON. Read-only in the UI; the table is append-only at the application layer, with no hash chain or signature.
 
 </td>
 <td width="50%" valign="top">
@@ -512,7 +518,7 @@ Integration is a reference sheet rather than a control surface.
 
 ### Performance
 
-Real stack, 4 concurrent, k6 load test: 168/168 checks passed, `http_req_failed = 0.00%`.
+Real-stack k6 load test (2026-10-28 report, 4 concurrent, mem0 2.2.1, single replica): 168/168 checks passed, `http_req_failed = 0.00%`. **These numbers predate the admission layer and the engine-port switch** — treat them as a dated baseline, not as a current-HEAD measurement.
 
 | Load | p95 | Gate threshold |
 | --- | --- | --- |
@@ -533,7 +539,8 @@ Switches that are **off by default** and change behaviour when turned on:
 | Variable | Default | Effect when enabled |
 | --- | --- | --- |
 | `MEMORY_ADMISSION_ENABLED` | `false` | Enforces identity-gated recall (ADR-0022). Requires `access_grant` at write time and `requester` at recall time |
-| `TRUSTED_USER_HEADER` | empty | Validates that a caller's `user_id` matches a gateway-injected header; missing or mismatched header returns 403 |
+| `TRUSTED_USER_HEADER` | empty | Validates that a caller's `user_id` matches a gateway-injected header; missing or mismatched header returns 403 on `/v2/memory/*`. Health probes and the network-protected admin surface are exempt |
+| `TRUSTED_REQUESTER_HEADER` + `TRUSTED_GROUPS_HEADER` | empty | On recall, reject caller-claimed requester or group IDs that differ from gateway-injected values; both settings are required together. The gateway authenticates them; Thinkback does not |
 | `MEMORY_RETENTION_ENABLED` | `false` | Deletes memories past their `expires_at` + 7-day grace period (needs a scheduler) |
 | `MEMORY_DECAY_ENABLED` | `false` | Suppresses long-tail memories that are both older than 90 days and not recalled in the last 60 days |
 
@@ -588,11 +595,12 @@ Business plane `/v2/memory/*`, internal network, no caller authentication:
 | POST | `/v2/memory/update` | Edit a single ACTIVE long-term memory |
 | POST | `/v2/memory/delete` | Delete by single memory / session / whole user |
 | POST | `/v2/memory/suppress` | Logical takedown, no longer recallable |
-| POST | `/v2/memory/erase` | Physically erase L1 / L2 / L3 and backend vectors, returning `erase_tier` + `erase_proof` |
+| POST | `/v2/memory/erase` | Erase L1 / L2 / L3 rows and the backend record (vector deletion is logical — physical reclaim needs compaction), returning `erase_tier` + `erase_proof` |
 | GET | `/v2/memory/types` | List registered memory types and their policies |
 | GET | `/v2/memory/items` | List long-term memories (`user_id` required) |
 | GET | `/v2/memory/items/{memory_id}` | Single long-term memory detail |
-| GET | `/v2/memory/tasks/{task_id}` | Query a background task's terminal state |
+| GET | `/v2/memory/tasks/{task_id}` | Query a background task's terminal state (`user_id` + `namespace` scoped) |
+| GET | `/v2/memory/export` | Export a compliance report with memory lineage, retention policy and erase proofs |
 | GET | `/v2/memory/l3/background-status` | L3 background write queue status |
 
 The admin plane `/admin/api/*` has 12 endpoints, listed in [docs/API.md](docs/API.md).
@@ -645,7 +653,7 @@ The business plane buckets per caller — the `namespace` + `user_id` this reque
 <details>
 <summary><b>Is Thinkback GDPR / PIPL compliant?</b></summary>
 
-No, and it does not claim to be. Regulations require erasing the data or stopping its processing; they do not require a third-party-verifiable erase proof. Thinkback implements erasure with four declared tiers and can tell you which storage locations still hold the text. A "stop processing, keep only storage" state is documented in [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md) but **not implemented** — do not rely on it.
+No, and it does not claim to be. Regulations require erasing the data or stopping its processing; they do not require a third-party-verifiable erase proof. Thinkback implements erasure with five declared tiers and can tell you which storage locations still hold the text. A "stop processing, keep only storage" state is documented in [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md) and is **partially implemented** — the explicit stop marker, recall/decay/conflict filtering and the proof fields are in place, but full derived-path coverage and independent verification still need work, so it is marked `partially implemented` — do not rely on it as a complete capability.
 
 </details>
 
@@ -661,7 +669,7 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
-| [docs/adr/](docs/adr/) | 29 architecture decision records, each stating the decision, the reason and the cost |
+| [docs/adr/](docs/adr/) | 30 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 

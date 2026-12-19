@@ -128,10 +128,10 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 | 能力 | 不一样在哪 |
 | --- | --- |
-| **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。 |
+| **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。**调用方提供 `requester` 与 `group_ids`；服务不对它们做认证。** 配置 `TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER` 后，由认证网关注入二者，服务拒绝不一致的自报值；网关必须先剥离客户端同名头。合法代理访问时，请求者可以不同于 `user_id`。 |
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
-| **能交给第三方核验的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。 |
-| **四档擦除声明**（ADR-0001） | `unreachable` / `logical` / `physical` / `backup_expiry`。第四档的存在就是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。 |
+| **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。**只有 `vector_store` 是真回查的；其余位置是声明或常量**，所以这是服务自证的证明。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
+| **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。前三档可达：没有范围擦除时落 `unreachable`，引擎清不掉历史时封顶 `logical`，单副本部署下可落 `physical`。而一次彻底成功的擦除落在 `backup_expiry`（或部署显式声明停止处理时落 `processing_stopped`），因为备份不在服务控制范围内。 |
 | **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` → 准入无法把条件压进查询，只能取回后裁剪；没有 `POINT_LOOKUP` → 写入回读校验直接跳过，而不是抛异常 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台能看到是哪一层降级了。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
@@ -178,7 +178,7 @@ Postgres + Milvus + Mem0 全部开源。K8s 原生，带存活与就绪探针和
 | **记忆模型** | 三层结构（L1 / L2 / L3）与双时态有效性（`valid_at` / `invalid_at`）。取代一条事实时保留历史，而不是覆盖 |
 | **生命周期** | 索引状态机 `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`，与后端存储状态解耦 |
 | **可靠性** | 任务状态机、乐观锁（`row_version`）、5 次重试预算、死信队列，冷启动时回收孤儿任务 |
-| **治理** | 作用域删除（`MEMORY` / `SESSION` / `ALL`）配合墓碑标记，外加完整审计 |
+| **治理** | 作用域删除（`MEMORY` / `SESSION` / `ALL`）配合墓碑标记，外加只追加的管理审计（应用层行为；写入是 best-effort 且计数，无哈希链/签名） |
 | **类型 profile** | `profiles/` 按**记忆类型**定义来源角色、冲突策略、保留期、敏感级与带版本的抽取指令 —— 还能在运行时通过 `GET /v2/memory/types` 读到每个类型的策略 |
 | **接入** | HTTP、gRPC、MCP server（6 个工具）。按调用方限流（600 请求/分钟、突发 50）并有 IP 天花板兜底，`Idempotency-Key` 带 24 小时重放缓存 |
 | **运维** | K8s 清单、Alembic 迁移、Prometheus 指标、确定性测试套件 |
@@ -382,8 +382,8 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 - 散列按位置加盐 —— 盐就在证明里，核对者能拿原文重算，而拿到证明的人无法反推原文。
 - 扫描结论有三态：`not_found` / `found` / `not_scannable`。(「没法看」是独立状态，绝不并进「不在了」—— 备份与其他会话的消息都被报成 `not_scannable`，而不是假定干净。)
-- `physical` 与 `logical` **声明了但不可达**：`residual_locations` 永远非空（备份不在服务控制范围内），所以一次彻底成功的擦除仍然落在 `backup_expiry`。可达性分析见[ADR 一致性评审](docs/research/adr-consistency-review.md)。
-- `verified_at` / `verified_method` 在 schema 里存在，但目前恒为空串；独立扫描器进程也还没有（ADR-0024 定义了它的形态）。
+- `physical` 在单副本部署下可达；`logical` 是引擎清不掉历史时的封顶；没有范围擦除能力的部署拿到的是 `unreachable`。但一次彻底成功的擦除，`residual_locations` 永远非空（备份不在服务控制范围内），所以它落在 `backup_expiry` —— 或者部署显式声明「停止处理、只保留存储」时落在 `processing_stopped`。
+- `verified_at` / `verified_method` 会被真实填上（复核时间 + 复核方法），`attestation_level` 标为 `service_attested` —— 也就是说它明确说清「这是服务自证的」，不冒充第三方核验。独立核验由 `thinkback-verify-erase` 单独完成（ADR-0024）—— 它不启动服务、不采信服务结论，直接查 PG 本地索引 / L1 / L2、mem0 的 history 与 messages，可选再查 Milvus，并把结论分三态报出来（退出码 0 = 干净，1 = 发现残留，2 = 存储不可达、无法核验）。
 
 ### 接入业务系统
 
@@ -424,7 +424,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 **治理操作**
 
-删除、更新、重建三种操作。全局删除要求复述 `user_id` 确认，所有操作留审计。
+删除、更新、重建三种操作。全局删除要求复述 `user_id` 确认，管理动作追加一条审计（best-effort —— 写失败只增指标，不阻断操作）。
 
 </td>
 </tr>
@@ -433,7 +433,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 **审计日志**
 
-时间轴视图，按动作筛选，可展开看详情 JSON。只读，不可篡改。
+时间轴视图，按动作筛选，可展开看详情 JSON。UI 只读；表在应用层只追加，无哈希链/签名。
 
 </td>
 <td width="50%" valign="top">
@@ -466,7 +466,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 ### 性能
 
-真实栈 + 4 并发，k6 压测，168/168 检查通过，`http_req_failed = 0.00%`。
+真实栈 k6 压测（2026-10-28 报告，4 并发，mem0 2.2.1，单副本）：168/168 检查通过，`http_req_failed = 0.00%`。**这些数字早于准入层与引擎端口切换** —— 要当带日期的基线看，不能当作当前 HEAD 的性能证明。
 
 | 负载 | p95 | 门禁阈值 |
 | --- | --- | --- |
@@ -486,7 +486,8 @@ L3 抽取异步执行，端到端延迟主要由你配置的 LLM 与 embedding �
 | 变量 | 默认 | 打开后的效果 |
 | --- | --- | --- |
 | `MEMORY_ADMISSION_ENABLED` | `false` | 启用按身份判定的召回（ADR-0022）。需要写入时带 `access_grant`、召回时带 `requester` |
-| `TRUSTED_USER_HEADER` | 空 | 校验调用方自报的 `user_id` 与网关注入的头一致；头缺失或不一致返回 403 |
+| `TRUSTED_USER_HEADER` | 空 | 校验调用方自报的 `user_id` 与网关注入的头一致；业务面头缺失或不一致返回 403。健康探针与由网络边界保护的管理面不校验该头 |
+| `TRUSTED_REQUESTER_HEADER` + `TRUSTED_GROUPS_HEADER` | 空 | 召回时拒绝与网关注入值不一致的请求者或组；两项必须同时配置。身份认证由网关负责，Thinkback 只做一致性核对 |
 | `MEMORY_RETENTION_ENABLED` | `false` | 时删除过了 `expires_at` + 7 天宽限期的记忆（需要调度器） |
 | `MEMORY_DECAY_ENABLED` | `false` | 抑制同时满足「超过 90 天」且「最近 60 天未被召回」的长尾记忆 |
 
@@ -541,11 +542,12 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 | POST | `/v2/memory/update` | 编辑单条 ACTIVE 长期记忆 |
 | POST | `/v2/memory/delete` | 按单条 / 会话 / 用户全局删除 |
 | POST | `/v2/memory/suppress` | 逻辑下架，不再进入召回 |
-| POST | `/v2/memory/erase` | 物理擦除 L1 / L2 / L3 与后端向量，返回 `erase_tier` + `erase_proof` |
+| POST | `/v2/memory/erase` | 擦除 L1 / L2 / L3 行与后端记录（向量库删除是逻辑删除，物理回收需 compaction），返回 `erase_tier` + `erase_proof` |
 | GET | `/v2/memory/types` | 列出已注册的记忆类型与策略 |
 | GET | `/v2/memory/items` | 列出长期记忆（`user_id` 必填） |
 | GET | `/v2/memory/items/{memory_id}` | 单条长期记忆详情 |
-| GET | `/v2/memory/tasks/{task_id}` | 查询后台任务终态 |
+| GET | `/v2/memory/tasks/{task_id}` | 查询后台任务终态（按 `user_id` + `namespace` 校验归属） |
+| GET | `/v2/memory/export` | 导出记忆谱系、保留期摘要与擦除证明组成的合规报告 |
 | GET | `/v2/memory/l3/background-status` | L3 后台写队列状态 |
 
 管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。健康检查：`/health/live`、`/health/ready`、`/health/metrics`。
@@ -562,7 +564,7 @@ Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双�
 <details>
 <summary><b>为什么内网部署不做鉴权？</b></summary>
 
-信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。需要在内网里做「按身份隔离」时，打开 `MEMORY_ADMISSION_ENABLED` 并传 `requester` —— 那是另一个问题，不是给调用方做鉴权。
+信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。需要在内网里做「按身份隔离」时，打开 `MEMORY_ADMISSION_ENABLED` 并传 `requester` —— 那是授权，不是认证；**`requester` 与 `group_ids` 默认是调用方自报的**，可由 `TRUSTED_REQUESTER_HEADER` / `TRUSTED_GROUPS_HEADER` 绑定到上游认证网关注入的身份。网关必须剥离客户端同名头。
 
 </details>
 
@@ -597,7 +599,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 <details>
 <summary><b>Thinkback 符合 GDPR / PIPL 吗？</b></summary>
 
-不符合 —— 而且它不这么宣称。法规要求的是「删除」或「停止处理」，没有一条要求「第三方可复核的擦除证明」。Thinkback 实现了带四档声明的擦除，并能告诉你哪些存储位置仍可能留有原文。「停止处理、只保留存储」那一档记在 [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md)，但**尚未实现** —— 不要依赖它。
+不符合 —— 而且它不这么宣称。法规要求的是「删除」或「停止处理」，没有一条要求「第三方可复核的擦除证明」。Thinkback 实现了带五档声明的擦除，并能告诉你哪些存储位置仍可能留有原文。「停止处理、只保留存储」那一档记在 [ADR-0026](docs/adr/0026-processing-stopped-erase-state.md)，已**部分落地** —— 显式停止标记、召回/decay/冲突过滤与证明字段已生效，但全派生路径与独立核验覆盖仍需补齐，标为 partially implemented —— 不要把它当成完整能力依赖。
 
 </details>
 

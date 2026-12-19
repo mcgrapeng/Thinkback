@@ -48,7 +48,8 @@ const BUSINESS_ENDPOINTS: EndpointRow[] = [
   { method: "GET", path: "/v2/memory/types", desc: "列出该 namespace 下已注册的记忆类型与策略（TTL / 分类 / 冲突 / 召回预算）；接入方靠它在运行时知道能写哪些类型" },
   { method: "GET", path: "/v2/memory/items", desc: "列出可编辑 / 可删除的长期记忆（query: user_id 必填）" },
   { method: "GET", path: "/v2/memory/items/{memory_id}", desc: "查询单条长期记忆详情（query: user_id 必填）" },
-  { method: "GET", path: "/v2/memory/tasks/{task_id}", desc: "查询后台任务终态（异步写入的轮询入口）" },
+  { method: "GET", path: "/v2/memory/tasks/{task_id}", desc: "查询后台任务终态（需要 user_id / namespace，只返回归属该用户的任务）" },
+  { method: "GET", path: "/v2/memory/export", desc: "导出可离线核验的记忆合规报告（记忆谱系、保留期摘要与擦除证明）" },
   { method: "GET", path: "/v2/memory/l3/background-status", desc: "L3 后台写队列状态：写模式 / 线程数 / 剩余容量" },
 ];
 
@@ -112,7 +113,7 @@ curl -X POST https://thinkback.internal/v2/memory/events \\
   }'
 
 # 异步模式下返回 status="accepted"，轮询任务取终态
-curl -X GET https://thinkback.internal/v2/memory/tasks/task_123`;
+curl -X GET "https://thinkback.internal/v2/memory/tasks/task_123?user_id=u_8421"`;
 
 const RECALL_CURL = `# 召回记忆（读操作：不带幂等键，不进幂等缓存）
 curl -X POST https://thinkback.internal/v2/memory/recall \\

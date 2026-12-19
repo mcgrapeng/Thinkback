@@ -24,6 +24,12 @@ GRPC_MAX_WORKERS=8  # 线程池大小
 返回 `PERMISSION_DENIED`。不配置（默认）则 user_id 由调用方自报，信任边界是
 网络边界（D10）。语义与 HTTP 面、MCP 面一致，见 [API.md](API.md)。
 
+召回准入的请求者与组另有可选绑定（ADR-0030）：同时设置
+`TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER`，网关剥离客户端同名 metadata
+后注入认证身份。`Recall` 必须携带一致的 `requester`；缺失或冒用请求者、组均返回
+`PERMISSION_DENIED`，且不进入引擎。组用逗号分隔，空串表示空组；合法代理的
+`requester_id` 可以不同于 `user_id`。Thinkback 不认证网关，也不查询组目录。
+
 ## Proto 定义
 
 Proto 文件位于 `proto/memory.proto`，定义了 12 个核心 RPC：
@@ -37,7 +43,7 @@ Proto 文件位于 `proto/memory.proto`，定义了 12 个核心 RPC：
 - `GetMemory` - 查询单条记忆
 - `UpdateMemory` - 编辑记忆
 - `Rebuild` - 重建 L2/L3
-- `GetTask` - 查询后台任务
+- `GetTask` - 查询后台任务（请求必须带 `user_id` 与 `namespace`，只返回归属该用户与作用域的任务，否则 `NOT_FOUND`）
 - `GetL3BackgroundStatus` - L3 队列状态
 - `ListMemoryTypes` - 已注册的记忆类型清单（与 HTTP `/v2/memory/types` 同形）
 
