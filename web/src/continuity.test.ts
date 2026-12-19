@@ -253,3 +253,24 @@ describe("C6 onboarding 重新打开不再是死代码", () => {
     expect(ONBOARDING).toContain("Escape");
   });
 });
+
+describe("C7 按钮焦点环用 ring-inset 而不是外扩 outline", () => {
+  it("按钮不再用 outline 画焦点环", () => {
+    // 旧实现：focus-visible:outline-2 + outline-offset-2 —— 环向外扩 4px。
+    // 侧栏尾部三个控件之间只有 gap-1（4px），环的上下边正好铺满间隙，
+    // 三个按钮被割成「被框住的孤岛 + 上下两截」，中间那个像套了个浮层框。
+    // 另外 outline 的圆角不跟随 border-radius，rounded-xl 的按钮配 outline
+    // 会看到角上轻微外凸。ring-inset 两条都避开。
+    const button = src("src/components/ui/button.tsx");
+    expect(button).toContain("focus-visible:ring-inset");
+    expect(button).toContain("focus-visible:ring-[var(--ring)]");
+    expect(button).not.toMatch(/focus-visible:outline-\d/);
+  });
+
+  it("全局 outline 同时被关掉（否则两套焦点环同时画）", () => {
+    // index.css 的全局 :focus-visible 给了 outline:2px/offset:2px。
+    // 按钮改用 ring 后必须显式关掉 outline，否则内 ring + 外 outline 变成双层描边。
+    const button = src("src/components/ui/button.tsx");
+    expect(button).toContain("focus-visible:outline-none");
+  });
+});

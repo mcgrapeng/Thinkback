@@ -366,7 +366,10 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
-  /* WCAG 2.4.7：全局可见焦点环（带 100ms 渐变进入） */
+  /* WCAG 2.4.7：全局可见焦点环（带 100ms 渐变进入）
+     注意：按钮组件（ui/button.tsx）不用这条 —— 按钮的焦点环走 ring-inset
+     （box-shadow），圆角能贴合按钮自身的 rounded-xl，outline 做不到。
+     outline 的圆角与元素的 border-radius 始终有偏差，叠在按钮组里看着像套框。 */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
