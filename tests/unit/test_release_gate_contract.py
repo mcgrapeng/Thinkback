@@ -255,3 +255,71 @@ def test_every_baseline_is_sorted() -> None:
             f"第一处不一致在索引 "
             f"{next(i for i, (a, b) in enumerate(zip(tests, sorted(tests), strict=True)) if a != b)}"
         )
+
+
+def test_the_real_stack_gate_checks_match_their_contract() -> None:
+    """真实栈门禁的检查项与地板必须与入库契约一致。
+
+    门禁的检查项和地板硬编码在 ``tests/script/gate_real.py`` 里。少一项
+    检查 = 不再守护那件事；地板调低 = 门禁放水 —— 而这两种漂移**都不会
+    让门禁变红**，它照样全绿，只是守护的东西变少了。
+
+    真实栈门禁平时只在 nightly / 手动触发时跑（要真 Milvus + 可达的
+    LLM/embedding + 可写的 PG），所以「它一直绿」几乎不能说明「它还在
+    检查该检查的东西」。契约守卫走静态分析，不需要真实栈，因此能在每个
+    PR 的阻断路径上跑。
+    """
+    from tests.eval import check_gate_contract
+
+    contract = check_gate_contract.load_contract(check_gate_contract.CONTRACT_PATH)
+    actual = check_gate_contract.extract_checks(check_gate_contract.GATE_SCRIPT)
+
+    violations = check_gate_contract.compare(actual, contract)
+    assert not violations, "真实栈门禁的检查契约与实现不一致：\n" + "\n".join(violations)
+
+
+def test_the_real_stack_gate_contract_covers_every_check() -> None:
+    """契约不能漏项 —— 漏了就等于没守住那一项。"""
+    from tests.eval import check_gate_contract
+
+    contract = check_gate_contract.load_contract(check_gate_contract.CONTRACT_PATH)
+    actual = check_gate_contract.extract_checks(check_gate_contract.GATE_SCRIPT)
+
+    assert set(contract) == set(actual), (
+        f"契约与实现的检查项不一致：契约多 {sorted(set(contract) - set(actual))}，"
+        f"实现多 {sorted(set(actual) - set(contract))}"
+    )
+    assert len(contract) >= 10, f"真实栈门禁只有 {len(contract)} 项检查 —— 门禁瘦成这样就守不住了"
+
+
+def test_the_gate_contract_rejects_a_lowered_floor() -> None:
+    """守卫本身要真的会拦：地板调低必须被抓住。"""
+    from tests.eval import check_gate_contract
+
+    contract = check_gate_contract.load_contract(check_gate_contract.CONTRACT_PATH)
+    name = "expected_fact_coverage"
+
+    violations = check_gate_contract.compare(
+        {name: {"floor": 0.1, "blocking": True}}, {name: contract[name]}
+    )
+    assert violations, "地板被调低却没有被抓住"
+    assert "地板被调低" in violations[0]
+
+    # 地板调高是允许的（只许升不许降）。
+    assert not check_gate_contract.compare(
+        {name: {"floor": 0.9, "blocking": True}}, {name: contract[name]}
+    )
+
+
+def test_the_gate_contract_rejects_a_dropped_check() -> None:
+    """少一项检查必须被抓住 —— 门禁不再守护那件事了。"""
+    from tests.eval import check_gate_contract
+
+    contract = check_gate_contract.load_contract(check_gate_contract.CONTRACT_PATH)
+    dropped = next(iter(contract))
+
+    violations = check_gate_contract.compare({}, contract)
+    assert violations
+    # 每一项缺失的检查都要被点名 —— 少报一条就等于漏守一件事。
+    assert len(violations) == len(contract)
+    assert any(dropped in violation for violation in violations)

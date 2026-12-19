@@ -176,6 +176,39 @@ MILVUS_URL=http://localhost:19540 make gate-real
 集合 schema 归 Thinkback（分析器 `chinese`）；英文词与中文词各抽样一次必须命中；
 引擎里的每条事实都要有对应的本地 ACTIVE 索引行。
 
+> 这份清单的**权威副本**是 `tests/eval/gate_real_checks.json`；上面这段是人读的
+> 版本，改了记得同步。
+
+### 门禁的检查契约
+
+门禁少一项检查、或者地板被调低，**都不会让门禁变红** —— 它照样全绿，只是
+守护的东西变少了。而真实栈门禁平时只在 nightly / 手动触发时跑，所以「它一直
+绿」几乎不能说明「它还在检查该检查的东西」。
+
+`tests/eval/check_gate_contract.py` 用静态分析（AST 读 `gate_real.py` 里的
+`record()` 调用）把实现与入库契约逐项比对：
+
+```bash
+make gate-contract        # 进 make check 与每个 PR 的阻断路径
+```
+
+会拦下三类漂移：
+
+| 漂移 | 后果 |
+| --- | --- |
+| 少了一项检查 | 门禁不再守护那件事 |
+| 多了未登记的检查 | 新检查没写进契约，地板无人把关 |
+| 地板被调低 | 门禁放水（地板**只许升不许降**） |
+
+要改门禁行为，就改 `tests/eval/gate_real_checks.json` 并说明理由 —— 别只改脚本。
+
+核对一份已经跑出来的报告：
+
+```bash
+uv run --group dev python tests/eval/check_gate_contract.py \
+  --check-gate docs/memory/report/real/gate-<commit>-<时间戳>.json
+```
+
 **报告**：`docs/memory/report/real/gate-<commit>-<时间戳>.json`，带 commit 号。
 退出码 0 = 全绿。
 

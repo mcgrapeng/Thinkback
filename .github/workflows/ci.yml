@@ -92,6 +92,16 @@ jobs:
             echo "::error::入库的用例基线在一台干净 runner 上生成不出来 —— 基线是按开发机环境生成的。请在一台没有 /tmp/gatemem、没有全局 skill 库、没有上游源码的机器上重跑 --update 并提交。"
             exit 1
           fi
+      - name: Real-stack gate contract
+        # 真实栈门禁的检查项与地板必须与入库契约一致。
+        #
+        # 门禁少一项检查、地板被调低，**都不会让门禁变红** —— 它照样全绿，
+        # 只是守护的东西变少了。而真实栈门禁平时只在 nightly / 手动触发时跑，
+        # 所以「它一直绿」几乎不能说明「它还在检查该检查的东西」。
+        #
+        # 这道检查走静态分析（AST 读 gate_real.py 里的 record() 调用），
+        # 不需要真实栈、不需要凭据，因此能放在每个 PR 的阻断路径上。
+        run: uv run --group dev python tests/eval/check_gate_contract.py
 
   supply-chain-audit:
     name: pip-audit (CVE gate)
@@ -419,6 +429,17 @@ jobs:
       - name: Real-stack gate
         if: steps.creds.outputs.available == 'true'
         run: make gate-real
+      - name: Gate report matches its contract
+        if: steps.creds.outputs.available == 'true'
+        # 门禁跑完了，再核对一遍它**这次真的检查了该检查的东西**。
+        #
+        # gate_real.py 自己的退出码只保证「跑到的检查都过了」—— 如果某项
+        # 检查没跑成（被 skip、或者实现里根本没 record 它），它不会因此失败。
+        # 这里把报告对着入库契约核一遍：每项检查都在报告里，且都通过了。
+        run: |
+          report=$(ls -t docs/memory/report/real/gate-*.json | head -1)
+          echo "核对报告: $report"
+          uv run --group dev python tests/eval/check_gate_contract.py --check-gate "$report"
       - name: Vertical evaluation (real stack)
         if: steps.creds.outputs.available == 'true'
         # 垂类评测的**真实模式**：真实 PG + Milvus + Mem0 + LLM。

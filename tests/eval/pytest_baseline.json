@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3838,
+  "count": 3842,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -2736,9 +2736,13 @@
     "tests/unit/test_release_gate_contract.py::test_no_env_dependent_test_is_pinned_in_any_baseline",
     "tests/unit/test_release_gate_contract.py::test_python_dependencies_include_playwright_for_e2e",
     "tests/unit/test_release_gate_contract.py::test_the_env_dependent_guard_rejects_a_pinned_one",
+    "tests/unit/test_release_gate_contract.py::test_the_gate_contract_rejects_a_dropped_check",
+    "tests/unit/test_release_gate_contract.py::test_the_gate_contract_rejects_a_lowered_floor",
     "tests/unit/test_release_gate_contract.py::test_the_junit_key_matches_pytest_for_the_ordinary_shapes",
     "tests/unit/test_release_gate_contract.py::test_the_junit_key_survives_param_ids_containing_double_colons",
     "tests/unit/test_release_gate_contract.py::test_the_mutation_scope_self_heal_runs_before_the_audit_in_ci",
+    "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_checks_match_their_contract",
+    "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_contract_covers_every_check",
     "tests/unit/test_replica_guard_contract.py::test_a_config_without_the_multi_replica_flag_is_treated_as_single_replica",
     "tests/unit/test_replica_guard_contract.py::test_a_single_replica_deployment_is_not_checked",
     "tests/unit/test_replica_guard_contract.py::test_the_prerequisites_are_checked_in_a_fixed_order",

@@ -5,7 +5,7 @@ IMAGE ?= thinkback
 VERSION ?= 0.1.0
 # K8S_DIR：Kustomize 部署目录，环境 overlay 可覆盖为其他目录。
 K8S_DIR ?= k8s
-.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-e2e test-fuzz eval audit load-smoke mutation-audit hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
+.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-e2e test-fuzz eval audit load-smoke mutation-audit gate-real gate-contract hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
 
 proto-gen:
 	# 固定生成器版本：不固定时 grpcio-tools 升级会产出大量无关 diff。
@@ -79,7 +79,7 @@ coverage:
 # test-order 进 check：顺序依赖的用例「单独跑绿、一起跑红」，不换顺序
 # 发现不了；而它们会让变异审计的整批判定变假（见 test-order 的注释）。
 # 全程离线确定：不触真实 PG / Milvus / LLM，不需要任何凭证。
-check: format-check lint typecheck test test-baseline test-order mutation-audit eval
+check: format-check lint typecheck test test-baseline test-order mutation-audit eval gate-contract
 
 # 前端组件测试（vitest，确定性无网络）
 test-ui:
@@ -114,10 +114,22 @@ eval:
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
 
-# 真实栈门禁：本地必跑，不进 CI（真实 Mem0/Milvus 契约与质量）
-# 需要真实 Milvus + 可达的 LLM/embedding endpoint + 可写的 PG。
+# 真实栈门禁：需要真实 Milvus + 可达的 LLM/embedding endpoint + 可写的 PG。
+# 不进 PR 门禁（要真凭据与真实栈），但进 nightly 与手动触发的 real-stack
+# job；门禁的检查契约由 gate-contract 守卫（静态分析，不需要真实栈）。
 gate-real:
 	uv run --group dev python tests/script/gate_real.py
+
+# 真实栈门禁的检查契约守卫：门禁的检查项与地板必须与入库契约一致。
+#
+# 为什么要它：门禁少一项检查、地板被调低，**都不会让门禁变红** —— 它照样
+# 全绿，只是守护的东西变少了。而真实栈门禁平时只在 nightly / 手动触发时
+# 跑，所以「它一直绿」几乎不能说明「它还在检查该检查的东西」。
+#
+# 这道检查走静态分析（AST 读 gate_real.py 里的 record() 调用），不需要
+# 真实栈、不需要凭据，因此能进 make check 与每个 PR 的阻断路径。
+gate-contract:
+	uv run --group dev python tests/eval/check_gate_contract.py
 
 # API 契约模糊测试（schemathesis，审计层：不进 check，分钟级）
 test-fuzz:

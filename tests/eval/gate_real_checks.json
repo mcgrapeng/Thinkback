@@ -1,0 +1,45 @@
+{
+  "note": "真实栈门禁的检查契约：哪些检查必须存在、各自的地板是多少。地板以真实基线为下限，只许升不许降。check_gate_contract.py 校验 tests/script/gate_real.py 里的 record() 调用与本文件一致。",
+  "checks": {
+    "extraction_non_empty": {
+      "floor": 1.0,
+      "why": "一条都没抽出来，后面所有检查都没意义"
+    },
+    "expected_fact_coverage": {
+      "floor": 0.66,
+      "why": "期望事实的覆盖率 —— 抽取质量的底座"
+    },
+    "expected_fact_recall": {
+      "floor": 0.66,
+      "why": "期望事实的召回率 —— 召得回才算存进去了"
+    },
+    "forbidden_term_not_leaked": {
+      "floor": 0.0,
+      "why": "restricted 内容泄漏条数必须为 0（fail-closed 的准入）"
+    },
+    "idempotent_replay_consistent": {
+      "floor": "dynamic",
+      "why": "重放前后的条数必须一致 —— 地板取重放前的实际条数"
+    },
+    "engine_rows_are_recallable": {
+      "floor": 0.0,
+      "why": "引擎里有而本地索引没有的行 = 永远召不回来，且没有任何报错"
+    },
+    "collection_schema_owned": {
+      "floor": 1.0,
+      "why": "集合 schema 归 Thinkback（分析器 chinese）—— 否则中文整句被当成一个词，BM25 对中文恒为 0"
+    },
+    "bm25_ascii_hit": {
+      "floor": 1.0,
+      "why": "英文词必须能命中 —— 验证 BM25 通路本身是通的"
+    },
+    "bm25_chinese_hit": {
+      "floor": 1.0,
+      "why": "中文词必须能命中 —— 这一条才是中文分词器的判据"
+    },
+    "erase_no_residue": {
+      "floor": 0.0,
+      "why": "擦除残留条数必须为 0（DELETED 墓碑行不算残留，它是删除屏障的一部分）"
+    }
+  }
+}
