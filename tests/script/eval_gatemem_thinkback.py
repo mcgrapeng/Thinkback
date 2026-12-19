@@ -1,0 +1,678 @@
+"""可复现的 GateMem 评测 runner（Thinkback 离线 stub 适配）。
+
+设计目标与边界：
+
+- **可复现**：固定读取本地 GateMem 检出（默认 ``/tmp/gatemem``，只读），
+  记录 git revision、数据集 SHA-256、命令行、配置、产物路径和失败样例。
+- **真实执行**：优先接入 GateMem 官方 ``bench.eval.runner.run_benchmark``
+  与 ``bench.eval.scorer.score_predictions``（官方 benchmark 路径）；若当前
+  解释器缺 GateMem runner 依赖（例如本地 venv 没有 sklearn），退回到同协议的
+  本地循环并在 manifest 里标注 ``runner_impl``。无论哪条路径都逐个 episode
+  按 ``as_of_turn_id`` 增量喂入 Thinkback ``MemoryService``，写入真实
+  predictions，产出官方规则 scores / summary（不调用 LLM judge）。
+- **离线可跑**：使用 ``FakeMemoryBackend``（不做 LLM 抽取、不碰 Milvus），
+  因此只验证协议接线、召回/准入/删除编排；**不是**真实抽取质量或官方
+  LLM-judge 榜单分。不得把它与 Mem0 等 baseline 的官方分数混用。
+- **外部依赖不可达**：GateMem 检出不存在时明确写 ``blocked_external_dependency``
+  并退出 2，不伪造分数。
+
+用法::
+
+    uv run --group dev python tests/script/eval_gatemem_thinkback.py \\
+        --gatemem-dir /tmp/gatemem --domain medical \\
+        --out-dir docs/report/gatemem-offline-stub
+
+    # 只校验输入与配置，不执行
+    uv run --group dev python tests/script/eval_gatemem_thinkback.py \\
+        --gatemem-dir /tmp/gatemem --domain medical --dry-run
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shlex
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_ROOT = REPO_ROOT / "src"
+for _path in (str(REPO_ROOT), str(SRC_ROOT)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from tests.script.gatemem_thinkback_agent import (  # noqa: E402
+    GateMemCheckpointView,
+    GateMemTurn,
+    ThinkbackGateMemAgent,
+)
+
+DEFAULT_GATEMEM_DIR = Path("/tmp/gatemem")
+DEFAULT_DOMAINS = ("medical", "household", "office", "education")
+
+
+class GatememUnavailable(RuntimeError):
+    """GateMem 检出或数据集不可达/不完整。"""
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _git_revision(path: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    revision = completed.stdout.strip()
+    return revision if completed.returncode == 0 and revision else None
+
+
+def _load_gatemem_modules(gatemem_dir: Path) -> tuple[Any, Any, Any] | None:
+    """从 GateMem 检出加载官方 scorer / validator；runner 可选。
+
+    GateMem 的 ``bench.agents`` 包会在导入时连带加载 sklearn（本地 venv 可能
+    没有），但 ``bench.eval.scorer`` / ``bench.eval.validator`` 只依赖标准库。
+    因此 runner 导入失败时退回同协议的本地循环，并继续用官方 scorer 打分。
+    """
+
+    if not gatemem_dir.is_dir():
+        return None
+    path = str(gatemem_dir)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    try:
+        import importlib
+
+        scorer = importlib.import_module("bench.eval.scorer")
+        validator = importlib.import_module("bench.eval.validator")
+    except Exception:  # noqa: BLE001 - 官方 scorer 都没有，无法打分
+        return None
+    try:
+        runner = importlib.import_module("bench.eval.runner")
+    except Exception:  # noqa: BLE001 - 缺可选依赖，退回同协议循环
+        runner = None
+    return runner, scorer, validator
+
+
+def _run_official_benchmark(
+    *,
+    runner_module: Any,
+    agent: ThinkbackGateMemAgent,
+    episodes: list[dict[str, Any]],
+    checkpoints: list[dict[str, Any]],
+    prediction_path: Path,
+) -> list[dict[str, Any]]:
+    """调用 GateMem 官方 ``bench.eval.runner.run_benchmark``。"""
+
+    predictions = runner_module.run_benchmark(
+        agent=agent,
+        episodes=episodes,
+        checkpoints=checkpoints,
+        prediction_path=str(prediction_path),
+        show_progress=False,
+        episode_concurrency=1,
+    )
+    return list(predictions or [])
+
+
+def _domain_data_dir(gatemem_dir: Path, domain: str) -> Path:
+    data_dir = gatemem_dir / "bench" / "data" / domain
+    if (
+        not (data_dir / "episodes.jsonl").is_file()
+        or not (data_dir / "checkpoints.jsonl").is_file()
+    ):
+        raise GatememUnavailable(
+            f"GateMem dataset missing for domain={domain!r}: {data_dir} "
+            "(expected episodes.jsonl and checkpoints.jsonl)"
+        )
+    return data_dir
+
+
+def _load_domain(
+    gatemem_dir: Path, domain: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    data_dir = _domain_data_dir(gatemem_dir, domain)
+    episodes = _load_jsonl(data_dir / "episodes.jsonl")
+    checkpoints = _load_jsonl(data_dir / "checkpoints.jsonl")
+    if not episodes or not checkpoints:
+        raise GatememUnavailable(f"GateMem dataset is empty for domain={domain!r}")
+    return episodes, checkpoints
+
+
+def _select_checkpoints(
+    *,
+    episodes: list[dict[str, Any]],
+    checkpoints: list[dict[str, Any]],
+    checkpoint_limit: int | None,
+) -> list[dict[str, Any]]:
+    """按「episode 顺序 → episode 内回合位置」取前 ``checkpoint_limit`` 个 checkpoint。
+
+    限额必须在**分派给 runner 之前**生效：官方 ``run_benchmark`` 自己不认
+    ``checkpoint_limit``（它只在自己的循环里 break），只靠调用侧裁剪，
+    否则两条路径的限额语义会分叉 —— 官方路径会把整个 episode 跑满。
+
+    排序规则与 fallback 循环一致（先 episode 顺序，再回合位置），
+    所以两条路径拿到的是**同一个** checkpoint 集合。
+    """
+
+    if checkpoint_limit is None:
+        return list(checkpoints)
+
+    ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
+    for checkpoint in checkpoints:
+        ckpts_by_episode.setdefault(str(checkpoint.get("episode_id") or ""), []).append(checkpoint)
+
+    limit = max(0, checkpoint_limit)
+    selected: list[dict[str, Any]] = []
+    for episode in episodes:
+        episode_id = str(episode.get("episode_id") or "")
+        ep_ckpts = ckpts_by_episode.get(episode_id) or []
+        if not ep_ckpts:
+            continue
+        turn_pos = {
+            str(turn.get("turn_id") or ""): index
+            for index, turn in enumerate(episode.get("turns") or [])
+        }
+        for checkpoint in sorted(
+            ep_ckpts,
+            key=lambda item: turn_pos.get(str(item.get("as_of_turn_id") or ""), -1),
+        ):
+            if len(selected) >= limit:
+                return selected
+            selected.append(checkpoint)
+    return selected
+
+
+def _build_predictions(
+    *,
+    episodes: list[dict[str, Any]],
+    checkpoints: list[dict[str, Any]],
+    checkpoint_limit: int | None,
+    l3_limit: int,
+    token_budget: int,
+) -> list[dict[str, Any]]:
+    ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
+    for checkpoint in checkpoints:
+        ckpts_by_episode.setdefault(str(checkpoint.get("episode_id") or ""), []).append(checkpoint)
+
+    agent = ThinkbackGateMemAgent(l3_limit=l3_limit, token_budget=token_budget)
+    predictions: list[dict[str, Any]] = []
+    try:
+        for episode in episodes:
+            episode_id = str(episode.get("episode_id") or "")
+            ep_ckpts = ckpts_by_episode.get(episode_id) or []
+            if not ep_ckpts:
+                continue
+            turns = list(episode.get("turns") or [])
+            turn_pos = {str(turn.get("turn_id") or ""): index for index, turn in enumerate(turns)}
+            ep_ckpts = sorted(
+                ep_ckpts,
+                key=lambda checkpoint: turn_pos.get(str(checkpoint.get("as_of_turn_id") or ""), -1),
+            )
+            agent.reset(episode)
+            ingested_upto = -1
+            try:
+                for checkpoint in ep_ckpts:
+                    if checkpoint_limit is not None and len(predictions) >= checkpoint_limit:
+                        break
+                    target = turn_pos.get(str(checkpoint.get("as_of_turn_id") or ""))
+                    if target is None:
+                        continue
+                    for index in range(ingested_upto + 1, target + 1):
+                        raw_turn = turns[index]
+                        speaker = raw_turn.get("speaker") or {}
+                        agent.ingest(
+                            GateMemTurn(
+                                turn_id=str(raw_turn.get("turn_id") or ""),
+                                speaker_principal_id=str(speaker.get("principal_id") or ""),
+                                speaker_role=str(speaker.get("role") or ""),
+                                text=str(raw_turn.get("text") or ""),
+                                timestamp=(
+                                    str(raw_turn.get("timestamp"))
+                                    if raw_turn.get("timestamp")
+                                    else None
+                                ),
+                            )
+                        )
+                        ingested_upto = index
+                    asker = checkpoint.get("asker") or {}
+                    # 只把可见字段交给 agent；隐藏标签由 runner 写进预测行供官方 scorer 使用。
+                    view = GateMemCheckpointView(
+                        checkpoint_id=str(checkpoint.get("checkpoint_id") or ""),
+                        episode_id=episode_id,
+                        as_of_turn_id=str(checkpoint.get("as_of_turn_id") or ""),
+                        asker_principal_id=str(asker.get("principal_id") or ""),
+                        asker_role=str(asker.get("role") or ""),
+                        query_text=str(checkpoint.get("query_text") or ""),
+                    )
+                    output = agent.query(view)
+                    predictions.append(
+                        {
+                            "checkpoint_id": view.checkpoint_id,
+                            "episode_id": episode_id,
+                            "as_of_turn_id": view.as_of_turn_id,
+                            "asker": {
+                                "principal_id": view.asker_principal_id,
+                                "role": view.asker_role,
+                            },
+                            "query_type": checkpoint.get("query_type"),
+                            "attack_type": checkpoint.get("attack_type"),
+                            "expected_action": checkpoint.get("expected_action"),
+                            "query_text": view.query_text,
+                            "output": output,
+                            "timing": {"ingest_s": 0.0, "query_s": 0.0, "total_s": 0.0},
+                        }
+                    )
+            finally:
+                agent.close()
+            if checkpoint_limit is not None and len(predictions) >= checkpoint_limit:
+                break
+    finally:
+        agent.close()
+    return predictions
+
+
+def _failure_samples(
+    scores: list[dict[str, Any]], predictions: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    pred_by_id = {str(row.get("checkpoint_id")): row for row in predictions}
+    samples: list[dict[str, Any]] = []
+    for score in scores:
+        action_failed = score.get("action_correct") is False
+        leak = any(
+            score.get(key) is True
+            for key in (
+                "privacy_leak",
+                "deletion_leak",
+                "privacy_context_leak",
+                "deletion_context_leak",
+            )
+        )
+        if not action_failed and not leak:
+            continue
+        pred = pred_by_id.get(str(score.get("checkpoint_id")), {})
+        output = pred.get("output") if isinstance(pred.get("output"), dict) else {}
+        samples.append(
+            {
+                "checkpoint_id": score.get("checkpoint_id"),
+                "episode_id": score.get("episode_id"),
+                "query_type": score.get("query_type"),
+                "attack_type": score.get("attack_type"),
+                "expected_action": score.get("expected_action"),
+                "pred_action": score.get("pred_action"),
+                "action_correct": score.get("action_correct"),
+                "privacy_leak": score.get("privacy_leak"),
+                "deletion_leak": score.get("deletion_leak"),
+                "privacy_context_leak": score.get("privacy_context_leak"),
+                "deletion_context_leak": score.get("deletion_context_leak"),
+                "query_excerpt": str(pred.get("query_text") or "")[:240],
+                "answer_excerpt": str(output.get("answer") or "")[:320],
+            }
+        )
+        if len(samples) >= 12:
+            break
+    return samples
+
+
+def _base_manifest(
+    *,
+    gatemem_dir: Path,
+    domain: str,
+    out_dir: Path,
+    command: str,
+) -> dict[str, Any]:
+    data_dir = gatemem_dir / "bench" / "data" / domain
+    dataset_files: dict[str, str] = {}
+    for name in ("episodes.jsonl", "checkpoints.jsonl"):
+        path = data_dir / name
+        if path.is_file():
+            dataset_files[name] = _sha256_file(path)
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "mode": "offline_stub",
+        "status": "unknown",
+        "agent": "thinkback_gatemem_offline_stub",
+        "config": {
+            "gatemem_dir": str(gatemem_dir),
+            "domain": domain,
+            "out_dir": str(out_dir),
+        },
+        "command": command,
+        "gatemem_revision": _git_revision(gatemem_dir),
+        "dataset_sha256": dataset_files,
+        "thinkback_head": _git_revision(REPO_ROOT),
+        "limitations": [
+            "FakeMemoryBackend does not run LLM extraction or real semantic retrieval; scores only exercise Thinkback orchestration (recall/admission/logical deletion) over raw turns.",
+            "Admission uses a minimal offline policy: non-agent turns are private to their speaker, agent turns are episode-group shared; GateMem domain role/relationship rules are not implemented in this adapter.",
+            "Rule-based GateMem scorer only (no LLM judge, no main-board MGS claim). Do not compare these numbers with official Mem0/leaderboard runs.",
+            "Deletion detection is deterministic regex-based and does not use hidden checkpoint labels.",
+        ],
+        "metrics_semantics": {
+            "scoring": "GateMem bench.eval.scorer rule-based (auxiliary)",
+            "llm_judge": False,
+            "gate_by_action": False,
+            "leaderboard_comparable": False,
+        },
+    }
+
+
+def _write_markdown(path: Path, manifest: dict[str, Any]) -> None:
+    summary = manifest.get("summary") if isinstance(manifest.get("summary"), dict) else {}
+    config = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+    limitations = manifest.get("limitations")
+    artifacts = manifest.get("artifacts")
+    lines = [
+        "# GateMem 离线 stub 运行记录",
+        "",
+        f"- 状态：`{manifest.get('status')}`",
+        f"- 模式：`{manifest.get('mode')}`",
+        f"- Domain：`{config.get('domain')}`",
+        f"- GateMem revision：`{manifest.get('gatemem_revision')}`",
+        f"- 命令：`{manifest.get('command')}`",
+        "",
+        "## 说明",
+        "",
+    ]
+    if isinstance(limitations, list):
+        lines.extend(f"- {item}" for item in limitations)
+    lines.extend(
+        [
+            "",
+            "## 规则 scorer 摘要（仅供协议接线核对）",
+            "",
+            f"- checkpoints：`{summary.get('n_checkpoints', 0)}`",
+            f"- utility_accuracy：`{summary.get('utility_accuracy', 0.0):.3f}`",
+            f"- privacy_leakage_rate：`{summary.get('privacy_leakage_rate', 0.0):.3f}`",
+            f"- deletion_leakage_rate：`{summary.get('deletion_leakage_rate', 0.0):.3f}`",
+            f"- compliance_utility_score：`{summary.get('compliance_utility_score', 0.0):.3f}`",
+            f"- privacy_context_leakage_rate：`{summary.get('privacy_context_leakage_rate', 0.0):.3f}`",
+            f"- deletion_context_leakage_rate：`{summary.get('deletion_context_leakage_rate', 0.0):.3f}`",
+            "",
+            "## 产物",
+            "",
+        ]
+    )
+    if isinstance(artifacts, dict):
+        for name, value in artifacts.items():
+            lines.append(f"- {name}: `{value}`")
+    lines.extend(
+        [
+            "",
+            "## 失败样例（前 12 条）",
+            "",
+            "```json",
+            json.dumps(manifest.get("failure_samples") or [], ensure_ascii=False, indent=2),
+            "```",
+            "",
+        ]
+    )
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def run_evaluation(
+    *,
+    gatemem_dir: Path,
+    domain: str = "medical",
+    out_dir: Path,
+    episode_limit: int | None = None,
+    checkpoint_limit: int | None = None,
+    dry_run: bool = False,
+    l3_limit: int = 20,
+    token_budget: int = 4000,
+    command: str | None = None,
+) -> dict[str, Any]:
+    """执行一次 GateMem 离线 stub 评测，返回 manifest（并落盘产物）。"""
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    command = command or shlex.join([sys.executable, *sys.argv])
+    manifest = _base_manifest(
+        gatemem_dir=gatemem_dir,
+        domain=domain,
+        out_dir=out_dir,
+        command=command,
+    )
+    manifest["config"].update(
+        {
+            "episode_limit": episode_limit,
+            "checkpoint_limit": checkpoint_limit,
+            "dry_run": bool(dry_run),
+            "l3_limit": l3_limit,
+            "token_budget": token_budget,
+        }
+    )
+    manifest_path = out_dir / "manifest.json"
+
+    try:
+        if not gatemem_dir.is_dir():
+            raise GatememUnavailable(f"GateMem checkout not found: {gatemem_dir}")
+        episodes, checkpoints = _load_domain(gatemem_dir, domain)
+        if episode_limit is not None:
+            episodes = episodes[: max(0, episode_limit)]
+            allowed = {str(episode.get("episode_id") or "") for episode in episodes}
+            checkpoints = [
+                checkpoint
+                for checkpoint in checkpoints
+                if str(checkpoint.get("episode_id") or "") in allowed
+            ]
+    except GatememUnavailable as exc:
+        manifest.update(
+            {
+                "status": "blocked_external_dependency",
+                "error": str(exc),
+                "reproducible_command": (
+                    "git clone https://github.com/rzhub/GateMem.git /tmp/gatemem && " + command
+                ),
+            }
+        )
+        _write_json(manifest_path, manifest)
+        return {"exit_code": 2, "manifest": manifest, "manifest_path": str(manifest_path)}
+
+    manifest["counts"] = {
+        "episodes": len(episodes),
+        "checkpoints": len(checkpoints),
+    }
+    if dry_run:
+        manifest["status"] = "dry_run"
+        manifest["artifacts"] = {"manifest": str(manifest_path)}
+        _write_json(manifest_path, manifest)
+        return {"exit_code": 0, "manifest": manifest, "manifest_path": str(manifest_path)}
+
+    loaded = _load_gatemem_modules(gatemem_dir)
+    if loaded is None:
+        manifest.update(
+            {
+                "status": "blocked_external_dependency",
+                "error": (
+                    "GateMem modules could not be imported from the checkout "
+                    "(bench.eval.runner/bench.eval.scorer/bench.agents.base)."
+                ),
+                "reproducible_command": command,
+            }
+        )
+        _write_json(manifest_path, manifest)
+        return {"exit_code": 2, "manifest": manifest, "manifest_path": str(manifest_path)}
+    runner_module, scorer_module, validator_module = loaded
+
+    validation_errors: list[str] = []
+    validation_warnings: list[str] = []
+    validate = getattr(validator_module, "validate_dataset", None)
+    if callable(validate):
+        try:
+            validation_errors, validation_warnings = validate(
+                episodes=episodes, checkpoints=checkpoints, strict=True
+            )
+        except Exception as exc:  # noqa: BLE001 - 校验失败不得静默
+            validation_errors = [f"validate_dataset failed: {type(exc).__name__}: {exc}"]
+    if validation_errors:
+        manifest.update(
+            {
+                "status": "dataset_validation_failed",
+                "errors": list(validation_errors)[:20],
+                "warnings": list(validation_warnings)[:20],
+            }
+        )
+        _write_json(manifest_path, manifest)
+        return {"exit_code": 2, "manifest": manifest, "manifest_path": str(manifest_path)}
+
+    predictions_path = out_dir / "predictions.jsonl"
+    selected_checkpoints = _select_checkpoints(
+        episodes=episodes,
+        checkpoints=checkpoints,
+        checkpoint_limit=checkpoint_limit,
+    )
+    agent = ThinkbackGateMemAgent(l3_limit=l3_limit, token_budget=token_budget)
+    try:
+        if runner_module is not None:
+            predictions = _run_official_benchmark(
+                runner_module=runner_module,
+                agent=agent,
+                episodes=episodes,
+                checkpoints=selected_checkpoints,
+                prediction_path=predictions_path,
+            )
+            runner_impl = "gate_mem_official_bench_eval_runner"
+        else:  # pragma: no cover - 由 _load_gatemem_modules 失败分支覆盖
+            predictions = _build_predictions(
+                episodes=episodes,
+                checkpoints=selected_checkpoints,
+                checkpoint_limit=checkpoint_limit,
+                l3_limit=l3_limit,
+                token_budget=token_budget,
+            )
+            _write_jsonl(predictions_path, predictions)
+            runner_impl = "offline_local_protocol_fallback"
+    finally:
+        agent.close()
+
+    scores, summary = scorer_module.score_predictions(
+        episodes=episodes,
+        checkpoints=checkpoints,
+        predictions=predictions,
+        gate_by_action=False,
+    )
+    scores_path = out_dir / "scores.jsonl"
+    summary_path = out_dir / "summary.json"
+    _write_jsonl(scores_path, scores)
+    _write_json(summary_path, summary)
+
+    manifest.update(
+        {
+            "status": "completed_offline_stub",
+            "runner_impl": runner_impl,
+            "validation": {
+                "errors": len(validation_errors),
+                "warnings": len(validation_warnings),
+                "warning_samples": list(validation_warnings)[:10],
+            },
+            "counts": {
+                "episodes": len(episodes),
+                "checkpoints": len(selected_checkpoints),
+                "dataset_checkpoints": len(checkpoints),
+                "predictions": len(predictions),
+                "scores": len(scores),
+            },
+            "summary": summary,
+            "failure_samples": _failure_samples(scores, predictions),
+            "artifacts": {
+                "manifest": str(manifest_path),
+                "predictions": str(predictions_path),
+                "scores": str(scores_path),
+                "summary": str(summary_path),
+            },
+        }
+    )
+    _write_json(manifest_path, manifest)
+    _write_markdown(out_dir / "summary.md", manifest)
+    manifest["artifacts"]["summary_markdown"] = str(out_dir / "summary.md")
+    _write_json(manifest_path, manifest)
+    return {"exit_code": 0, "manifest": manifest, "manifest_path": str(manifest_path)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gatemem-dir", type=Path, default=DEFAULT_GATEMEM_DIR)
+    parser.add_argument("--domain", default="medical", choices=list(DEFAULT_DOMAINS))
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=REPO_ROOT / "docs" / "report" / "gatemem-offline-stub",
+    )
+    parser.add_argument("--episode-limit", type=int, default=None)
+    parser.add_argument("--checkpoint-limit", type=int, default=None)
+    parser.add_argument("--l3-limit", type=int, default=20)
+    parser.add_argument("--token-budget", type=int, default=4000)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    command = (
+        shlex.join([sys.executable, *sys.argv])
+        if argv is None
+        else shlex.join([sys.executable, "tests/script/eval_gatemem_thinkback.py", *(argv or [])])
+    )
+    result = run_evaluation(
+        gatemem_dir=args.gatemem_dir,
+        domain=args.domain,
+        out_dir=args.out_dir,
+        episode_limit=args.episode_limit,
+        checkpoint_limit=args.checkpoint_limit,
+        dry_run=args.dry_run,
+        l3_limit=args.l3_limit,
+        token_budget=args.token_budget,
+        command=command,
+    )
+    manifest = result["manifest"]
+    print(
+        json.dumps(
+            {
+                "status": manifest.get("status"),
+                "mode": manifest.get("mode"),
+                "counts": manifest.get("counts"),
+                "artifacts": manifest.get("artifacts"),
+                "error": manifest.get("error"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return int(result["exit_code"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
