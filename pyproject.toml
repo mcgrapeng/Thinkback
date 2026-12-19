@@ -408,6 +408,14 @@ pytest_add_cli_args_test_selection = [
     # 钉住「模式仍命中」+「抽取输出不变」。词表本身已移出变异范围，
     # 这份用例就是它的替代守卫 —— 不选它，词表内容的回归就没人拦。
     "tests/unit/test_slot_vocabulary_golden.py",
+    # 「停止处理」与「隔离」判定的唯一口径（entities.memory_is_processing_stopped
+    # / memory_is_quarantined）：召回 / 列表 / 衰减 / 擦除路径都问它们。
+    # 不选它，这两个谓词的变异体会因为「选择集里没有能杀它的用例」而
+    # 全部存活 —— 门禁看到的是一片红，实际是用例没被选中。
+    "tests/unit/test_entities_trust_state_contract.py",
+    # decay 不碰受保护记忆（entities 两个谓词在清扫循环与候选判定两处的
+    # 调用点）。不选它，decay 里那几条变异体会存活。
+    "tests/unit/test_decay_trust_state_contract.py",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]

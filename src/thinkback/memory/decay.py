@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from thinkback.domain.entities import memory_is_expired
+from thinkback.domain.entities import (
+    memory_is_expired,
+    memory_is_processing_stopped,
+    memory_is_quarantined,
+)
 from thinkback.domain.slots import is_local_index_memory_id, memory_conflict_slot
 
 if TYPE_CHECKING:
@@ -122,6 +126,10 @@ class MemoryDecaySweeper:
         for memory in self._repository.list_memories(user_id, memory_scope_id):
             if memory.memory_status.value != "ACTIVE":
                 continue
+            # 「已停止处理 / 已隔离」不在这里判 —— 判据在
+            # ``_is_decay_candidate`` 里（那是唯一的候选判定口）。
+            # 两处各判一次是重复实现：改一处忘另一处，两个判定就会分叉；
+            # 而分叉的后果是「清扫循环以为该跳过了，候选判定却说是候选」。
             if self._is_decay_candidate(memory, min_valid_at, max_last_recalled):
                 result = self._repository.mark_memory_suppressed(memory.memory_id)
                 if result is not None:
@@ -131,6 +139,11 @@ class MemoryDecaySweeper:
     def _is_decay_candidate(
         self, memory: Any, min_valid_at: datetime, max_last_recalled: datetime
     ) -> bool:
+        # 「已停止处理 / 已隔离」最先判：这两条是**保护**，其余是排除理由。
+        # 顺序有讲究 —— 先判保护，受保护的行就不会被后面的属性访问碰到
+        # （缺属性的遗留行不该在保护判定之前就崩）。
+        if memory_is_processing_stopped(memory) or memory_is_quarantined(memory):
+            return False
         # 墓碑/本地合成行（local-p0: 等）永不 decay
         if is_local_index_memory_id(str(memory.backend_memory_id)):
             return False

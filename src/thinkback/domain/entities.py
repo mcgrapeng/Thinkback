@@ -190,6 +190,30 @@ def memory_is_expired(entry: Any, *, now: datetime | None = None) -> bool:
     return bool(expires_at <= deadline)
 
 
+def memory_is_processing_stopped(entry: Any) -> bool:
+    """ADR-0026「停止处理」标记：召回/摘要/派生/冲突裁决统一判据。
+
+    标记可以落在 ``processing_stopped`` 布尔或 ``processing_stopped_at``
+    时间戳任一字段上；两者任一为真都表示停止处理。存储层与派生路径共用，
+    漏掉一处就会让「已停止处理」的记忆重新进入处理链路。
+    """
+    metadata = getattr(entry, "metadata", None)
+    if not isinstance(metadata, dict):
+        return False
+    return bool(metadata.get("processing_stopped")) or bool(metadata.get("processing_stopped_at"))
+
+
+def memory_is_quarantined(entry: Any) -> bool:
+    """信任治理：被隔离/标记投毒的记忆不得进入召回或派生链路。"""
+    metadata = getattr(entry, "metadata", None)
+    if not isinstance(metadata, dict):
+        return False
+    # 缺键时 ``get`` 给 None，``str(None)`` 是 "none" —— 不是我们要的判据。
+    # 显式写成 ``or ""``：缺键与空串都归一化成空串，两者是同一个意思。
+    trust = str(metadata.get("trust_level") or "").strip().lower()
+    return trust in {"quarantined", "poisoned"} or bool(metadata.get("quarantined"))
+
+
 @dataclass
 class TaskEntry:
     """后台异步任务条目
