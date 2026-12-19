@@ -42,6 +42,7 @@ from thinkback.domain.engine import (
     WriteEvent,
 )
 from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
+from thinkback.domain.proof import ScanOutcome, ScanRecord
 
 #: mem0 的 ``event`` 字段到中立 ``WriteKind`` 的映射。
 #:
@@ -389,6 +390,7 @@ class Mem0EngineAdapter:
         )
         history_rows = int(counts.get("history", 0))
         message_rows = int(counts.get("messages", 0))
+        supported = bool(counts.get("supported", False))
         return EraseReceipt(
             # 擦除范围由**调用方**决定，不由「是否清空消息」推断 ——
             # 清空消息是「删多少」的事，范围是「删谁的」的事，两者不是一回事。
@@ -398,8 +400,35 @@ class Mem0EngineAdapter:
             history_rows=history_rows,
             message_rows=message_rows,
             residual_verified=None,
-            tier_achieved="logical",
+            # 支持清理给 logical（档位由服务层复核后判定）；不支持清理由
+            # 服务层据此封顶为 unreachable —— 与 legacy bridge 同一口径。
+            tier_achieved="logical" if supported else "unreachable",
         )
+
+    def scan_residue(
+        self,
+        *,
+        scope: EngineScope,
+        memory_ids: Sequence[str],
+        message_texts: Sequence[str],
+        purge_all_messages: bool,
+    ) -> ScanRecord:
+        """真实复核 mem0 历史/消息表（ADR-0024）；无扫描能力时诚实降级。"""
+        scanner = getattr(self._backend, "scan_history", None)
+        if not callable(scanner):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail="backend does not expose history scan",
+            )
+        result: ScanRecord = scanner(
+            user_id=scope.user_id,
+            memory_ids=list(memory_ids),
+            namespace=scope.namespace or scope.memory_scope_id,
+            message_texts=list(message_texts),
+            purge_all_messages=purge_all_messages,
+        )
+        return result
 
     # -- 原生能力 -----------------------------------------------------------
 

@@ -75,7 +75,7 @@ def _build_fuzz_app() -> FastAPI:
     限流本身由 tests/unit/test_idempotency.py 等单测覆盖。
     """
 
-    app = create_app()
+    app = create_app(run_startup_tasks=False)
     app.user_middleware = [m for m in app.user_middleware if m.cls is not RateLimitMiddleware]
     return app
 

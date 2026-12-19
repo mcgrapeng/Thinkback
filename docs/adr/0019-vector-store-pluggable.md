@@ -1,5 +1,9 @@
 # 向量库可插拔：Thinkback 不绑定 Milvus
 
+**Status:** partially implemented
+**验收测试:** `tests/unit/test_engine_capabilities.py`; `tests/unit/test_language_capability_matrix.py`; `tests/unit/test_milvus_collection.py`
+**缺口:** 引擎中立端口与能力声明已落地；mem0 向量库配置仍固定 Milvus，Qdrant/pgvector/Weaviate 适配与跨后端评测未落地。
+
 Thinkback 不强制依赖 Milvus。向量存储是可插拔的后端，至少支持 **Milvus / Qdrant / pgvector / Weaviate** 这四个主流高质量实现，并保留「自己声明不支持某个向量库」的能力。
 
 ## 背景

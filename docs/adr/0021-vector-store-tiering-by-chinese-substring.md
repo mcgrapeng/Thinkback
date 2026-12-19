@@ -1,5 +1,9 @@
 # 向量库分档的判据是「中文子串能否命中」，不是「有没有 BM25」
 
+**Status:** accepted
+**验收测试:** `tests/unit/test_language_capability_matrix.py`
+**缺口:** 分档判据已采纳；pgvector/多后端实测与跨后端一致性评测未完成。
+
 **取代 ADR-0019 的分档表**（其「pgvector ❌ BM25（mem0 未实现）」一栏是事实错误），
 并保留 ADR-0019 的其余决定：向量库可插拔、不绑定 Milvus、支持多后端默认 Milvus。
 

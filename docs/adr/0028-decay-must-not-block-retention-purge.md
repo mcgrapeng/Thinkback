@@ -1,5 +1,8 @@
 # decay 不该抢保留期作业的清理时机
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_memory_decay.py`; `tests/unit/test_retention_three_stages_e2e.py`
+
 ADR-0010 把「内容有多旧」与「我们持有它多久没用」分成两件事：
 
 - **TTL / 保留期**：到期先不可达 → 宽限期 → 物理清理；

@@ -95,6 +95,15 @@ def test_parser_reads_the_exposure_opt_in_from_the_environment(
 # ---------------------------------------------------------------------------
 
 
+def test_main_rejects_group_ids_without_a_requester(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_server(monkeypatch)
+
+    assert mcp_main.main(["--group-ids", "admin"]) == 2
+    assert "--requester-id" in capsys.readouterr().err
+
+
 def test_main_runs_the_server_over_stdio(monkeypatch: pytest.MonkeyPatch) -> None:
     """stdio 直接跑 server，不起 http，也不过暴露面闸门。"""
     runs: list[dict[str, Any]] = []

@@ -10,12 +10,14 @@ import 副作用 ``load_dotenv()``）把 ``.env`` 灌进 ``os.environ`` 时才�
 导致数据库配置是否被读取取决于 settings 单例的创建时机。
 """
 
+from __future__ import annotations
+
 import os
 from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import quote_plus
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -203,6 +205,10 @@ class Settings(BaseSettings):
     # user_id 必须与该头一致，头缺失或不一致一律 403 / PERMISSION_DENIED ——
     # 静默改写会掩盖「助手以为在写 A、实际写了 B」的配置错误，响亮拒绝更安全。
     trusted_user_header: str = ""
+    # 请求者与组的受信来源。请求者头非空才启用召回身份绑定；组头必须同时
+    # 配置，哪怕部署当前没有 group 可见性，也不能让调用方自选 group。
+    trusted_requester_header: str = ""
+    trusted_groups_header: str = ""
     readiness_timeout_seconds: float = 3.0
     # 启动回收阈值：running 任务超过该秒数无任何更新（updated_at 停滞），
     # 在服务启动时被回收为 failed（进程被硬杀留下的孤儿任务，否则客户端
@@ -232,6 +238,22 @@ class Settings(BaseSettings):
     grpc_shutdown_grace_seconds: float = 5.0
 
     # ── 字段校验 ──────────────────────────────────────────────────────
+    @field_validator("trusted_requester_header", "trusted_groups_header")
+    @classmethod
+    def validate_trusted_requester_headers(cls, value: str, info: ValidationInfo) -> str:
+        """头名不能是空白；请求者与组必须成对配置。"""
+        if value and not value.strip():
+            raise ValueError(f"{info.field_name} must not be whitespace")
+        return value
+
+    @model_validator(mode="after")
+    def validate_trusted_requester_pair(self) -> Settings:
+        if bool(self.trusted_requester_header) != bool(self.trusted_groups_header):
+            raise ValueError(
+                "trusted_requester_header and trusted_groups_header must be set together"
+            )
+        return self
+
     @field_validator("memory_l3_executor_workers")
     @classmethod
     def validate_memory_l3_executor_workers(cls, value: int) -> int:

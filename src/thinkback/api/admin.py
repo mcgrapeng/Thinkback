@@ -546,8 +546,10 @@ def _scan_memory_type_profiles(profile_dir: str) -> dict[str, Any]:
     """用运行时同一个加载器逐份试载 profile 目录里的全部配置文件。"""
 
     from thinkback.domain.memory_types import load_registry, profile_dirs
+    from thinkback.domain.policy_validation import conflict_policy_findings
 
     results: list[dict[str, Any]] = []
+    all_warnings: list[dict[str, Any]] = []
     for directory in profile_dirs(profile_dir):
         for path in sorted(directory.glob("*.json")):
             entry: dict[str, Any] = {"file": path.name, "directory": str(directory)}
@@ -558,12 +560,24 @@ def _scan_memory_type_profiles(profile_dir: str) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001 - 校验端点的本职就是把错误报全
                 entry.update({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             else:
+                warnings = conflict_policy_findings(registry)
+                all_warnings.extend({"file": path.name, **warning} for warning in warnings)
                 entry.update(
-                    {"ok": True, "namespace": registry.namespace, "types": len(registry.types)}
+                    {
+                        "ok": True,
+                        "namespace": registry.namespace,
+                        "types": len(registry.types),
+                        "conflict_policy_warnings": warnings,
+                    }
                 )
             results.append(entry)
     ok_count = sum(1 for item in results if item.get("ok"))
-    return {"ok": ok_count == len(results), "validated": len(results), "files": results}
+    return {
+        "ok": ok_count == len(results),
+        "validated": len(results),
+        "files": results,
+        "conflict_policy_warnings": all_warnings,
+    }
 
 
 @router.get("/memory-types/validate", operation_id="admin_validate_memory_type_profiles")

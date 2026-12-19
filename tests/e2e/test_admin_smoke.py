@@ -25,7 +25,9 @@ def test_navigation_walk_memories_and_integration(page: Page, frontend_url: str)
     page.goto(frontend_url)
 
     page.get_by_role("link", name="记忆浏览器").click()
-    page.get_by_role("heading", name="MEMORY BROWSER · 记忆浏览器").first.wait_for(timeout=15_000)
+    # 页面标题是纯中文（page-header.tsx：不再写「MEMORY BROWSER · 记忆浏览器」
+    # 那种拉丁大写前缀，与侧栏导航同名）。
+    page.get_by_role("heading", name="记忆浏览器").first.wait_for(timeout=15_000)
     assert "/memories" in page.url
 
     page.get_by_role("link", name="接入协议").click()
@@ -38,7 +40,7 @@ def test_navigation_walk_memories_and_integration(page: Page, frontend_url: str)
 def test_memories_journey_lists_mock_rows(page: Page, frontend_url: str) -> None:
     """记忆浏览器旅程：进入列表 → mock 数据渲染出行。"""
     page.goto(frontend_url + "/memories")
-    page.get_by_role("heading", name="MEMORY BROWSER · 记忆浏览器").first.wait_for(timeout=15_000)
+    page.get_by_role("heading", name="记忆浏览器").first.wait_for(timeout=15_000)
     # 列表有内容（mock MEMORIES 至少一行），空态标题不应出现
     page.wait_for_timeout(800)
     assert page.get_by_text("暂无记忆").count() == 0

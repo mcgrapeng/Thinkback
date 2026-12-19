@@ -377,20 +377,28 @@ def create_app(*, run_startup_tasks: bool = True) -> FastAPI:
     from thinkback.api.trusted_user import TrustedUserHeaderMiddleware
 
     register_exception_handlers(app)
-    if settings.trusted_user_header:
-        # D1 接入层身份绑定：网关注入的受信头与 user_id 不一致 → 403。
-        # 挂在最外层：抢在幂等缓存之前拒绝，别让越权请求进任何业务层。
-        app.add_middleware(TrustedUserHeaderMiddleware, header_name=settings.trusted_user_header)
-        logger.warning(
-            f"trusted user header 已启用：{settings.trusted_user_header} —— "
-            "/v2/memory/* 的 user_id 必须与该头一致"
-        )
     app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(
         RateLimitMiddleware,
         rate_limit_per_minute=settings.memory_rate_limit_per_minute,
         burst=settings.memory_rate_limit_burst,
     )
+    if bool(settings.trusted_requester_header) != bool(settings.trusted_groups_header):
+        raise ValueError("trusted_requester_header and trusted_groups_header must be set together")
+    if settings.trusted_user_header or settings.trusted_requester_header:
+        # Starlette 后注册的中间件先执行。身份必须最外层：否则缓存重放或
+        # 按自报 user 限流会绕开绑定，造成正文泄漏或冒名耗尽额度。
+        app.add_middleware(
+            TrustedUserHeaderMiddleware,
+            header_name=settings.trusted_user_header,
+            enabled=bool(settings.trusted_user_header),
+        )
+        logger.warning(
+            "trusted identity binding 已启用：user_header={} requester_header={} groups_header={}",
+            settings.trusted_user_header or "(off)",
+            settings.trusted_requester_header or "(off)",
+            settings.trusted_groups_header or "(off)",
+        )
 
     app.include_router(health_router)
     _declare_readiness_overload_response(app)

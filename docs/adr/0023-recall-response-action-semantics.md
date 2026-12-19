@@ -1,5 +1,8 @@
 # 召回响应带四态动作语义；拒绝时不得复述受保护内容
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_admission_layer.py`; `tests/unit/test_recall_admission_e2e.py`; `tests/unit/test_memory_grpc.py`
+
 Thinkback 的召回响应新增**动作语义**（`answer` / `answer_redacted` / `refuse` / `no_memory`），
 并把「拒绝与拒答时不得复述受保护内容」写成**契约**（不是文档建议）。
 

@@ -32,6 +32,7 @@ from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
 # 默认值的（``custom_instr = prompt or self.custom_instructions``），所以全局
 # 默认与类型指令由 Thinkback 拼好再传（ADR-0014），配置级留空。
 from thinkback.domain.prompts import DEFAULT_EXTRACTION_INSTRUCTIONS
+from thinkback.domain.proof import ScanOutcome, ScanRecord
 from thinkback.infra.milvus_collection import (
     DEFAULT_ANALYZER_TYPE,
     MilvusMirror,
@@ -934,6 +935,67 @@ class Mem0LibraryMemoryBackend:
             **counts,
         ).info("memory backend history purge completed")
         return counts
+
+    def scan_history(
+        self,
+        *,
+        user_id: str,
+        memory_ids: list[str],
+        namespace: str,
+        message_texts: list[str],
+        purge_all_messages: bool,
+    ) -> ScanRecord:
+        """复核：擦除之后 ``history`` / ``messages`` 里还有没有目标残留。
+
+        ADR-0026/0027：不重新查就说「擦干净了」不算证明。走与独立扫描器
+        共用的 ``scan_history_sqlite``（同一套 SQL）；表结构对不上 / 读不到
+        时返回 ``NOT_SCANNABLE``，不给虚假的 ``NOT_FOUND``。
+        """
+        from thinkback.memory.erase_scanner import scan_history_sqlite
+
+        history_db_path = self.config.get("history_db_path")
+        raw = scan_history_sqlite(
+            str(history_db_path) if isinstance(history_db_path, str) else None,
+            user_id=user_id,
+            namespace=namespace,
+            memory_ids=list(memory_ids),
+            message_texts=list(message_texts),
+            purge_all_messages=purge_all_messages,
+        )
+        if not raw.get("supported"):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail=str(raw.get("detail") or "history scan unsupported"),
+            )
+        if not raw.get("history_scanned") or (
+            (purge_all_messages or bool(message_texts)) and not raw.get("messages_scanned")
+        ):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail=str(raw.get("detail") or "history scan incomplete"),
+            )
+        remaining_history = int(raw.get("history", 0) or 0)
+        remaining_messages = int(raw.get("messages", 0) or 0)
+        if remaining_history or remaining_messages:
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.FOUND,
+                residual_count=remaining_history + remaining_messages,
+                detail=(
+                    f"history rows remain: history={remaining_history}, "
+                    f"messages={remaining_messages}"
+                ),
+            )
+        detail = str(raw.get("detail") or "")
+        if not detail:
+            detail = (
+                "memory history and raw messages have no matching rows"
+                if raw.get("messages_scanned")
+                else "memory history has no matching rows"
+            )
+        return ScanRecord(location="engine_history", outcome=ScanOutcome.NOT_FOUND, detail=detail)
 
     @staticmethod
     def _mem0_session_scope(user_id: str, agent_id: str) -> str:

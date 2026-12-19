@@ -68,6 +68,21 @@ class ScanRecord:
     residual_count: int = 0
     #: 补充说明（如「后端不支持历史清理」）。
     detail: str = ""
+    #: 复核时刻（UTC ISO 8601）—— 三态结论在什么时刻成立。
+    checked_at: str = ""
+    #: 复核方法与范围（结构化、可复算的扫描谓词描述）。
+    method: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """可落字段形态（与 ``_scan_to_dict`` 一致）。"""
+        return {
+            "location": self.location,
+            "outcome": self.outcome.value,
+            "residual_count": self.residual_count,
+            "detail": self.detail,
+            "checked_at": self.checked_at,
+            "method": self.method,
+        }
 
 
 def _scan_to_dict(scan: ScanRecord | dict[str, Any]) -> dict[str, Any]:
@@ -78,12 +93,16 @@ def _scan_to_dict(scan: ScanRecord | dict[str, Any]) -> dict[str, Any]:
             "outcome": scan.outcome.value,
             "residual_count": scan.residual_count,
             "detail": scan.detail,
+            "checked_at": scan.checked_at,
+            "method": scan.method,
         }
     return {
         "location": str(scan.get("location", "")),
         "outcome": str(scan.get("outcome", ScanOutcome.NOT_SCANNABLE.value)),
         "residual_count": int(scan.get("residual_count", 0) or 0),
         "detail": str(scan.get("detail", "")),
+        "checked_at": str(scan.get("checked_at", "")),
+        "method": str(scan.get("method", "")),
     }
 
 
@@ -157,6 +176,20 @@ class EraseProof:
     verified_at: str = ""
     #: **复核方法** —— 怎么验的（哪段代码 / 什么查询 / 什么工具版本）。
     verified_method: str = ""
+    #: 证明等级（ADR-0024）：服务进程内自证 / 可独立复算。
+    #: 服务生成的证明默认为 ``service_attested``；不能用它冒充第三方独立验证。
+    attestation_level: str = "service_attested"
+    #: 复核范围（独立扫描器据此定位要查的存储位置）。
+    user_id: str = ""
+    namespace: str = ""
+    local_memory_ids: tuple[str, ...] = ()
+    round_ids: tuple[str, ...] = ()
+    sessions: tuple[str, ...] = ()
+    #: 扫描器/证明格式版本。
+    scanner_version: str = "1"
+    #: 是否在本次擦除中显式声明停止处理（ADR-0026）及生效时刻。
+    processing_stopped: bool = False
+    processing_stopped_at: str = ""
     #: 额外说明。
     notes: tuple[str, ...] = ()
 
@@ -188,6 +221,15 @@ class EraseProof:
             "engine_rows_purged": self.engine_rows_purged,
             "verified_at": self.verified_at,
             "verified_method": self.verified_method,
+            "attestation_level": self.attestation_level,
+            "user_id": self.user_id,
+            "namespace": self.namespace,
+            "local_memory_ids": list(self.local_memory_ids),
+            "round_ids": list(self.round_ids),
+            "sessions": list(self.sessions),
+            "scanner_version": self.scanner_version,
+            "processing_stopped": self.processing_stopped,
+            "processing_stopped_at": self.processing_stopped_at,
             "notes": list(self.notes),
         }
 
@@ -211,6 +253,22 @@ def new_salt() -> bytes:
     return os.urandom(_SALT_BYTES)
 
 
+def digest_matches(text: str, combined_digest: str) -> bool:
+    """核对器核对一条文本是否匹配证明里的 ``salt_hex:digest_hex``。
+
+    独立扫描器（ADR-0024）与证明自检共用这一函数；只用标准库即可复算。
+    """
+    salt_hex, separator, expected = combined_digest.partition(":")
+    if not separator or not salt_hex or not expected:
+        return False
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    actual = hmac.new(salt, text.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(actual, expected)
+
+
 @dataclass
 class ProofBuilder:
     """累积证明的各部分，最后产出 ``EraseProof``。
@@ -227,6 +285,15 @@ class ProofBuilder:
     engine_rows_purged: int = 0
     verified_at: str = ""
     verified_method: str = ""
+    attestation_level: str = "service_attested"
+    user_id: str = ""
+    namespace: str = ""
+    local_memory_ids: tuple[str, ...] = ()
+    round_ids: tuple[str, ...] = ()
+    sessions: tuple[str, ...] = ()
+    scanner_version: str = "1"
+    processing_stopped: bool = False
+    processing_stopped_at: str = ""
     #: 证明格式版本（构造器固定为 "1"）。
     version: str = "1"
     notes: list[str] = field(default_factory=list)
@@ -293,6 +360,8 @@ class ProofBuilder:
         *,
         residual_count: int = 0,
         detail: str = "",
+        checked_at: str = "",
+        method: str = "",
     ) -> None:
         self._scans.append(
             ScanRecord(
@@ -300,6 +369,8 @@ class ProofBuilder:
                 outcome=outcome,
                 residual_count=residual_count,
                 detail=detail,
+                checked_at=checked_at,
+                method=method,
             )
         )
 
@@ -317,7 +388,17 @@ class ProofBuilder:
             tier=self.tier,
             version=self.version,
             engine_rows_purged=self.engine_rows_purged,
-            verified_at=self.verified_at,
-            verified_method=self.verified_method,
+            verified_at=self.verified_at or datetime.now(UTC).isoformat(),
+            verified_method=self.verified_method
+            or "service_in_process_scan: scan conclusions recorded at build time",
+            attestation_level=self.attestation_level,
+            user_id=self.user_id,
+            namespace=self.namespace,
+            local_memory_ids=tuple(self.local_memory_ids),
+            round_ids=tuple(self.round_ids),
+            sessions=tuple(self.sessions),
+            scanner_version=self.scanner_version,
+            processing_stopped=self.processing_stopped,
+            processing_stopped_at=self.processing_stopped_at,
             notes=tuple(self.notes),
         )

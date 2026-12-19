@@ -1,5 +1,8 @@
 # 召回准入层是领域逻辑，自研但留可插拔边界；不引入通用策略引擎
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_admission_layer.py`; `tests/unit/test_recall_admission_e2e.py`; `tests/unit/test_api_dependency_wiring.py`
+
 Thinkback 在召回路径上新增一层「**requester → 可召回集合**」的准入判定。该判定**自研**，不引入 OPA / Cerbos / Casbin 等通用策略引擎；但**判定逻辑必须放在可替换的边界内**，将来需要时可换实现。
 
 ## 背景

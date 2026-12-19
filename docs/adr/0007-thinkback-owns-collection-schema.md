@@ -1,5 +1,9 @@
 # Milvus collection 由 Thinkback 预建，mem0 接管
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_milvus_collection.py`; `tests/unit/test_eval_collection_isolation.py`; `tests/unit/test_memory_mirror_window.py`
+
+
 Thinkback 自己创建并持有 Milvus collection 的 schema，mem0 发现 collection 已存在且字段齐全时接管读写。
 
 理由：mem0 2.2.1 建 collection 时把 `text` 字段硬编码成不带 `analyzer_params` 的分析器，我们没有配置项能给中文分词器；自己预建才能带上中文分析器、BM25 Function、sparse 字段与两个索引。

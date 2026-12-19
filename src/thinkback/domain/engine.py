@@ -32,6 +32,7 @@ from enum import Flag, StrEnum, auto
 from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from thinkback.domain.admission import AdmissionFilter
+from thinkback.domain.proof import ScanRecord
 
 #: 写入事件的中立类型。
 #:
@@ -485,6 +486,22 @@ class MemoryEngine(Protocol):
 
         引擎不支持时返回 ``engine_rows_purged=0`` 的回执 —— 服务层据此
         把档位封顶为 ``logical``。
+        """
+        ...
+
+    def scan_residue(
+        self,
+        *,
+        scope: EngineScope,
+        memory_ids: Sequence[str],
+        message_texts: Sequence[str],
+        purge_all_messages: bool,
+    ) -> ScanRecord:
+        """真实复核引擎侧历史 / 原始消息里是否还有目标残留（ADR-0024）。
+
+        返回三态里的真实结论：扫不了就是 ``not_scannable``，不能拿
+        ``purge_residue`` 的计数冒充「扫过没找到」。引擎没有这项扫描能力
+        时由适配器返回 ``not_scannable``，而不是假装干净。
         """
         ...
 

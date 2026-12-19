@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -143,7 +145,9 @@ async def test_get_operation_reports_unknown_task(server) -> None:
     不会把「查无此任务」当成功。
     """
     async with create_connected_server_and_client_session(server) as client:
-        result = await client.call_tool("get_operation", {"task_id": "memory-extract:nope"})
+        result = await client.call_tool(
+            "get_operation", {"task_id": "memory-extract:nope", "user_id": "user-1"}
+        )
 
     assert result.isError
     assert "task not found" in result.content[0].text
@@ -272,6 +276,47 @@ async def test_mcp_tool_calls_are_rate_limited() -> None:
     assert "mcp rate limit exceeded" in second.content[0].text
 
 
+async def test_bound_requester_allows_a_legitimate_proxy_and_rejects_spoofing() -> None:
+    """MCP 的绑定身份与 HTTP/gRPC 一致：归属者和请求者可以不同。"""
+    bound = create_mcp_server(
+        _admission_service(),
+        namespace="semiconductor",
+        user_id="patient-9",
+        requester_id="doctor-7",
+        group_ids="cardiology,on-call",
+    )
+    async with create_connected_server_and_client_session(bound) as client:
+        accepted = await client.call_tool(
+            "recall_memories",
+            {"session_id": "session-1", "query": "medication"},
+        )
+        forged = await client.call_tool(
+            "recall_memories",
+            {
+                "session_id": "session-1",
+                "query": "medication",
+                "requester": {"requester_id": "attacker"},
+            },
+        )
+        forged_group = await client.call_tool(
+            "recall_memories",
+            {
+                "session_id": "session-1",
+                "query": "medication",
+                "requester": {"requester_id": "doctor-7", "group_ids": ["admin"]},
+            },
+        )
+
+    assert not accepted.isError
+    assert forged.isError
+    assert forged_group.isError
+
+
+def test_mcp_group_ids_without_requester_are_rejected() -> None:
+    with pytest.raises(ValueError, match="require requester_id"):
+        create_mcp_server(_admission_service(), namespace="semiconductor", group_ids="admin")
+
+
 # ── 准入层启用时的 MCP 召回契约（ADR-0022）────────────────────────────────
 #
 # 审核实测：``recall_memories`` 的参数表里没有请求者身份，准入层一启用
@@ -379,3 +424,60 @@ async def test_recall_with_a_foreign_requester_is_refused_with_a_count() -> None
         assert payload["suggested_action"] == "refuse"
         assert payload["filtered_out"] >= 1
         assert "3nm" not in recalled.content[0].text
+
+
+async def test_get_operation_is_scoped_to_the_caller_user(server) -> None:
+    """任务句柄跨用户查询必须报错，不能返回别人的 scope/result。"""
+    async with create_connected_server_and_client_session(server) as client:
+        appended = await client.call_tool(
+            "append_memory",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "payload": "我负责 3nm 工艺整合",
+                "event_id": "evt-mcp-task-owner",
+            },
+        )
+        assert not appended.isError
+        task_id = _first_task_id(appended.structuredContent or {})
+        owned = await client.call_tool("get_operation", {"task_id": task_id, "user_id": "user-1"})
+        foreign = await client.call_tool("get_operation", {"task_id": task_id, "user_id": "user-2"})
+
+    assert not owned.isError
+    assert foreign.isError
+    assert "task not found" in foreign.content[0].text
+
+
+def _first_task_id(payload: dict[str, Any]) -> str:
+    task_id = str(payload.get("task_id") or "")
+    assert task_id
+    return task_id
+
+
+async def test_mcp_rejects_malformed_requester_payload() -> None:
+    """MCP 面不经过 Pydantic，字符串组与未知字段必须在边界拒绝。"""
+    server = create_mcp_server(_service(), namespace="semiconductor")
+    async with create_connected_server_and_client_session(server) as client:
+        string_groups = await client.call_tool(
+            "recall_memories",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "query": "工艺整合",
+                "requester": {"requester_id": "user-1", "group_ids": "admin"},
+            },
+        )
+        unknown_field = await client.call_tool(
+            "recall_memories",
+            {
+                "user_id": "user-1",
+                "session_id": "session-1",
+                "query": "工艺整合",
+                "requester": {"requester_id": "user-1", "extra": True},
+            },
+        )
+
+    assert string_groups.isError
+    assert "group_ids" in string_groups.content[0].text
+    assert unknown_field.isError
+    assert "unknown fields" in unknown_field.content[0].text

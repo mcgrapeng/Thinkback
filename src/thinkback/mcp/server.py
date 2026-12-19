@@ -24,6 +24,11 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from thinkback.api.memory import _run_read_memory_call, _run_write_memory_call
+from thinkback.api.trusted_user import (
+    bind_requester,
+    parse_group_ids,
+    requester_from_payload,
+)
 from thinkback.domain.admission import AccessGrant, Requester
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.memory.schemas import (
@@ -59,6 +64,8 @@ def create_mcp_server(
     namespace: str = DEFAULT_NAMESPACE,
     *,
     user_id: str | None = None,
+    requester_id: str | None = None,
+    group_ids: str = "",
     rate_limit_per_minute: int | None = None,
     rate_limit_burst: int | None = None,
 ) -> FastMCP:
@@ -83,6 +90,10 @@ def create_mcp_server(
     # 本部署不服务这个 namespace 就不开这个 server：MCP 面是助手唯一的通用
     # 接入协议，让它在绑定时就拒掉，比事后在每个工具里判一次更难绕过。
     _settings.require_namespace(namespace)
+    if requester_id is not None and not requester_id.strip():
+        raise ValueError("requester_id must be non-empty when configured on this MCP deployment")
+    if requester_id is None and group_ids.strip():
+        raise ValueError("group_ids require requester_id on this MCP deployment")
 
     server = FastMCP("thinkback-memory")
 
@@ -120,6 +131,23 @@ def create_mcp_server(
                     f"retry after {max(1, int(wait) + 1)}s"
                 )
         return effective
+
+    def _effective_requester(caller: dict[str, Any] | None) -> Requester | None:
+        claimed = requester_from_payload(caller)
+        if requester_id is not None:
+            if claimed is None:
+                return Requester(
+                    requester_id=requester_id,
+                    group_ids=parse_group_ids(group_ids),
+                )
+            bind_requester(
+                claimed,
+                trusted_requester=requester_id,
+                trusted_groups=group_ids,
+                requester_header="--requester-id",
+                groups_header="--group-ids",
+            )
+        return claimed
 
     @server.tool(
         name="append_memory",
@@ -254,6 +282,9 @@ def create_mcp_server(
         返回带降级状态与降级原因：召回为空时也要看 degradation 字段，
         区分「没有记忆」与「记忆还没写进去」。
         """
+        # 先校验受信请求者身份，再进入限流：伪造身份不得消耗用户的限流额度
+        # （与 HTTP/gRPC 的「身份先于限流」同一语义，ADR-0030）。
+        effective_requester = _effective_requester(requester)
         effective_user = _gate(user_id)
         request = RecallMemoryRequest(
             user_id=effective_user,
@@ -263,11 +294,7 @@ def create_mcp_server(
             l3_limit=l3_limit,
             l3_score_threshold=l3_score_threshold,
             namespace=namespace,
-            requester=(
-                Requester(**{**requester, "group_ids": frozenset(requester.get("group_ids") or ())})
-                if requester is not None
-                else None
-            ),
+            requester=effective_requester,
         )
         return await _run_read_memory_call(service.recall, request)
 
@@ -342,15 +369,30 @@ def create_mcp_server(
     )
     async def get_operation(
         task_id: Annotated[str, Field(description="任务 ID，来自 append_memory / delete_memory。")],
+        user_id: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "用户 ID；只能查询该用户在本 namespace 内的任务。"
+                    "本部署绑定了 user_id 时可不传（传了必须与绑定值一致）。"
+                )
+            ),
+        ] = None,
     ) -> TaskResponse | dict[str, Any]:
         """查询记忆后台任务的最终状态。
 
         写工具返回的是任务句柄：只有这里能确认「真的写进去了」。
-        任务不存在时**报错**而不是返回 not_found 响应 —— 与 HTTP（404）、
-        gRPC（NOT_FOUND）同一语义，客户端按错误分支处理，不会把
-        「查无此任务」当成功。
+        任务不存在或不属于当前用户/namespace 时**报错**而不是返回
+        not_found 响应 —— 与 HTTP（404）、gRPC（NOT_FOUND）同一语义，
+        客户端按错误分支处理，不会把「查无此任务」当成功。
         """
-        task = await _run_read_memory_call(service.get_task, task_id)
+        effective_user = _gate(user_id)
+        task = await _run_read_memory_call(
+            service.get_task,
+            task_id,
+            user_id=effective_user,
+            namespace=namespace,
+        )
         if task is None:
             raise ValueError(f"task not found: {task_id}")
         return task

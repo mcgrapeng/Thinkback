@@ -764,10 +764,19 @@ class RebuildResponse(_message.Message):
     ) -> None: ...
 
 class GetTaskRequest(_message.Message):
-    __slots__ = ("task_id",)
+    __slots__ = ("task_id", "user_id", "namespace")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAMESPACE_FIELD_NUMBER: _ClassVar[int]
     task_id: str
-    def __init__(self, task_id: _Optional[str] = ...) -> None: ...
+    user_id: str
+    namespace: str
+    def __init__(
+        self,
+        task_id: _Optional[str] = ...,
+        user_id: _Optional[str] = ...,
+        namespace: _Optional[str] = ...,
+    ) -> None: ...
 
 class TaskResponse(_message.Message):
     __slots__ = (

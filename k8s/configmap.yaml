@@ -80,6 +80,10 @@ data:
   # 受信调用方身份头（D1）：前面的网关注入时才填（例 X-User-Id），空 = 不启用。
   # 启用后 /v2/memory/* 的 user_id 必须与该头一致（docs/API.md 信任模型）。
   TRUSTED_USER_HEADER: ""
+  # 召回请求者与组的受信来源（ADR-0030）：两项必须成对配置，空 = 不启用。
+  # 网关必须剥离客户端同名头再注入；组用逗号分隔，空组显式写空字符串。
+  TRUSTED_REQUESTER_HEADER: ""
+  TRUSTED_GROUPS_HEADER: ""
   # 本部署服务的 namespace 白名单（逗号分隔），空 = 不限制。
   # 一个部署服务一个租户时填上它：名单外的 namespace 一律 403 / PERMISSION_DENIED，
   # MCP 侧直接拒绝启动（docs/API.md 信任模型）。

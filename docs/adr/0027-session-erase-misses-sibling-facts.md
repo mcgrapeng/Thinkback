@@ -1,5 +1,8 @@
 # 按会话/按条擦除会漏掉同一轮次的「兄弟事实」
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_erase_sibling_facts.py`; `tests/script/real_mem0_erase_verification.py`
+
 ## 背景
 
 真实栈擦除契约（`tests/script/real_mem0_erase_verification.py`）在 Milvus + mem0

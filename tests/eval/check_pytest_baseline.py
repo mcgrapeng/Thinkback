@@ -226,7 +226,9 @@ def main() -> int:
     if args.update:
         try:
             collected = collect_test_ids(args.suite)
-            executed, _, report_path = executed_test_keys(args.suite, None)
+            executed, _, report_path = executed_test_keys(
+                args.suite, Path(args.junit) if args.junit else None
+            )
         except BaselineError as exc:
             print(f"基线更新失败：{exc}", file=sys.stderr)
             return 1

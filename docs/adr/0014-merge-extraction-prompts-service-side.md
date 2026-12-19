@@ -1,5 +1,8 @@
 # 抽取指令在服务侧拼接后传给引擎
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_domain_gap_closure.py`; `tests/unit/test_memory_type_policy.py`; `tests/unit/test_mem0_engine_adapter.py`
+
 引擎的每次写入只能带一份指令，且是覆盖配置级默认值。所以全局默认指令与类型指令由 Thinkback 自己拼接：全局在前、类型在后，一次性传给引擎，配置级默认留空。
 
 理由：类型指令若直接覆盖全局，就会丢掉"语言跟随对话"、"一条事实一条记忆"、"纠正只写新值"这些硬约束，而实测里正是这些约束让一条消息抽出四条干净事实、中文实体逐字保留。合并顺序固定为全局在前类型在后，类型只能加约束，不能删全局硬约束。

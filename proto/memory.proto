@@ -306,6 +306,8 @@ message RebuildResponse {
 
 message GetTaskRequest {
   string task_id = 1;
+  string user_id = 2;
+  string namespace = 3;  // 记忆作用域标签；空值按 "thinkback" 处理
 }
 
 message TaskResponse {

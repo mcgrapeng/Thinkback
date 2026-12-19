@@ -1,5 +1,8 @@
 # 定位修订：治理是准入条件，不是采购项；「可证明」的价值从合规义务降为信任特征
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_doc_drift_contract.py`; `docs/research/` 对照记录
+
 **修订 ADR-0020 的商业化论证**（§6），并把定位的锚点从 GateMem 扩到
 OWASP + 法规。ADR-0020 的技术决定（四档、证明、导出物）**不变**。
 

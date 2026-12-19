@@ -1,5 +1,9 @@
 # Hindsight 接入的部署基线
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_hindsight_deployment_contract.py`; `tests/unit/test_env_centralization_contract.py`
+**说明:** 部署契约与 ConfigMap 已落地；Hindsight 引擎适配器本体不在当前树中。
+
 Thinkback 以 Hindsight 作为 L3 引擎时，服务端必须按本基线配置。基线里的每一条都对应 Hindsight 的一个**默认配置缺口**：不配就会继承它。这些不是建议，是**接入 Hindsight 的准入条件**——任一条不满足，Thinkback 不能对外声明其治理契约。
 
 ## 为什么需要基线

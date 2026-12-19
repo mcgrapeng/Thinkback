@@ -60,6 +60,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--requester-id",
+        default=os.environ.get("THINKBACK_MCP_REQUESTER_ID") or None,
+        help="绑定召回请求者身份；绑定后助手声明的 requester 必须一致。",
+    )
+    parser.add_argument(
+        "--group-ids",
+        default=os.environ.get("THINKBACK_MCP_GROUP_IDS", ""),
+        help="绑定召回请求者的组，逗号分隔；空串表示不属于任何组。",
+    )
+    parser.add_argument(
         "--transport",
         default=os.environ.get("THINKBACK_MCP_TRANSPORT", "stdio"),
         choices=["stdio", "http"],
@@ -89,6 +99,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if (args.requester_id is None or not str(args.requester_id).strip()) and args.group_ids.strip():
+        print("thinkback-mcp: --group-ids 必须与 --requester-id 一起配置", file=sys.stderr)
+        return 2
+    if args.requester_id is not None and not str(args.requester_id).strip():
+        print("thinkback-mcp: --requester-id 不能为空", file=sys.stderr)
+        return 2
 
     # 部署口径的一致性检查：本部署服务哪些 namespace（MEMORY_ALLOWED_NAMESPACES），
     # 与这个 MCP 实例绑定的 namespace 是否对得上。对不上就在启动时报错 ——
@@ -104,7 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     from thinkback.api.dependencies import get_memory_service
 
     service = get_memory_service()
-    server = create_mcp_server(service, namespace=args.namespace, user_id=args.user_id)
+    server = create_mcp_server(
+        service,
+        namespace=args.namespace,
+        user_id=args.user_id,
+        requester_id=args.requester_id,
+        group_ids=args.group_ids,
+    )
 
     if args.transport == "stdio":
         server.run(transport="stdio")

@@ -427,6 +427,13 @@ class DeleteMemoryRequest(BaseModel):
         default=DEFAULT_NAMESPACE,
         description="记忆作用域标签；只删除该 namespace 下的记忆。",
     )
+    stop_processing: bool = Field(
+        default=False,
+        description=(
+            "显式声明停止处理（ADR-0026）：不召回、不派生、不进摘要；"
+            "擦除时与指纹扫描组合可声明 processing_stopped 档。"
+        ),
+    )
 
     @field_validator("namespace")
     @classmethod
@@ -625,6 +632,40 @@ class ManagedMemoryItem(BaseModel):
         default_factory=list,
         description="后端返回或调用方提供的分类标签。",
     )
+    policy_version: str | None = Field(
+        default=None,
+        description="产生这条记忆时的类型注册表策略版本（ADR-0009）；旧数据可能为空。",
+    )
+    extraction_prompt_version: str | None = Field(
+        default=None,
+        description="产生这条记忆时的抽取指令版本（ADR-0009）；未知时为空。",
+    )
+    extractor: str | None = Field(
+        default=None,
+        description="产生这条记忆的抽取方式（mem0 / none 等）。",
+    )
+    suppressed_reason: str | None = Field(
+        default=None,
+        description=(
+            "为何不可召回（例如同槽位被新事实覆盖、decay 抑制、人工下架）；ACTIVE 记忆为空。"
+        ),
+    )
+    erased_tier: str | None = Field(
+        default=None,
+        description="若这条记忆已被擦除，留下的是哪一档（如 logical / backup_expiry）；否则为空。",
+    )
+    processing_stopped: bool = Field(
+        default=False,
+        description="是否已显式停止处理（ADR-0026）：不可召回、不派生、不参与冲突裁决。",
+    )
+    trust_level: str | None = Field(
+        default=None,
+        description="服务端推导的信任等级（trusted / untrusted / system / quarantined）。",
+    )
+    quarantined: bool = Field(
+        default=False,
+        description="是否被隔离/标记投毒（信任治理）：不进入召回与派生链路。",
+    )
 
 
 class AppendMemoryResponse(BaseModel):
@@ -711,20 +752,103 @@ class EraseProofDetail(BaseModel):
     )
     scans: list[dict[str, Any]] = Field(
         default_factory=list,
-        description="各存储位置的扫描结论（location / outcome / residual_count / detail）。",
+        description=(
+            "各存储位置的扫描结论（location / outcome / residual_count / detail / "
+            "checked_at / method）。"
+        ),
     )
     residual_locations: list[str] = Field(
         default_factory=list, description="仍可能留有原文的存储位置。"
     )
     tier: str = Field(
-        description="达成的擦除档位（unreachable / logical / physical / backup_expiry）。"
+        description=(
+            "达成的擦除档位（unreachable / logical / physical / backup_expiry / processing_stopped）。"
+        )
     )
     engine_rows_purged: int = Field(default=0, description="引擎侧实际清除的行数。")
     verified_at: str = Field(
         default="", description="复核时刻（UTC ISO 8601）——结论在什么时刻成立。"
     )
     verified_method: str = Field(default="", description="复核方法——怎么验的。")
+    attestation_level: str = Field(
+        default="service_attested",
+        description=(
+            "证明等级：service_attested = 服务进程内自证；"
+            "independently_verifiable = 可由独立扫描器复算。"
+        ),
+    )
+    user_id: str = Field(default="", description="擦除作用域的用户 ID（独立扫描定位用）。")
+    namespace: str = Field(default="", description="擦除作用域的 namespace（独立扫描定位用）。")
+    local_memory_ids: list[str] = Field(
+        default_factory=list, description="被擦除的本地业务记忆 ID 列表。"
+    )
+    round_ids: list[str] = Field(default_factory=list, description="被擦除的 L1 轮次 ID 列表。")
+    sessions: list[str] = Field(default_factory=list, description="被擦除的会话作用域 ID 列表。")
+    scanner_version: str = Field(default="1", description="扫描器与证明生成协议版本。")
+    processing_stopped: bool = Field(
+        default=False, description="本次擦除是否显式声明停止处理（ADR-0026）。"
+    )
+    processing_stopped_at: str = Field(
+        default="", description="停止处理生效时刻（UTC ISO 8601）；未声明时为空。"
+    )
     notes: list[str] = Field(default_factory=list, description="补充说明。")
+
+
+class ComplianceMemoryEntry(BaseModel):
+    """合规导出中的一条记忆（ADR-0020 §2(c)，可离线核验）。"""
+
+    memory_id: str = Field(description="本地业务记忆 ID。")
+    content_digest: str = Field(
+        description="记忆正文的带盐 SHA-256（salt:hexdigest）；证明不含原文。"
+    )
+    status: MemoryStatus = Field(description="记忆状态。")
+    source_type: SourceType = Field(description="记忆来源类型。")
+    data_classification: DataClassification = Field(description="数据敏感等级。")
+    memory_type: str | None = Field(default=None, description="记忆类型名。")
+    policy_version: str | None = Field(default=None, description="产生该记忆的策略版本。")
+    extraction_prompt_version: str | None = Field(
+        default=None, description="产生该记忆的抽取指令版本。"
+    )
+    extractor: str | None = Field(default=None, description="抽取方式。")
+    valid_at: datetime | None = Field(default=None, description="事实生效时刻。")
+    expires_at: datetime | None = Field(default=None, description="TTL 到期时刻。")
+    recorded_at: datetime | None = Field(default=None, description="写入本地索引的时刻。")
+    source_refs: list[dict[str, str]] = Field(
+        default_factory=list, description="来源回合引用（session_id / round_id）。"
+    )
+    erased_tier: str | None = Field(default=None, description="该记忆已被擦除时记录的擦除档位。")
+    processing_stopped: bool = Field(default=False, description="是否已停止处理（ADR-0026）。")
+    suppressed_reason: str | None = Field(default=None, description="不可召回原因。")
+    trust_level: str | None = Field(default=None, description="服务端推导的信任等级。")
+    quarantined: bool = Field(default=False, description="是否被隔离/标记投毒。")
+    last_recalled_at: datetime | None = Field(default=None, description="最近一次被召回的时刻。")
+    recall_count: int = Field(default=0, description="累计被召回次数。")
+
+
+class ComplianceExportResponse(BaseModel):
+    """合规导出：一次调用导出一份可离线核验的记忆合规报告（ADR-0020 §2(c)）。
+
+    报告回答四件事：有哪些记忆、各自由哪版策略产生、保留到什么时候、
+    擦除到什么档位。擦除证明以原样 proof 附上，核对者可独立复算散列。
+    """
+
+    version: str = Field(default="1", description="报告格式版本。")
+    generated_at: datetime = Field(description="生成时刻（UTC）。")
+    user_id: str = Field(description="导出的用户 ID。")
+    namespace: str = Field(description="导出的 namespace。")
+    attestation_level: str = Field(
+        default="service_attested",
+        description="报告等级；服务生成时固定为 service_attested。",
+    )
+    memories: list[ComplianceMemoryEntry] = Field(
+        default_factory=list, description="该作用域内的记忆条目与谱系。"
+    )
+    erase_proofs: list[dict[str, Any]] = Field(
+        default_factory=list, description="该作用域的擦除证明（原样附上，供离线核验）。"
+    )
+    retention_policy: dict[str, Any] = Field(
+        default_factory=dict, description="保留期作业配置摘要（宽限期 / 批次等）。"
+    )
 
 
 class EraseTierDetail(BaseModel):
@@ -738,13 +862,20 @@ class EraseTierDetail(BaseModel):
     - ``physical``：**物理擦除**。原文已从服务可控的**每一个**存储位置清除，
       且经复核确认不再存在。
     - ``backup_expiry``：**备份过期**。服务侧已尽力清除，但备份/快照里的
-      原文只能等保留期到期。**这是本服务的第四档，且它不宣称「已擦除」。**
+      原文只能等保留期到期。**这是第四档，且它不宣称「已擦除」。**
+    - ``processing_stopped``：**停止处理**（ADR-0026）。原文可能仍在存储/
+      备份中，但已被显式标记为停止除存储外的全部处理（不召回、不派生）。
+      仅在服务可控位置扫描干净、只剩不可控备份面且确有停止处理标记时使用。
 
     ``residual_locations`` 列出**已知仍可能留有原文的位置**。这是这份声明
     存在的意义：只说「擦除完成」而不说清哪里还有，等于没说。
     """
 
-    tier: str = Field(description="擦除档位：unreachable / logical / physical / backup_expiry。")
+    tier: str = Field(
+        description=(
+            "擦除档位：unreachable / logical / physical / backup_expiry / processing_stopped。"
+        )
+    )
     #: 已知仍可能留有原文的位置（引擎历史、LLM trace、备份快照…）。
     residual_locations: list[str] = Field(
         default_factory=list, description="已知仍可能留有原文的存储位置。"
@@ -778,7 +909,11 @@ class DeleteMemoryResponse(BaseModel):
     )
     erase_proof: EraseProofDetail | None = Field(
         default=None,
-        description="擦除证明（ADR-0020）：可被第三方独立核验的证据。",
+        description=(
+            "擦除证明（ADR-0020 / ADR-0024）：服务签发、带盐散列与逐位置扫描结论；"
+            "attestation_level=service_attested 时由独立核验器（thinkback-verify-erase）"
+            "离线复算。"
+        ),
     )
 
 
@@ -794,10 +929,17 @@ class ListMemoriesResponse(BaseModel):
 
 
 class GetMemoryResponse(BaseModel):
-    """单条记忆详情响应"""
+    """单条记忆详情响应。"""
 
     status: str = Field(description="查询结果状态。")
-    memory: ManagedMemoryItem = Field(description="可管理长期记忆详情。")
+    memory: ManagedMemoryItem = Field(description="可管理长期记忆详情")
+    lineage: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "单条记忆的来源谱系：source_refs、来源回合引用、策略/抽取版本、"
+            "当前状态与抑制原因、擦除档位、时间戳。"
+        ),
+    )
 
 
 class UpdateMemoryResponse(BaseModel):
@@ -870,6 +1012,18 @@ class AdminMemoryItem(BaseModel):
     conflict_slot: str | None = Field(
         default=None, description="冲突槽位（由记忆文本派生，治理台展示用）。"
     )
+    policy_version: str | None = Field(default=None, description="产生该记忆的策略版本。")
+    extraction_prompt_version: str | None = Field(
+        default=None, description="产生该记忆的抽取指令版本。"
+    )
+    extractor: str | None = Field(default=None, description="抽取方式。")
+    suppressed_reason: str | None = Field(
+        default=None, description="不可召回的原因（ACTIVE 为空）。"
+    )
+    erased_tier: str | None = Field(default=None, description="该记忆被擦除时记录的档位。")
+    processing_stopped: bool = Field(default=False, description="是否已停止处理（ADR-0026）。")
+    trust_level: str | None = Field(default=None, description="服务端推导的信任等级。")
+    quarantined: bool = Field(default=False, description="是否被隔离/标记投毒。")
 
 
 class L3BackgroundStatusResponse(BaseModel):
@@ -916,3 +1070,7 @@ class ListMemoryTypesResponse(BaseModel):
     namespace: str = Field(description="该清单所属的命名空间。")
     policy_version: str = Field(description="类型注册表的策略版本。")
     types: list[MemoryTypeInfo] = Field(default_factory=list, description="已注册的记忆类型。")
+    conflict_policy_warnings: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="机器可读的冲突策略告警（overwrite 但缺少 per-type 抽取指令）。",
+    )

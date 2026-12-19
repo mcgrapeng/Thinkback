@@ -1,5 +1,8 @@
 # 引擎可插拔与能力声明
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_engine_capabilities.py`; `tests/unit/test_mem0_engine_adapter.py`; `tests/unit/test_retention_three_stages_e2e.py`
+
 Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎注册表 + 能力声明」：服务只依赖一个引擎中立的端口，每个引擎实现时声明自己支持哪些能力；服务按能力决定行为，缺失的可选能力走诚实降级，缺失的强制能力在启动期硬失败。
 
 ## 为什么现在做

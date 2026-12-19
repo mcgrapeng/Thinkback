@@ -1,5 +1,8 @@
 # 定位重塑：从「记忆治理控制平面」到「记忆的可证明契约层」
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_erase_proof.py`; `tests/unit/test_erase_backend_verification.py`; `tests/unit/test_g1_to_g6_coverage.py`
+
 Thinkback 的价值主张不是「记忆治理」——治理是用户看不见、说不清、不会主动买的东西。Thinkback 卖的是**可证明的记忆契约**：让「记忆被正确写入、正确保留、正确擦除」这件事**可被第三方验证**。
 
 ## 背景

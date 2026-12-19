@@ -31,6 +31,8 @@ from thinkback.domain.entities import (
     RecallInputs,
     SummaryEntry,
     TaskEntry,
+    memory_is_processing_stopped,
+    memory_is_quarantined,
 )
 from thinkback.domain.enums import (
     DataClassification,
@@ -1011,7 +1013,12 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                     .order_by(MemoryRecord.created_at, MemoryRecord.memory_id)
                 )
             ).all()
-            return [self._memory_from_record(record) for record in records]
+            return [
+                entry
+                for record in records
+                if not memory_is_processing_stopped(entry := self._memory_from_record(record))
+                and not memory_is_quarantined(entry)
+            ]
 
     def list_memories(self, user_id: str, memory_scope_id: str) -> list[MemoryIndexEntry]:
         return self._run(self._list_memories(user_id, memory_scope_id))
@@ -1180,7 +1187,12 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
             statement = statement.where(MemoryRecord.user_id == user_id)
         async with self.session_factory() as session:
             result = await session.execute(statement)
-            return [self._memory_from_record(record) for record in result.scalars().all()]
+            return [
+                entry
+                for record in result.scalars().all()
+                if not memory_is_processing_stopped(entry := self._memory_from_record(record))
+                and not memory_is_quarantined(entry)
+            ]
 
     async def _delete_memory_rows(self, memory_ids: list[str]) -> int:
         if not memory_ids:
@@ -1349,27 +1361,39 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         self, user_id: str, memory_scope_id: str
     ) -> set[tuple[str | None, str | None]]:
         async with self.session_factory() as session:
-            records = (
-                await session.scalars(
-                    select(MemoryRecord).where(
+            rows = (
+                await session.execute(
+                    select(
+                        MemoryRecord.source_refs,
+                        MemoryRecord.memory_status,
+                        MemoryRecord.memory_metadata,
+                    ).where(
                         and_(
                             MemoryRecord.user_id == user_id,
                             MemoryRecord.memory_scope_id == memory_scope_id,
-                            MemoryRecord.memory_status.in_(
-                                [
-                                    MemoryStatus.DELETED.value,
-                                    MemoryStatus.SUPERSEDED.value,
-                                    # P2#7：decay 记忆的来源不参与重建/摘要（防复活）
-                                    MemoryStatus.SUPPRESSED.value,
-                                ]
-                            ),
                         )
                     )
                 )
             ).all()
             refs: set[tuple[str | None, str | None]] = set()
-            for record in records:
-                refs.update(source_ref_key(source_ref) for source_ref in record.source_refs)
+            terminal = {
+                MemoryStatus.DELETED.value,
+                MemoryStatus.SUPERSEDED.value,
+                MemoryStatus.SUPPRESSED.value,
+            }
+            for raw_refs, status, raw_metadata in rows:
+                metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+                stopped = bool(metadata.get("processing_stopped")) or bool(
+                    metadata.get("processing_stopped_at")
+                )
+                trust = str(metadata.get("trust_level") or "").strip().lower()
+                quarantined = trust in {"quarantined", "poisoned"} or bool(
+                    metadata.get("quarantined")
+                )
+                if status not in terminal and not stopped and not quarantined:
+                    continue
+                for source_ref in raw_refs or []:
+                    refs.add(source_ref_key(source_ref))
             return refs
 
     def excluded_source_refs_for_user(
@@ -1395,23 +1419,35 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         async with self.session_factory() as session:
             rows = (
                 await session.execute(
-                    select(MemoryRecord.source_refs).where(
+                    select(
+                        MemoryRecord.source_refs,
+                        MemoryRecord.memory_status,
+                        MemoryRecord.memory_metadata,
+                    ).where(
                         and_(
                             MemoryRecord.user_id == user_id,
                             MemoryRecord.memory_scope_id == namespace,
-                            MemoryRecord.memory_status.in_(
-                                [
-                                    MemoryStatus.DELETED.value,
-                                    MemoryStatus.SUPERSEDED.value,
-                                    MemoryStatus.SUPPRESSED.value,
-                                ]
-                            ),
                         )
                     )
                 )
             ).all()
             refs: set[tuple[str | None, str | None]] = set()
-            for (raw_refs,) in rows:
+            terminal = {
+                MemoryStatus.DELETED.value,
+                MemoryStatus.SUPERSEDED.value,
+                MemoryStatus.SUPPRESSED.value,
+            }
+            for raw_refs, status, raw_metadata in rows:
+                metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+                stopped = bool(metadata.get("processing_stopped")) or bool(
+                    metadata.get("processing_stopped_at")
+                )
+                trust = str(metadata.get("trust_level") or "").strip().lower()
+                quarantined = trust in {"quarantined", "poisoned"} or bool(
+                    metadata.get("quarantined")
+                )
+                if status not in terminal and not stopped and not quarantined:
+                    continue
                 for source_ref in raw_refs or []:
                     refs.add(source_ref_key(source_ref))
             return refs

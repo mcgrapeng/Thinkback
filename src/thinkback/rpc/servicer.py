@@ -19,6 +19,7 @@ from typing import Any
 import grpc
 from loguru import logger
 
+from thinkback.api.trusted_user import bind_requester
 from thinkback.memory.service import MemoryService
 from thinkback.rpc import memory_pb2 as pb
 from thinkback.rpc import memory_pb2_grpc
@@ -26,6 +27,7 @@ from thinkback.rpc.converters import (
     _SUMMARY_STATE_TO_PB,
     _managed_item_to_pb,
     _served_namespace,
+    _to_requester,
     get_response_to_pb,
     list_response_to_pb,
     rebuild_response_to_pb,
@@ -118,28 +120,57 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
         if not header_name:
             return
         trusted = ""
+        trusted_raw: str | None = None
         for key, value in context.invocation_metadata() or ():
             if key == header_name.lower() and value:
                 trusted = value.strip()
+                trusted_raw = value
                 break
-        user = (getattr(request, "user_id", "") or "").strip()
+        user = getattr(request, "user_id", "") or ""
         if not trusted:
             context.abort(
                 grpc.StatusCode.PERMISSION_DENIED,
                 f"trusted user metadata {header_name!r} is required",
             )
-        if user and user != trusted:
+        if user and user != trusted_raw:
             context.abort(
                 grpc.StatusCode.PERMISSION_DENIED,
                 f"user_id does not match the trusted {header_name!r} metadata",
             )
 
+    def _check_trusted_requester(self, request: Any, context: grpc.ServicerContext) -> None:
+        """准入身份来自网关；不强制代理请求者等于记忆归属者。"""
+        from thinkback.infra.config import settings
+
+        if not settings.trusted_requester_header:
+            return
+        if not settings.trusted_groups_header:
+            context.abort(
+                grpc.StatusCode.PERMISSION_DENIED,
+                "trusted requester header configured without trusted groups header",
+            )
+        metadata = {
+            key.lower(): value
+            for key, value in (context.invocation_metadata() or ())
+            if value is not None
+        }
+        try:
+            bind_requester(
+                _to_requester(request),
+                trusted_requester=metadata.get(settings.trusted_requester_header.lower(), ""),
+                trusted_groups=metadata.get(settings.trusted_groups_header.lower()),
+                requester_header=settings.trusted_requester_header,
+                groups_header=settings.trusted_groups_header,
+            )
+        except ValueError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+
     def AppendEvent(
         self, request: pb.AppendEventRequest, context: grpc.ServicerContext
     ) -> pb.AppendEventResponse:
         """v2 写入契约：一次一条原始事件（与 HTTP /v2/memory/events 同形）。"""
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.append(to_append_event_request(request).to_internal())
             return pb.AppendEventResponse(
@@ -154,8 +185,9 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
             raise RuntimeError("unreachable: _handle_error must abort")  # pragma: no cover
 
     def Recall(self, request: pb.RecallRequest, context: grpc.ServicerContext) -> pb.RecallResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._check_trusted_requester(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.recall(to_recall_request(request))
             items = []
@@ -187,8 +219,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
             raise RuntimeError("unreachable: _handle_error must abort")  # pragma: no cover
 
     def Delete(self, request: pb.DeleteRequest, context: grpc.ServicerContext) -> pb.DeleteResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.delete(to_delete_request(request))
             kw: dict[str, Any] = {
@@ -208,8 +240,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
         self, request: pb.SuppressRequest, context: grpc.ServicerContext
     ) -> pb.SuppressResponse:
         """逻辑下架：不可召回，保留原文与墓碑。"""
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.suppress_memory(to_delete_request(request))
             kw: dict[str, Any] = {
@@ -227,8 +259,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
 
     def Erase(self, request: pb.EraseRequest, context: grpc.ServicerContext) -> pb.EraseResponse:
         """物理擦除：原文不可恢复。"""
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.erase(to_delete_request(request))
             kw: dict[str, Any] = {
@@ -247,8 +279,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
     def ListMemories(
         self, request: pb.ListMemoriesRequest, context: grpc.ServicerContext
     ) -> pb.ListMemoriesResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.list_memory_items(
                 user_id=request.user_id,
@@ -264,8 +296,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
     def GetMemory(
         self, request: pb.GetMemoryRequest, context: grpc.ServicerContext
     ) -> pb.GetMemoryResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.get_memory_item(
                 user_id=request.user_id,
@@ -285,8 +317,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
     def UpdateMemory(
         self, request: pb.UpdateMemoryRequest, context: grpc.ServicerContext
     ) -> pb.UpdateMemoryResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.update_memory(to_update_request(request))
             kw: dict[str, Any] = {
@@ -305,8 +337,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
     def Rebuild(
         self, request: pb.RebuildRequest, context: grpc.ServicerContext
     ) -> pb.RebuildResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.rebuild(to_rebuild_request(request))
             return rebuild_response_to_pb(resp)
@@ -316,10 +348,18 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
             raise RuntimeError("unreachable: _handle_error must abort")  # pragma: no cover
 
     def GetTask(self, request: pb.GetTaskRequest, context: grpc.ServicerContext) -> pb.TaskResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
-            resp = self._svc.get_task(request.task_id)
+            user_id = request.user_id or ""
+            if not user_id.strip():
+                raise ValueError("user_id is required to query a task")
+            namespace = _served_namespace(request.namespace)
+            resp = self._svc.get_task(
+                request.task_id,
+                user_id=user_id,
+                namespace=namespace,
+            )
         except Exception as exc:
             logger.bind(rpc="GetTask", error=str(exc)).warning("grpc get_task failed")
             _handle_error(exc, context)
@@ -334,8 +374,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
         request: pb.L3BackgroundStatusRequest,  # noqa: ARG002
         context: grpc.ServicerContext,
     ) -> pb.L3BackgroundStatusResponse:
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             s = self._svc.l3_background_status()
             return pb.L3BackgroundStatusResponse(
@@ -359,8 +399,8 @@ class MemoryServicer(memory_pb2_grpc.MemoryServiceServicer):
         context: grpc.ServicerContext,
     ) -> pb.ListMemoryTypesResponse:
         """已注册的记忆类型清单（与 HTTP /v2/memory/types 同形）。"""
-        self._limiter.check(request, context)
         self._check_trusted_user(request, context)
+        self._limiter.check(request, context)
         try:
             resp = self._svc.list_memory_types(namespace=_served_namespace(request.namespace))
             return types_response_to_pb(resp)

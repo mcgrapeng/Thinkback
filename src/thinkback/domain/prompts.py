@@ -22,7 +22,7 @@
 from __future__ import annotations
 
 DEFAULT_EXTRACTION_INSTRUCTIONS = """Additional requirements:
-1. Language: write each memory text in the SAME language as the conversation (Chinese conversations → Chinese memories). Never translate Chinese names, nicknames, places, or brands into English.
+1. Language: write each memory text in the SAME language as the conversation, and preserve its script exactly — do not convert between simplified and traditional Chinese, and do not convert between kanji and kana. Never translate names, nicknames, places, or brands.
 2. Output shape: return exactly {"memory": [{"id": "<sequential string>", "text": "<one self-contained memory>"}]}. Every "text" MUST be a plain string; never nest arrays or objects inside it.
 3. Preserve entity values verbatim in their original script (宠物名/昵称/地点/品牌逐字保留). Do NOT transliterate names and do NOT append a parenthetical romanization (e.g. "Mashu (麻薯)").
 4. Corrections write only the new value, never re-state the old one. When the user says "不叫 X，叫 Y" or "改成 Y", record only the new fact Y. Do NOT include X in the same memory text. The superseded memory is handled by a separate update path; your job is to surface the current truth, not the audit trail.

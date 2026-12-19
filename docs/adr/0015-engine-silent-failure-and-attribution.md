@@ -1,9 +1,11 @@
 # 引擎静默失败与归属校验（P0）
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_l3_write_verification.py`; `tests/unit/test_attribution.py`; `tests/unit/test_attribution_wiring.py`
+
 | 元信息项 | 值 |
 | --- | --- |
 | 日期 | 2026-12-08 |
-| 状态 | 已采纳 |
 | 关联提交 | `44a2680`（回读校验）、`32c1fed`（归属校验）、`fe99d1f`（接线 shadow）、`823fd00`（默认 enforce）、`d06ea29`（抽取层） |
 
 ## 背景

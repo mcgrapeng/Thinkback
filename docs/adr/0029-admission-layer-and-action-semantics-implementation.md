@@ -1,5 +1,8 @@
 # 召回准入层与四态动作语义：落地形态与三处偏离
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_admission_layer.py`; `tests/unit/test_recall_admission_e2e.py`; `tests/unit/test_memory_grpc.py`; `tests/unit/test_rpc_mcp_gap_closure.py`
+
 本条记录 ADR-0022（准入层）与 ADR-0023（四态动作语义）的**落地形态**，
 并明确三处**与 ADR 原文不同**的地方 —— 那是实现时撞到的事实约束，
 不是对 ADR 的重新裁决。ADR-0022 与 ADR-0023 的决定本身不变。

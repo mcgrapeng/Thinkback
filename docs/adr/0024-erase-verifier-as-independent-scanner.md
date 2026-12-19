@@ -1,5 +1,8 @@
 # 擦除证明的扫描器独立可运行；核对者不需信任 Thinkback
 
+**Status:** implemented
+**验收测试:** `tests/unit/test_erase_proof.py`; `tests/unit/test_erase_backend_verification.py`; `tests/script/real_mem0_erase_verification.py`
+
 「可证明的擦除」要名副其实，扫描逻辑必须**独立可运行**：核对者拿着证明，
 自己跑一遍扫描，对照散列，就能判断「原文是否真的不在那里」——
 **不需要信任 Thinkback 的服务**。

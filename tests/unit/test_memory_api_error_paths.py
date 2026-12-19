@@ -144,7 +144,28 @@ def test_get_missing_memory_item_returns_404(client, monkeypatch) -> None:
 def test_get_missing_task_returns_404(client, monkeypatch) -> None:
     monkeypatch.setattr("thinkback.api.dependencies._memory_service", real_service())
 
-    response = client.get("/v2/memory/tasks/task-does-not-exist")
+    response = client.get("/v2/memory/tasks/task-does-not-exist", params={"user_id": "user-1"})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "TB-1004"
+
+
+def test_get_task_requires_identity_and_rejects_other_owners(monkeypatch) -> None:
+    service = real_service()
+    with _make_client(monkeypatch, service) as client:
+        appended = client.post("/v2/memory/events", json=append_payload())
+        assert appended.status_code == 200, appended.text
+        task_id = appended.json()["task_id"]
+
+        owned = client.get(f"/v2/memory/tasks/{task_id}", params={"user_id": "user-1"})
+        other_user = client.get(f"/v2/memory/tasks/{task_id}", params={"user_id": "user-2"})
+        other_namespace = client.get(
+            f"/v2/memory/tasks/{task_id}",
+            params={"user_id": "user-1", "namespace": "semiconductor"},
+        )
+        missing_user = client.get(f"/v2/memory/tasks/{task_id}")
+
+    assert owned.status_code == 200
+    assert other_user.status_code == 404
+    assert other_namespace.status_code == 404
+    assert missing_user.status_code == 422

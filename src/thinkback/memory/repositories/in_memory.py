@@ -25,6 +25,8 @@ from thinkback.domain.entities import (
     RecallInputs,
     SummaryEntry,
     TaskEntry,
+    memory_is_processing_stopped,
+    memory_is_quarantined,
 )
 from thinkback.domain.enums import (
     DataClassification,
@@ -374,6 +376,8 @@ class InMemoryMemoryRepository(L1CacheMixin):
             if memory.user_id == user_id
             and memory.memory_scope_id == memory_scope_id
             and memory.memory_status is MemoryStatus.ACTIVE
+            and not memory_is_processing_stopped(memory)
+            and not memory_is_quarantined(memory)
         ]
 
     def recall_inputs(
@@ -468,6 +472,8 @@ class InMemoryMemoryRepository(L1CacheMixin):
             memory
             for memory in self.memories.values()
             if memory.memory_status is MemoryStatus.ACTIVE
+            and not memory_is_processing_stopped(memory)
+            and not memory_is_quarantined(memory)
             and memory.expires_at is not None
             and _as_utc(memory.expires_at) <= _as_utc(before)
             and (memory_scope_id is None or memory.memory_scope_id == memory_scope_id)
@@ -589,8 +595,12 @@ class InMemoryMemoryRepository(L1CacheMixin):
                 and memory.memory_scope_id == memory_scope_id
                 # P2#7：SUPPRESSED（decay）与 DELETED/SUPERSEDED 同口径排除，
                 # 避免重建/摘要把已遗忘事实复活（此前 SUPPRESSED 从未赋值故无影响）。
-                and memory.memory_status
-                in {MemoryStatus.DELETED, MemoryStatus.SUPERSEDED, MemoryStatus.SUPPRESSED}
+                and (
+                    memory.memory_status
+                    in {MemoryStatus.DELETED, MemoryStatus.SUPERSEDED, MemoryStatus.SUPPRESSED}
+                    or memory_is_processing_stopped(memory)
+                    or memory_is_quarantined(memory)
+                )
             ):
                 refs.update(source_ref_key(source_ref) for source_ref in memory.source_refs)
         return refs
@@ -608,11 +618,16 @@ class InMemoryMemoryRepository(L1CacheMixin):
         for memory in self.memories.values():
             if memory.user_id != user_id or memory.memory_scope_id != namespace:
                 continue
-            if memory.memory_status not in {
-                MemoryStatus.DELETED,
-                MemoryStatus.SUPERSEDED,
-                MemoryStatus.SUPPRESSED,
-            }:
+            if (
+                memory.memory_status
+                not in {
+                    MemoryStatus.DELETED,
+                    MemoryStatus.SUPERSEDED,
+                    MemoryStatus.SUPPRESSED,
+                }
+                and not memory_is_processing_stopped(memory)
+                and not memory_is_quarantined(memory)
+            ):
                 continue
             refs.update(source_ref_key(source_ref) for source_ref in memory.source_refs)
         return refs

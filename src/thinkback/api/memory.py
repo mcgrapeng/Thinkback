@@ -31,6 +31,7 @@ from thinkback.infra.config import settings
 from thinkback.memory.schemas import (
     AppendEventRequest,
     AppendMemoryResponse,
+    ComplianceExportResponse,
     DeleteMemoryRequest,
     DeleteMemoryResponse,
     GetMemoryResponse,
@@ -621,6 +622,40 @@ async def get_memory_item(
     return response
 
 
+@router.get(
+    "/export",
+    response_model=ComplianceExportResponse,
+    summary="导出可离线核验的记忆合规报告",
+    operation_id="memory_export_compliance",
+    description=(
+        "导出指定用户与 namespace 的记忆谱系、保留期摘要与历次擦除证明；"
+        "正文以带盐散列呈现，报告可离线复核。"
+    ),
+)
+async def export_compliance_report(
+    user_id: str = Query(description="用户 ID；只导出该用户范围内的记忆。"),
+    namespace: str = Query(
+        default="thinkback",
+        description="记忆作用域标签（企业/应用/助手/垂类）。",
+    ),
+    include_deleted: bool = Query(
+        default=True,
+        description="是否包含已删除或已取代的业务记忆；系统墓碑不会导出。",
+    ),
+    service: MemoryService = Depends(get_memory_service),
+) -> ComplianceExportResponse:
+    logger.bind(user_id=user_id, namespace=namespace).debug(
+        "memory compliance export request received"
+    )
+    _require_served_namespace(namespace)
+    return await _run_read_memory_call(
+        service.export_compliance_report,
+        user_id=user_id,
+        namespace=namespace,
+        include_deleted=include_deleted,
+    )
+
+
 @router.post(
     "/update",
     response_model=UpdateMemoryResponse,
@@ -688,14 +723,30 @@ async def update_memory_item(
     response_model=TaskResponse,
     summary="查询记忆后台任务",
     operation_id="memory_get_task",
-    description="按 task_id 查询写入、删除或重建任务的执行状态、错误和结果。",
+    description=(
+        "按 task_id 与 user_id/namespace 查询写入、删除或重建任务的执行状态、"
+        "错误和结果；不属于该用户或作用域的任务按不存在处理。"
+    ),
 )
 async def get_memory_task(
     task_id: str = Path(description="要查询的记忆后台任务 ID。"),
+    user_id: str = Query(description="用户 ID；只允许查询该用户范围内的任务。"),
+    namespace: str = Query(
+        default="thinkback",
+        description="记忆作用域标签；只允许查询该 namespace 内的任务。",
+    ),
     service: MemoryService = Depends(get_memory_service),
 ) -> TaskResponse:
-    logger.bind(task_id=task_id).debug("memory task request received")
-    task = await _run_read_memory_call(service.get_task, task_id)
+    logger.bind(task_id=task_id, user_id=user_id, namespace=namespace).debug(
+        "memory task request received"
+    )
+    _require_served_namespace(namespace)
+    task = await _run_read_memory_call(
+        service.get_task,
+        task_id,
+        user_id=user_id,
+        namespace=namespace,
+    )
     if task is None:
         raise HTTPException(status_code=404, detail="memory task not found")
     return task

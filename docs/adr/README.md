@@ -4,6 +4,10 @@
 
 记录按编号顺序追加，不修改已采纳的条目；推翻某条决定时新开一条并注明被取代者。
 
+**状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
+
+**索引计数**：30 份 ADR（0001–0030）加 README 索引；`implemented` 26 条，`partially implemented` 3 条（0018/0019/0026），`accepted` 1 条（0021 分档判据已采纳，跨后端实测未完成），`proposed` 0 条，`superseded` 0 条。
+
 ## 记忆与擦除
 
 | # | 决定 | 代价 |
@@ -49,6 +53,7 @@
 | [0027](0027-session-erase-misses-sibling-facts.md) | 按会话/按条擦除也必须删掉同源兄弟事实（同一轮抽取出的多条事实中没进 PG 索引的那些），否则 Milvus 向量与 mem0 history 里仍留明文 | 端口要加「按来源引用查引擎侧记录」能力；SESSION 擦除耗时变长；契约脚本要补同源兄弟断言；本条只定语义 |
 | [0028](0028-decay-must-not-block-retention-purge.md) | decay 跳过已到期的行：它抑制（SUPPRESSED）会让保留期作业再也看不到那条记录，数据无限期留存 | decay 候选集变小；已到期记忆在宽限期内状态仍是 ACTIVE（不可达靠过期过滤，不靠状态位） |
 | [0029](0029-admission-layer-and-action-semantics-implementation.md) | 准入层与四态动作语义的落地形态：ACL 扁平化成单个受众令牌（mem0 的 Milvus 只认顶层标量等值）、准入过滤落成「每组一次查询」、L2 摘要要带受众标签（需迁移）；**审核后的修订**：本地槽位回填也过准入、「没传 requester」改 fail-closed、生产接线装上准入层、gRPC 响应补四态与计数、`answer_redacted` 变为可达 | 标量等值后端上一次召回变 N 次引擎查询；一条记忆只能一个受众；升级前的历史数据在准入开启时不可见 |
+| [0030](0030-trusted-requester-and-group-binding.md) | 召回请求者与组可选绑定到网关注入头；MCP 用启动参数绑定；校验但不覆盖；合法代理不要求请求者等于归属者 | 网关与组目录仍是信任根；attributes 不在当前绑定范围；默认内网兼容行为不变 |
 
 ## 契约与存储
 
@@ -57,3 +62,47 @@
 | [0005](0005-global-round-id.md) | `round_id` 保持全局唯一 | — |
 | [0007](0007-thinkback-owns-collection-schema.md) | Milvus collection 由 Thinkback 预建，mem0 接管 | — |
 | [0011](0011-contract-replaces-in-place.md) | v2 契约直接替换现有端点，不并存 | 旧契约不留兼容层 |
+
+## 状态与验收证据映射（2026-12-19）
+
+| ADR | 状态 | 验收证据 |
+| --- | --- | --- |
+| 0001 | implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_memory_service.py`、`tests/script/real_mem0_erase_verification.py` |
+| 0002 | implemented | `tests/unit/test_classification_contract.py`、`tests/unit/test_service_gap_batch6_privacy.py` |
+| 0003 | implemented | `tests/unit/test_mem0_engine_adapter.py`、`tests/unit/test_service_core_decisions.py` |
+| 0004 | implemented | `tests/unit/test_memory_service.py`、`tests/unit/test_milvus_collection.py` |
+| 0005 | implemented | `tests/unit/test_memory_contracts.py`、`tests/unit/test_integration_contract.py` |
+| 0006 | implemented | `tests/unit/test_memory_retention.py`、`tests/unit/test_memory_decay.py` |
+| 0007 | implemented | `tests/unit/test_milvus_collection.py`、`tests/unit/test_eval_collection_isolation.py`、`tests/unit/test_memory_mirror_window.py` |
+| 0008 | implemented | `tests/unit/test_memory_contracts.py`、`tests/unit/test_mcp_idempotency_contract.py` |
+| 0009 | implemented | `tests/unit/test_memory_type_policy.py`、`tests/unit/test_service_gap_batch6_privacy.py` |
+| 0010 | implemented | `tests/unit/test_retention_contract.py`、`tests/unit/test_retention_three_stages_e2e.py` |
+| 0011 | implemented | `tests/unit/test_api_docs.py`、`tests/fuzz/test_openapi_contract.py` |
+| 0012 | implemented | `tests/unit/test_memory_type_policy.py`、`tests/unit/test_domain_gap_closure.py` |
+| 0013 | implemented | `tests/unit/test_l2_refresh_decisions_contract.py`、`tests/unit/test_recall_policy.py` |
+| 0014 | implemented | `tests/unit/test_domain_gap_closure.py`、`tests/unit/test_memory_type_policy.py` |
+| 0015 | implemented | `tests/unit/test_l3_write_verification.py`、`tests/unit/test_attribution_wiring.py` |
+| 0016 | implemented | `tests/unit/test_engine_capabilities.py`、`tests/unit/test_mem0_engine_adapter.py` |
+| 0017 | implemented | `tests/unit/test_hindsight_deployment_contract.py` |
+| 0018 | partially implemented | `tests/unit/test_language_capability_matrix.py`、`tests/unit/test_memory_contract_honesty.py` |
+| 0019 | partially implemented | `tests/unit/test_engine_capabilities.py`、`tests/unit/test_milvus_collection.py` |
+| 0020 | implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_erase_backend_verification.py` |
+| 0021 | accepted | `tests/unit/test_language_capability_matrix.py` |
+| 0022 | implemented | `tests/unit/test_admission_layer.py`、`tests/unit/test_recall_admission_e2e.py` |
+| 0023 | implemented | `tests/unit/test_admission_layer.py`、`tests/unit/test_recall_admission_e2e.py` |
+| 0024 | implemented | `tests/unit/test_erase_proof.py`、`tests/script/real_mem0_erase_verification.py` |
+| 0025 | implemented | `tests/unit/test_doc_drift_contract.py` |
+| 0026 | partially implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_memory_service.py` |
+| 0027 | implemented | `tests/unit/test_erase_sibling_facts.py`、`tests/script/real_mem0_erase_verification.py` |
+| 0028 | implemented | `tests/unit/test_memory_decay.py`、`tests/unit/test_retention_three_stages_e2e.py` |
+| 0029 | implemented | `tests/unit/test_recall_admission_e2e.py`、`tests/unit/test_memory_grpc.py` |
+| 0030 | implemented | `tests/unit/test_trusted_user_binding.py`、`tests/unit/test_mcp_server.py`、`tests/unit/test_memory_api_error_paths.py` |
+
+## 状态与证据映射说明
+
+- 0017 的引擎适配器本体不在当前树中，但部署基线、ConfigMap 与测试契约已落地；因此状态按「部署契约已实现」记录，不宣称 Hindsight 端到端跑通。
+- 0018 的抽取保持源语言、集合 analyzer 可配置与语言能力矩阵已落地；英文/日语内容判定与多语言运行时评测仍未完成，故为 `partially implemented`。
+- 0019 的引擎中立端口与能力声明已落地；mem0 向量库配置仍固定 `milvus`，其他后端适配与跨后端一致性评测未落地，故为 `partially implemented`。
+- 0021 的分档判据已采纳并取代 0019 的分档表；pgvector/多后端实测待补，故为 `accepted`。
+- 0026 的 `stop_processing` 标记、召回/decay/冲突过滤、证明字段与擦除接线已存在，但仍需补齐全部派生路径与独立核验覆盖，故为 `partially implemented`。
+- 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

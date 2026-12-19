@@ -25,6 +25,7 @@ from thinkback.domain.memory_types import (
     has_profile,
     load_registry,
 )
+from thinkback.domain.policy_validation import conflict_policy_findings
 from thinkback.domain.summarization import SummaryComposer
 from thinkback.infra.config import Settings, settings
 from thinkback.infra.llm import OpenAICompatibleLLMClient
@@ -229,14 +230,13 @@ def _warn_inert_conflict_policies(
     只报不改：补抽取指令会改变抽取形状与既有行为，那是独立一批。
     """
 
-    for spec in registry.types.values():
-        if str(spec.conflict) != "overwrite" or spec.extraction_prompt_text:
-            continue
-        key = (namespace, spec.name)
+    for finding in conflict_policy_findings(registry):
+        type_name = str(finding["type"])
+        key = (namespace, type_name)
         if key in warned:
             continue
         warned.add(key)
-        logger.bind(namespace=namespace, memory_type=spec.name).warning(
+        logger.bind(namespace=namespace, memory_type=type_name).warning(
             "memory type declares conflict='overwrite' but has no per-type extraction "
             "prompt: the overwrite policy can only take effect for facts matching the "
             "fixed P0 slots. Add an extraction_prompt that writes facts as "

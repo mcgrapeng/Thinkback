@@ -28,6 +28,7 @@ from thinkback.domain.engine import (
     WriteEvent,
 )
 from thinkback.domain.ports import MEMORY_LIST_PAGE_LIMIT
+from thinkback.domain.proof import ScanOutcome, ScanRecord
 
 #: 旧式 ``event`` 字段到中立 ``WriteKind`` 的映射（与 mem0 适配器一致）。
 _EVENT_KIND: dict[str, str] = {
@@ -259,6 +260,31 @@ class LegacyBackendEngine:
             # （服务层据此封顶档位并声明残留位置）。
             tier_achieved="logical" if supported else "unreachable",
         )
+
+    def scan_residue(
+        self,
+        *,
+        scope: EngineScope,
+        memory_ids: Sequence[str],
+        message_texts: Sequence[str],
+        purge_all_messages: bool,
+    ) -> ScanRecord:
+        """真实复核旧后端历史/消息表；后端没有扫描入口时返回未扫。"""
+        scanner = getattr(self._backend, "scan_history", None)
+        if not callable(scanner):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail="legacy backend does not expose history scan",
+            )
+        result: ScanRecord = scanner(
+            user_id=scope.user_id,
+            memory_ids=list(memory_ids),
+            namespace=scope.namespace or scope.memory_scope_id,
+            message_texts=list(message_texts),
+            purge_all_messages=purge_all_messages,
+        )
+        return result
 
     def native(self, capability: EngineCapabilities, **kwargs: Any) -> Any:
         raise NotImplementedError(f"旧式后端不支持原生能力 {capability.name}")

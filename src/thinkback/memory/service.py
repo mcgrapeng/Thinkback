@@ -46,7 +46,12 @@ from thinkback.domain.engine import (
     RecallHit,
     WriteEvent,
 )
-from thinkback.domain.entities import memory_is_expired
+from thinkback.domain.entities import (
+    memory_is_expired,
+    memory_is_processing_stopped,
+    memory_is_quarantined,
+)
+from thinkback.domain.erase import derive_erase_tier
 from thinkback.domain.errors import (
     L3WriteUnverifiedError,
     TaskLockExhaustedError,
@@ -58,6 +63,7 @@ from thinkback.domain.memory_types import (
     default_registry,
     extract_attribute_name,
 )
+from thinkback.domain.policy_validation import conflict_policy_findings
 from thinkback.domain.ports import (
     MEMORY_LIST_PAGE_LIMIT,
     HistorySource,
@@ -65,7 +71,7 @@ from thinkback.domain.ports import (
     MemoryRepository,
 )
 from thinkback.domain.prompts import DEFAULT_EXTRACTION_INSTRUCTIONS, build_extraction_prompt
-from thinkback.domain.proof import EraseProof, ProofBuilder, ScanOutcome
+from thinkback.domain.proof import EraseProof, ProofBuilder, ScanOutcome, ScanRecord
 from thinkback.domain.recall_policy import dedupe_and_clip
 from thinkback.domain.safety import (
     messages_are_restricted_or_unsafe,
@@ -96,6 +102,7 @@ from thinkback.domain.summarization import SummaryComposer
 from thinkback.infra.structured_logging import LOGGER_MEMORY
 from thinkback.memory.backends.legacy_bridge import LegacyBackendEngine
 from thinkback.memory.decay import MemoryDecaySweeper
+from thinkback.memory.erase_scanner import scan_local_index_repository
 from thinkback.memory.l2_refresh import L2BackgroundRefresher
 from thinkback.memory.l3 import L3WriteExecutor
 from thinkback.memory.own_extraction import OwnExtractionResult
@@ -112,6 +119,8 @@ from thinkback.memory.schemas import (
     AdminMemoryItem,
     AppendMemoryRequest,
     AppendMemoryResponse,
+    ComplianceExportResponse,
+    ComplianceMemoryEntry,
     DataClassification,
     DeleteMemoryRequest,
     DeleteMemoryResponse,
@@ -166,6 +175,12 @@ _RESERVED_METADATA_KEYS = frozenset(
         "source_text",
         "source_timestamp",
         "source_type",
+        "trust_level",
+        "quarantined",
+        "quarantine_reason",
+        "processing_stopped",
+        "processing_stopped_at",
+        "processing_stopped_reason",
         # 可见性标签（ADR-0022）：已经在顶层落过一份，不再重复进
         # ``custom_metadata``（那里是嵌套子字典，向量库过滤不了）。
         ACL_AUDIENCE_KEY,
@@ -721,9 +736,7 @@ class MemoryService:
         被替换（测试替身靠这个注入慢后端/故障后端），能力声明若在构造时
         定死，端口与后端会各说各话 —— 降级判定会用错能力位。
         """
-        if self._engine is not None:
-            return self._engine.capabilities
-        return _backend_capabilities(self.backend)
+        return self.engine.capabilities
 
     @classmethod
     def _long_term_scope_id(cls, request: Any) -> str:
@@ -2852,6 +2865,9 @@ L2 更新 (缓存失效)
             # 向量库里的事实正文，用原文散列对不上（ADR-0020 复核 B-3）。
             # 删完索引就取不到了，所以要在计划里先存。
             "memory_texts": [str(memory.memory_text) for memory in targets if memory.memory_text],
+            # 被擦除轮次的原始消息正文也随计划落库：history 阶段删除后 L1
+            # 就没法再取原文，proof 阶段要按它真实扫描 messages 表。
+            "message_texts": self._erased_message_texts(source_refs, l3_scope_id),
             "memory_ids": [memory.memory_id for memory in targets],
             "backend_ids": [
                 memory.backend_memory_id
@@ -2861,6 +2877,10 @@ L2 更新 (缓存失效)
             "sessions": sorted(affected_sessions),
             "round_ids": round_ids_by_session,
             "source_refs": source_refs,
+            "processing_stopped": bool(request.stop_processing),
+            "processing_stopped_at": (
+                datetime.now(UTC).isoformat() if request.stop_processing else ""
+            ),
         }
 
     def _erase_source_refs(
@@ -2953,6 +2973,57 @@ L2 更新 (缓存失效)
                     )
         return refs
 
+    def _mark_processing_stopped(
+        self,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        memory_ids: list[str],
+        stopped_at: str,
+    ) -> None:
+        """ADR-0026：显式标记目标记忆停止处理（不再召回/派生/裁决）。
+
+        目标行可能已经 DELETED/SUPERSEDED，仍要保留标记，避免失败续跑期间
+        或扫描阶段被派生路径重新拾起。标记落在 metadata 顶层标量上。
+        """
+        want = set(memory_ids)
+        if not want:
+            return
+        for memory in self.repository.list_memories(user_id, memory_scope_id):
+            if memory.memory_id not in want:
+                continue
+            metadata = dict(getattr(memory, "metadata", {}) or {})
+            if metadata.get("processing_stopped") and (metadata.get("processing_stopped_at") or ""):
+                continue
+            metadata["processing_stopped"] = True
+            metadata["processing_stopped_at"] = stopped_at
+            metadata["processing_stopped_reason"] = "erase_stop_processing"
+            self.repository.update_memory_index(
+                memory.memory_id,
+                backend_memory_id=memory.backend_memory_id,
+                source_refs=list(memory.source_refs or []),
+                memory_text=memory.memory_text,
+                source_type=memory.source_type,
+                data_classification=memory.data_classification,
+                memory_type=memory.memory_type,
+                backend_categories=list(memory.backend_categories or []),
+                metadata=metadata,
+                valid_at=getattr(memory, "valid_at", None),
+                expires_at=getattr(memory, "expires_at", None),
+                recorded_at=getattr(memory, "recorded_at", None),
+            )
+            # 停止处理后旧摘要不得继续经 L2 召回：把来源会话标脏，由后续
+            # 重建/刷新按排除集重算（ADR-0026 的派生停止要求）。
+            for ref in memory.source_refs or []:
+                session_id = str(ref.get("session_id") or "")
+                if session_id:
+                    self.repository.mark_summary(
+                        user_id,
+                        session_id,
+                        SummaryState.DIRTY,
+                        namespace=memory_scope_id,
+                    )
+
     def _add_erase_tombstone(
         self,
         *,
@@ -3036,8 +3107,20 @@ L2 更新 (缓存失效)
             {"session_id": str(ref.get("session_id", "")), "round_id": str(ref.get("round_id", ""))}
             for ref in (plan.get("source_refs") or [])
         ]
+        processing_stopped = bool(plan.get("processing_stopped") or request.stop_processing)
+        processing_stopped_at = str(
+            plan.get("processing_stopped_at")
+            or (datetime.now(UTC).isoformat() if processing_stopped else "")
+        )
         try:
             if "barrier" not in done:
+                if processing_stopped:
+                    self._mark_processing_stopped(
+                        user_id=request.user_id,
+                        memory_scope_id=namespace,
+                        memory_ids=memory_ids,
+                        stopped_at=processing_stopped_at,
+                    )
                 # 屏障先落：后面的删除动作即使失败，被擦除的轮次也不会被
                 # 在飞写入或外部历史重建写回来。
                 self._add_erase_tombstone(
@@ -3130,7 +3213,9 @@ L2 更新 (缓存失效)
                 #   对得上它（ADR-0020 复核 B-3）。
                 # - 轮次原文 → 证明**对话原文**被删。这是引擎侧 history/messages
                 #   表里存的东西，与向量库那份是不同东西。
-                erased_texts = self._erased_message_texts(source_refs, namespace)
+                erased_texts = list(plan.get("message_texts") or []) or self._erased_message_texts(
+                    source_refs, namespace
+                )
                 proof_builder = self._proof_builder_for(request, scope_value)
                 for text in plan.get("memory_texts") or []:
                     # 向量库里被删的是**抽取后的事实** —— 第三方核验时手里
@@ -3149,7 +3234,7 @@ L2 更新 (缓存失效)
                         # user/agent/run），按 scope 删会连别的会话一起删。
                         # 会话级擦除按被擦除轮次的原文正文精确删；只有 ALL 范围
                         # 才清空整个作用域的原始消息。
-                        message_texts=self._erased_message_texts(source_refs, namespace),
+                        message_texts=erased_texts,
                         purge_all_messages=scope_value == DeleteScope.ALL.value,
                     )
                 )
@@ -3188,27 +3273,52 @@ L2 更新 (缓存失效)
                     )
                 mark_done("l1")
 
-            if "audit" not in done:
-                self._record_erase_audit(request, len(memory_ids), backend_ids, purged)
-                mark_done("audit")
-
             if "index" not in done:
-                # 本地索引最后删：前面任何阶段失败，重试都能按计划继续。
+                # 本地索引在扫描前删：proof 阶段要扫「删完之后的残留」，
+                # 索引还在就必然判 found。
                 self.repository.delete_memory_rows(memory_ids)
                 mark_done("index")
 
             if "proof" not in done:
-                # 扫描在删除之后（ADR-0020）：扫的是「删完之后的残留」。
-                # 每扫一个位置就记一条结论 —— **扫不了也要记**，把「没找到」
-                # 与「没看」混成一个状态会让证明失去意义。
-                tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
+                # 扫描在删除之后（ADR-0020 / 0024）：扫的是「删完之后的残留」。
+                # 每扫一个位置就记一条结论 —— 扫不了也记；档位与残留位置
+                # 由这组扫描结论统一推导，保证证明与档位不互相矛盾。
+                current_task = self.repository.get_task(task.task_id) or task
+                history_memory_ids = list(backend_ids)
+                for memory_id in current_task.result.get("deleted_backend_ids") or []:
+                    key = str(memory_id)
+                    if key and key not in history_memory_ids:
+                        history_memory_ids.append(key)
+                scans = self._erase_scans(
+                    request=request,
+                    scope_value=scope_value,
+                    purged=purged,
+                    backend_ids=history_memory_ids,
+                    memory_ids=memory_ids,
+                    sessions=sessions,
+                    round_ids=round_ids,
+                    source_refs=source_refs,
+                    message_texts=list(plan.get("message_texts") or []),
+                )
+                tier_detail = self._erase_tier_detail(
+                    purged=purged,
+                    scope=request.scope,
+                    scans=scans,
+                    processing_stopped=processing_stopped,
+                )
                 proof = self._build_erase_proof(
                     request=request,
                     scope_value=scope_value,
                     purged=purged,
-                    backend_ids=backend_ids,
                     affected_memories=len(memory_ids),
                     tier_detail=tier_detail,
+                    scans=scans,
+                    memory_ids=memory_ids,
+                    sessions=sessions,
+                    round_ids=round_ids,
+                    source_refs=source_refs,
+                    processing_stopped=processing_stopped,
+                    processing_stopped_at=processing_stopped_at,
                 )
 
                 def save_proof(current: TaskEntry) -> None:
@@ -3222,6 +3332,23 @@ L2 更新 (缓存失效)
 
                 self._mutate_task_with_retry(task.task_id, save_proof, strict=True)
                 mark_done("proof")
+
+            if "audit" not in done:
+                current_task = self.repository.get_task(task.task_id) or task
+                tier_payload = current_task.result.get("erase_tier")
+                audit_tier = (
+                    EraseTierDetail(**tier_payload)
+                    if isinstance(tier_payload, dict)
+                    else self._erase_tier_detail(
+                        purged=purged,
+                        scope=request.scope,
+                        processing_stopped=processing_stopped,
+                    )
+                )
+                self._record_erase_audit(
+                    request, len(memory_ids), backend_ids, purged, tier_detail=audit_tier
+                )
+                mark_done("audit")
 
             def finalize(current: TaskEntry) -> None:
                 current.status = TaskStatus.COMPLETED
@@ -3245,10 +3372,15 @@ L2 更新 (缓存失效)
         # ``purged`` 由 history 阶段写入任务结果；读不到时按「未清理」
         # 处理（保守：宁可声明 unreachable 也不谎报已擦除）。
         current_task = self.repository.get_task(task.task_id) or task
-        erased_tier = self._erase_tier_detail(
-            purged=current_task.result.get("purged") or {},
-            scope=request.scope,
-        )
+        tier_payload = current_task.result.get("erase_tier")
+        if isinstance(tier_payload, dict):
+            erased_tier = EraseTierDetail(**tier_payload)
+        else:
+            erased_tier = self._erase_tier_detail(
+                purged=current_task.result.get("purged") or {},
+                scope=request.scope,
+                processing_stopped=processing_stopped,
+            )
         # 证明（ADR-0020）：由 proof 阶段产出，存在任务结果里。
         proof_payload = current_task.result.get("erase_proof")
 
@@ -3484,86 +3616,253 @@ L2 更新 (缓存失效)
         """
         return cls._is_manageable_memory(memory)
 
-    def _build_erase_proof(
+    def _erase_scans(
         self,
         *,
         request: DeleteMemoryRequest,
         scope_value: str,
         purged: dict[str, int],
         backend_ids: list[str],
-        affected_memories: int,
-        tier_detail: EraseTierDetail | None = None,
-    ) -> EraseProof:
-        """产出擦除证明（ADR-0020）。
+        memory_ids: list[str],
+        sessions: list[str],
+        round_ids: dict[str, Any],
+        source_refs: list[dict[str, str]],
+        message_texts: list[str],
+    ) -> list[ScanRecord]:
+        """真实扫描所有「原文可能在的地方」，返回逐位置三态结论。
 
-        **扫描的是「删完之后」的状态。** 每个被扫过的位置一条结论，
-        扫不了的也记一条 —— 证明的价值全在「哪些地方被看过」这个信息上。
-
-        扫的位置与档位判定用同一套词汇（``residual_locations``），
-        否则「档位说还有残留但证明里没扫那个位置」会自相矛盾。
+        这是服务扫描与独立扫描器共用的同一套判断口径（ADR-0024）：不再
+        相信 ``purge_residue`` 返回的计数，也不把 ``local_index`` 写死成
+        ``not_found``。扫不了就记 ``not_scannable``，并写清原因。
         """
-        builder = self._proof_builder_for(request, scope_value)
-        if tier_detail is None:
-            tier_detail = self._erase_tier_detail(purged=purged, scope=request.scope)
-        builder.tier = tier_detail.tier
-        builder.residual_locations = tuple(tier_detail.residual_locations)
-        builder.engine_rows_purged = tier_detail.engine_rows_purged
+        namespace = request.namespace or DEFAULT_NAMESPACE
+        scans: list[ScanRecord] = []
 
-        # 位置一：后端向量记录。逐条点查（backend 阶段已经复核过，这里
-        # 再确认一次并把结论记进证明）。
-        residual = self._residual_backend_ids(
-            user_id=request.user_id,
-            memory_scope_id=request.namespace or DEFAULT_NAMESPACE,
-            target_ids=list(dict.fromkeys([*backend_ids])),
-            scope_all=scope_value == DeleteScope.ALL.value,
-        )
-        builder.record_scan(
-            "vector_store",
-            ScanOutcome.NOT_FOUND if not residual else ScanOutcome.FOUND,
-            residual_count=len(residual),
-            detail="逐条点查后端记录" if not residual else "仍有记录未删",
-        )
-
-        # 位置二：引擎侧抽取历史。引擎不支持清理时是 NOT_SCANNABLE 而不是
-        # NOT_FOUND —— 「没清」与「扫不到」是两回事。
-        if bool(purged.get("supported", False)):
-            builder.record_scan(
-                "engine_history",
-                ScanOutcome.NOT_FOUND,
-                residual_count=0,
-                detail=f"引擎侧历史已清 {int(purged.get('history', 0) or 0)} 行",
+        # 位置一：后端向量记录。逐条点查。没有 POINT_LOOKUP 能力时，点查
+        # 不可用 ⇒ NOT_SCANNABLE（不是 NOT_FOUND）。
+        if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
+            scans.append(
+                ScanRecord(
+                    location="vector_store",
+                    outcome=ScanOutcome.NOT_SCANNABLE,
+                    detail="engine lacks POINT_LOOKUP capability",
+                )
             )
         else:
-            builder.record_scan(
-                "engine_history",
-                ScanOutcome.NOT_SCANNABLE,
-                detail="后端不支持清理引擎侧历史",
+            residual = self._residual_backend_ids(
+                user_id=request.user_id,
+                memory_scope_id=namespace,
+                target_ids=list(dict.fromkeys([*backend_ids])),
+                scope_all=scope_value == DeleteScope.ALL.value,
+            )
+            scans.append(
+                ScanRecord(
+                    location="vector_store",
+                    outcome=ScanOutcome.FOUND if residual else ScanOutcome.NOT_FOUND,
+                    residual_count=len(residual),
+                    detail="逐条点查后端记录" if not residual else "仍有记录未删",
+                )
             )
 
-        # 位置三：本地索引与轮次原文。删除后必然查不到（我们自己控制的
-        # 存储），但仍要扫 —— 证明要覆盖每一个「原文可能在的地方」。
-        builder.record_scan(
-            "local_index",
-            ScanOutcome.NOT_FOUND,
-            detail="本地索引与 L1 轮次原文已随擦除删除",
+        # 位置二：引擎侧历史与原始消息。真实查询（不是采信清理计数）。
+        # 能力声明缺 HISTORY_PURGE 时，即使适配器返回了行数也不能当作
+        # 「可证明已清」—— ADR-0016 要求缺能力则档位封顶。
+        purge_supported = bool(purged.get("supported", False)) and (
+            EngineCapabilities.HISTORY_PURGE in self.engine_capabilities
+        )
+        if not purge_supported:
+            scans.append(
+                ScanRecord(
+                    location="engine_history",
+                    outcome=ScanOutcome.NOT_SCANNABLE,
+                    detail="引擎不支持清理/扫描引擎侧历史",
+                )
+            )
+        else:
+            scanner = getattr(self.engine, "scan_residue", None)
+            if not callable(scanner):
+                scans.append(
+                    ScanRecord(
+                        location="engine_history",
+                        outcome=ScanOutcome.NOT_SCANNABLE,
+                        detail="engine does not expose residue scan",
+                    )
+                )
+            else:
+                try:
+                    scans.append(
+                        scanner(
+                            scope=self._scope(request.user_id, namespace),
+                            memory_ids=list(dict.fromkeys([*backend_ids])),
+                            message_texts=list(message_texts),
+                            purge_all_messages=scope_value == DeleteScope.ALL.value,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - 扫描失败按未扫
+                    scans.append(
+                        ScanRecord(
+                            location="engine_history",
+                            outcome=ScanOutcome.NOT_SCANNABLE,
+                            detail=f"engine history scan failed: {exc}",
+                        )
+                    )
+
+        # 位置三：本地索引 / L1 轮次 / L2 摘要。真实查询服务自己的存储。
+        flattened_round_ids = [
+            str(round_id) for value in round_ids.values() for round_id in (value or []) if round_id
+        ]
+        for ref in source_refs:
+            round_id = str(ref.get("round_id") or "")
+            if round_id and round_id not in flattened_round_ids:
+                flattened_round_ids.append(round_id)
+        scans.append(
+            scan_local_index_repository(
+                self.repository,
+                user_id=request.user_id,
+                namespace=namespace,
+                memory_ids=memory_ids,
+                round_ids=flattened_round_ids,
+                session_ids=sessions,
+            )
         )
 
         # 位置四：备份与快照。**永远不可扫**（服务管不到备份）——如实记
-        # NOT_SCANNABLE，并进 residual_locations。
-        builder.record_scan(
-            "backups",
-            ScanOutcome.NOT_SCANNABLE,
-            detail="备份与快照不在服务控制范围内，只能等保留期到期",
+        # NOT_SCANNABLE，不删除这个标签来假装 physical。
+        scans.append(
+            ScanRecord(
+                location="backups",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail="备份与快照不在服务控制范围内，只能等保留期到期",
+            )
         )
 
-        # 位置五：条目/会话级擦除时，同作用域其他会话的原始消息仍在。
-        if scope_value != DeleteScope.ALL.value:
-            builder.record_scan(
-                "engine_messages_other_sessions",
-                ScanOutcome.NOT_SCANNABLE,
-                detail="引擎侧无 session 维度，同作用域其他会话的原始消息按设计保留",
+        # 位置五：同作用域其他会话的原始消息。
+        # - 按条/会话擦除：引擎历史/消息扫描已确认目标正文不在（NOT_FOUND）
+        #   时，其他会话的无关消息是设计保留，不是本次目标残留；
+        # - ALL 范围：整个作用域的消息都被清掉，引擎历史扫描干净即无残留；
+        # - 引擎扫不了就诚实标未扫。
+        history_scan = next((scan for scan in scans if scan.location == "engine_history"), None)
+        history_clean = history_scan is not None and history_scan.outcome is ScanOutcome.NOT_FOUND
+        if scope_value != DeleteScope.ALL.value and history_clean:
+            scans.append(
+                ScanRecord(
+                    location="engine_messages_other_sessions",
+                    outcome=ScanOutcome.NOT_FOUND,
+                    detail="目标轮次正文已按正文精确清理；其他会话消息按设计保留",
+                )
+            )
+        elif scope_value == DeleteScope.ALL.value and history_clean:
+            scans.append(
+                ScanRecord(
+                    location="engine_messages_other_sessions",
+                    outcome=ScanOutcome.NOT_FOUND,
+                    detail="ALL 范围已清空该作用域的引擎侧原始消息",
+                )
+            )
+        else:
+            scans.append(
+                ScanRecord(
+                    location="engine_messages_other_sessions",
+                    outcome=ScanOutcome.NOT_SCANNABLE,
+                    detail="引擎侧无 session 维度，无法核对其他会话消息",
+                )
             )
 
+        # 位置六：同源兄弟事实。
+        # - SOURCE_REF_LOOKUP 存在：按条/会话已一起删并纳入后端复核；ALL 由
+        #   delete_scope 覆盖暗数据。后端点查干净即无兄弟残留；
+        # - 缺能力：暗数据既删不掉也扫不了，必须显式登记（ADR-0027）。
+        vector_scan = next((scan for scan in scans if scan.location == "vector_store"), None)
+        vector_clean = vector_scan is not None and vector_scan.outcome is ScanOutcome.NOT_FOUND
+        if EngineCapabilities.SOURCE_REF_LOOKUP in self.engine_capabilities:
+            scans.append(
+                ScanRecord(
+                    location="engine_sibling_facts",
+                    outcome=(
+                        ScanOutcome.NOT_FOUND
+                        if vector_clean and history_clean
+                        else ScanOutcome.NOT_SCANNABLE
+                    ),
+                    detail=(
+                        "同源兄弟事实已纳入后端与引擎历史扫描"
+                        if vector_clean and history_clean
+                        else "同源兄弟事实的后端/历史扫描未完成"
+                    ),
+                )
+            )
+        else:
+            scans.append(
+                ScanRecord(
+                    location="engine_sibling_facts",
+                    outcome=ScanOutcome.NOT_SCANNABLE,
+                    detail="engine lacks SOURCE_REF_LOOKUP; sibling facts unverifiable",
+                )
+            )
+        return scans
+
+    def _build_erase_proof(
+        self,
+        *,
+        request: DeleteMemoryRequest,
+        scope_value: str,
+        purged: dict[str, int],
+        affected_memories: int,
+        tier_detail: EraseTierDetail | None = None,
+        scans: list[ScanRecord] | None = None,
+        memory_ids: list[str] | None = None,
+        sessions: list[str] | None = None,
+        round_ids: dict[str, Any] | None = None,
+        source_refs: list[dict[str, str]] | None = None,
+        processing_stopped: bool = False,
+        processing_stopped_at: str = "",
+    ) -> EraseProof:
+        """产出擦除证明（ADR-0020 / 0024）。
+
+        扫描是真实查询（见 ``_erase_scans``），档位与残留位置由扫描结论
+        推导（``derive_erase_tier``），证明里的 ``scans`` / ``tier`` /
+        ``residual_locations`` 来自同一份扫描结论 —— 不会自相矛盾。
+        """
+        builder = self._proof_builder_for(request, scope_value)
+        if tier_detail is None:
+            tier_detail = self._erase_tier_detail(
+                purged=purged, scope=request.scope, scans=scans or []
+            )
+        builder.tier = tier_detail.tier
+        builder.residual_locations = tuple(tier_detail.residual_locations)
+        builder.engine_rows_purged = tier_detail.engine_rows_purged
+        builder.user_id = request.user_id
+        builder.namespace = request.namespace or DEFAULT_NAMESPACE
+        builder.local_memory_ids = tuple(memory_ids or [])
+        builder.sessions = tuple(sessions or [])
+        flattened_round_ids: list[str] = []
+        for value in (round_ids or {}).values():
+            for round_id in value or []:
+                text = str(round_id)
+                if text and text not in flattened_round_ids:
+                    flattened_round_ids.append(text)
+        for ref in source_refs or []:
+            round_id = str(ref.get("round_id") or "")
+            if round_id and round_id not in flattened_round_ids:
+                flattened_round_ids.append(round_id)
+        builder.round_ids = tuple(flattened_round_ids)
+        builder.processing_stopped = processing_stopped
+        builder.processing_stopped_at = processing_stopped_at
+        builder.verified_at = datetime.now(UTC).isoformat()
+        builder.verified_method = (
+            "service_in_process_scan: real storage queries "
+            "(backend point lookup, engine history sqlite scan, local index/round/summary scan)"
+        )
+        builder.attestation_level = "service_attested"
+
+        for scan in scans or []:
+            builder.record_scan(
+                scan.location,
+                scan.outcome,
+                residual_count=scan.residual_count,
+                detail=scan.detail,
+                checked_at=scan.checked_at,
+                method=scan.method,
+            )
         return builder.build(affected_memories=affected_memories)
 
     def _proof_builder_for(self, request: DeleteMemoryRequest, scope_value: str) -> ProofBuilder:
@@ -3606,71 +3905,74 @@ L2 更新 (缓存失效)
         *,
         purged: dict[str, int],
         scope: DeleteScope,
+        scans: list[ScanRecord] | None = None,
+        processing_stopped: bool = False,
     ) -> EraseTierDetail:
-        """判定擦除档位并如实声明残留位置（ADR-0020）。
+        """判定擦除档位并如实声明残留位置（ADR-0001 / 0016 / 0020 / 0026）。
 
-        **判据是「能力 + 复核结果」，不是间接推断。** 旧实现用「原始消息
-        有没有清掉」反推状态（``purge_state`` 三值），那既不是四档，也
-        回答不了「数据还在哪里」。
+        判据统一收口到 ``domain.erase.derive_erase_tier``：由**真实扫描结论**
+        推导档位、残留位置与 verified。没有扫描结果（例如旧任务结果里只
+        有 ``purged``）时按保守口径推导：备份不可扫、引擎历史只认 supported。
 
-        四档的达成条件：
-
-        | 档 | 条件 |
-        | --- | --- |
-        | ``physical`` | 引擎侧历史被清理（``supported``）**且**残留位置为空 |
-        | ``logical`` | 记录已删且复核通过，但引擎侧历史未清（或有已知残留） |
-        | ``backup_expiry`` | 清理了可控位置，但备份/快照里的原文只能等保留期 |
-        | ``unreachable`` | 后端不支持清理（``supported=False``） |
-
-        ``residual_locations`` 是这份声明的核心：只说「擦除完成」而不说清
-        哪里还有，等于没说。列出来才是可核验的。
+        ``processing_stopped`` 仅在显式停止处理且只剩不可控备份面时可达；
+        当前没有停止处理标记的持久化，因此默认不宣称。
         """
-        supported = bool(purged.get("supported", False))
         history_rows = int(purged.get("history", 0) or 0)
         message_rows = int(purged.get("messages", 0) or 0)
+        engine_purge_supported = bool(purged.get("supported", False)) and (
+            EngineCapabilities.HISTORY_PURGE in self.engine_capabilities
+        )
+        # 能力位是唯一依据：后端/测试替身不声明就不是「会删」。
+        scoped_erase_supported = EngineCapabilities.SCOPED_ERASE in self.engine_capabilities
 
-        residual: list[str] = []
-        if not supported:
-            # 后端没有可清理的引擎历史（未配置 history db / 测试后端）：
-            # 原文可能仍在引擎侧的抽取历史里。
-            residual.append("engine_history")
-        else:
-            # 清理发生了，但「清理了 N 行」不等于「只剩 N 行」——服务
-            # 不知道引擎侧还有什么。**备份与快照是已知的外围残留面**：
-            # 原文可能在历史备份里，只能等保留期到期（第四档）。
-            residual.append("backups")
-        if scope is not DeleteScope.ALL:
-            # 条目/会话级擦除按**原文正文**精确删被擦除轮次的消息，**同一
-            # namespace 里其他会话的原始消息不动**（引擎侧没有 session
-            # 维度可按会话删）。这是设计选择，不是遗漏 —— 但它意味着
-            # 「这个作用域里的原文已经没了」这句话**不成立**，必须声明。
-            residual.append("engine_messages_other_sessions")
-        if scope is not DeleteScope.ALL and (
-            EngineCapabilities.SOURCE_REF_LOOKUP not in self.engine_capabilities
-        ):
-            # 引擎不支持按来源引用查找 ⇒ 找不出同一轮抽出的「兄弟事实」
-            # （ADR-0027）。索引里只留了一条，其余的暗数据**删不掉**，
-            # 而它们带着同一轮的原文明文。必须声明这个残留面 ——
-            # 不声明就是谎报「已擦除」。
-            residual.append("engine_sibling_facts")
+        if scans is None:
+            # 保守回退：没有真实扫描结果时，只保留已知的能力事实，不伪造
+            # NOT_FOUND（除了 engine_history 的 cap 由 purged.support 表示）。
+            scans = [
+                ScanRecord(
+                    location="engine_history",
+                    outcome=(
+                        ScanOutcome.NOT_FOUND
+                        if engine_purge_supported
+                        else ScanOutcome.NOT_SCANNABLE
+                    ),
+                    detail="legacy purged-only fallback",
+                ),
+                ScanRecord(
+                    location="backups",
+                    outcome=ScanOutcome.NOT_SCANNABLE,
+                    detail="备份与快照不在服务控制范围内，只能等保留期到期",
+                ),
+            ]
+            if scope is not DeleteScope.ALL:
+                scans.append(
+                    ScanRecord(
+                        location="engine_messages_other_sessions",
+                        outcome=ScanOutcome.NOT_SCANNABLE,
+                        detail="引擎侧无 session 维度，同作用域其他会话的原始消息按设计保留",
+                    )
+                )
+            if scope is not DeleteScope.ALL and (
+                EngineCapabilities.SOURCE_REF_LOOKUP not in self.engine_capabilities
+            ):
+                scans.append(
+                    ScanRecord(
+                        location="engine_sibling_facts",
+                        outcome=ScanOutcome.NOT_SCANNABLE,
+                        detail="engine lacks SOURCE_REF_LOOKUP; sibling facts unverifiable",
+                    )
+                )
 
-        if not supported:
-            tier = "unreachable"
-        elif residual:
-            # 可控位置清了，但备份里的原文只能等保留期 —— 这是 ADR-0001 的
-            # 第四档「备份过期」，它**不宣称已擦除**。
-            tier = "backup_expiry"
-        else:
-            tier = "physical"
-
+        tier, residual, verified = derive_erase_tier(
+            scans=scans,
+            engine_purge_supported=engine_purge_supported,
+            scoped_erase_supported=scoped_erase_supported,
+            processing_stopped=processing_stopped,
+        )
         return EraseTierDetail(
             tier=tier,
             residual_locations=residual,
-            # **不能无条件写 True**（ADR-0016 §3「查不到就按还在」）：
-            # 后端不支持清理（supported=False）时什么都没验出来，写
-            # 「已复核」就是谎报。复核的细节在证明里（verified_at /
-            # verified_method），这一栏只说「验过没有」。
-            verified=bool(supported),
+            verified=verified,
             engine_rows_purged=history_rows + message_rows,
         )
 
@@ -3680,6 +3982,8 @@ L2 更新 (缓存失效)
         affected_memories: int,
         backend_ids: list[str],
         purged: dict[str, int],
+        *,
+        tier_detail: EraseTierDetail | None = None,
     ) -> None:
         """审计只留范围与数量，不留原文；如实标注未覆盖的残留面。"""
         from thinkback.domain.entities import AdminAuditEntry
@@ -3688,8 +3992,7 @@ L2 更新 (缓存失效)
         # ``purge_state`` 三值（unsupported/complete/partial）是**间接
         # 推断** —— 用「原始消息有没有清掉」反推整体状态，既不是四档，
         # 也回答不了「数据还在哪里」。
-
-        tier = self._erase_tier_detail(purged=purged, scope=request.scope)
+        tier = tier_detail or self._erase_tier_detail(purged=purged, scope=request.scope)
 
         self.repository.save_admin_audit(
             AdminAuditEntry(
@@ -3770,6 +4073,7 @@ L2 更新 (缓存失效)
                 )
                 for spec in registry.types.values()
             ],
+            conflict_policy_warnings=conflict_policy_findings(registry),
         )
 
     def get_memory_item(
@@ -3780,7 +4084,47 @@ L2 更新 (缓存失效)
         )
         if memory is None:
             return None
-        return GetMemoryResponse(status="ok", memory=self._managed_memory_item(memory))
+        item = self._managed_memory_item(memory)
+        return GetMemoryResponse(status="ok", memory=item, lineage=self._memory_lineage(memory))
+
+    def _memory_lineage(self, memory: Any) -> dict[str, Any]:
+        """单条记忆的来源与策略谱系（ADR-0020 §2(b)）。
+
+        只给来源引用、版本、状态/原因与时间戳；不暴露内部作用域键或后端 ID。
+        """
+        metadata = _index_metadata(memory)
+        status = MemoryStatus(memory.memory_status)
+        return {
+            "memory_id": str(memory.memory_id),
+            "source_type": self._enum_value(
+                SourceType,
+                getattr(memory, "source_type", None),
+                SourceType.CHAT_ROUND.value,
+            ),
+            "memory_type": getattr(memory, "memory_type", None),
+            "status": status.value,
+            "source_refs": [dict(ref) for ref in (memory.source_refs or [])],
+            "policy_version": (
+                str(metadata["policy_version"]) if metadata.get("policy_version") else None
+            ),
+            "extraction_prompt_version": (
+                str(metadata["extraction_prompt_version"])
+                if metadata.get("extraction_prompt_version")
+                else None
+            ),
+            "extractor": str(metadata["extractor"]) if metadata.get("extractor") else None,
+            "suppressed_reason": self._suppression_reason(status, metadata),
+            "erased_tier": str(metadata["erase_tier"]) if metadata.get("erase_tier") else None,
+            "processing_stopped": memory_is_processing_stopped(memory),
+            "trust_level": str(metadata["trust_level"]) if metadata.get("trust_level") else None,
+            "quarantined": memory_is_quarantined(memory),
+            "valid_at": getattr(memory, "valid_at", None),
+            "invalid_at": getattr(memory, "invalid_at", None),
+            "expires_at": getattr(memory, "expires_at", None),
+            "recorded_at": getattr(memory, "recorded_at", None),
+            "last_recalled_at": getattr(memory, "last_recalled_at", None),
+            "recall_count": int(getattr(memory, "recall_count", 0) or 0),
+        }
 
     def update_memory(self, request: UpdateMemoryRequest) -> UpdateMemoryResponse:
         """编辑单条长期记忆，并同步更新后端和本地业务索引。
@@ -4386,10 +4730,30 @@ L2 更新 (缓存失效)
             )
         return None
 
-    def get_task(self, task_id: str) -> TaskResponse | None:
+    def get_task(
+        self,
+        task_id: str,
+        *,
+        user_id: str | None = None,
+        namespace: str | None = None,
+    ) -> TaskResponse | None:
+        """查询后台任务；给定身份时严格校验任务归属（user + namespace）。
+
+        任务 ID 可被猜到或跨调用方复用，仅凭 task_id 返回 scope/result 会
+        泄露其他用户或其他 namespace 的任务内容。调用方传入身份时必须与
+        任务作用域完全一致；作用域缺失或字段不全也拒绝。
+        """
         task = self.repository.get_task(task_id)
         if not task:
             return None
+        if user_id is not None or namespace is not None:
+            scope = task.scope if isinstance(task.scope, dict) else {}
+            if user_id is not None and scope.get("user_id") != user_id:
+                return None
+            if namespace is not None:
+                task_namespace = scope.get("long_term_scope_id") or scope.get("memory_scope_id")
+                if task_namespace != namespace:
+                    return None
         # 读路径自愈：关机竞态 / SIGKILL 遗留的幽灵 RUNNING 在被读取时惰性
         # 回收（原子条件更新，健康任务 no-op），不依赖下一次进程启动。
         if task.status is TaskStatus.RUNNING and self._reclaim_stale_running_task(task_id):
@@ -4463,27 +4827,43 @@ L2 更新 (缓存失效)
             limit=limit,
             offset=offset,
         )
-        items = [
-            AdminMemoryItem(
-                memory_id=entry.memory_id,
-                backend_memory_id=entry.backend_memory_id,
-                user_id=entry.user_id,
-                memory_scope_id=entry.memory_scope_id,
-                memory_text=entry.memory_text,
-                memory_status=entry.memory_status,
-                memory_type=entry.memory_type,
-                data_classification=entry.data_classification,
-                source_refs=entry.source_refs,
-                valid_at=entry.valid_at,
-                invalid_at=entry.invalid_at,
-                expires_at=getattr(entry, "expires_at", None),
-                last_recalled_at=entry.last_recalled_at,
-                recall_count=entry.recall_count,
-                conflict_slot=memory_conflict_slot(entry.memory_text),
-            )
-            for entry in entries
-        ]
+        items = [self._admin_memory_item(entry) for entry in entries]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    def _admin_memory_item(self, entry: Any) -> AdminMemoryItem:
+        metadata = _index_metadata(entry)
+        status = MemoryStatus(entry.memory_status)
+        return AdminMemoryItem(
+            memory_id=entry.memory_id,
+            backend_memory_id=entry.backend_memory_id,
+            user_id=entry.user_id,
+            memory_scope_id=entry.memory_scope_id,
+            memory_text=entry.memory_text,
+            memory_status=status,
+            memory_type=entry.memory_type,
+            data_classification=entry.data_classification,
+            source_refs=entry.source_refs,
+            valid_at=entry.valid_at,
+            invalid_at=entry.invalid_at,
+            expires_at=getattr(entry, "expires_at", None),
+            last_recalled_at=entry.last_recalled_at,
+            recall_count=entry.recall_count,
+            conflict_slot=memory_conflict_slot(entry.memory_text),
+            policy_version=(
+                str(metadata["policy_version"]) if metadata.get("policy_version") else None
+            ),
+            extraction_prompt_version=(
+                str(metadata["extraction_prompt_version"])
+                if metadata.get("extraction_prompt_version")
+                else None
+            ),
+            extractor=str(metadata["extractor"]) if metadata.get("extractor") else None,
+            suppressed_reason=self._suppression_reason(status, metadata),
+            erased_tier=(str(metadata["erase_tier"]) if metadata.get("erase_tier") else None),
+            processing_stopped=memory_is_processing_stopped(entry),
+            trust_level=str(metadata["trust_level"]) if metadata.get("trust_level") else None,
+            quarantined=memory_is_quarantined(entry),
+        )
 
     def memory_source(self, memory_id: str) -> dict[str, Any] | None:
         """治理台来源反链：记忆条目 + 其 source_refs 指向的 journal 原文回合。"""
@@ -4493,22 +4873,7 @@ L2 更新 (缓存失效)
             return None
         rounds = self.repository.get_rounds_by_refs(memory.source_refs)
         return {
-            "memory": AdminMemoryItem(
-                memory_id=memory.memory_id,
-                backend_memory_id=memory.backend_memory_id,
-                user_id=memory.user_id,
-                memory_scope_id=memory.memory_scope_id,
-                memory_text=memory.memory_text,
-                memory_status=memory.memory_status,
-                memory_type=memory.memory_type,
-                data_classification=memory.data_classification,
-                source_refs=memory.source_refs,
-                valid_at=memory.valid_at,
-                invalid_at=memory.invalid_at,
-                last_recalled_at=memory.last_recalled_at,
-                recall_count=memory.recall_count,
-                conflict_slot=memory_conflict_slot(memory.memory_text),
-            ),
+            "memory": self._admin_memory_item(memory),
             "rounds": [
                 {
                     "round_id": entry.round_id,
@@ -4519,6 +4884,111 @@ L2 更新 (缓存失效)
                 for entry in rounds
             ],
         }
+
+    def export_compliance_report(
+        self,
+        *,
+        user_id: str,
+        namespace: str = LONG_TERM_SCOPE_ID,
+        include_deleted: bool = True,
+    ) -> ComplianceExportResponse:
+        """导出一份可离线核验的记忆合规报告（ADR-0020 §2(c)）。
+
+        每条记忆给出内容带盐散列与策略谱系，附上该作用域历次擦除证明，
+        核对者可拿报告独立复核。正文以散列代替，避免导出本身成为泄漏面。
+        """
+        from thinkback.domain.proof import new_salt, salted_digest
+
+        entries = (
+            self.repository.list_memories(user_id, namespace)
+            if include_deleted
+            else self.repository.active_memories(user_id, namespace)
+        )
+        memories: list[ComplianceMemoryEntry] = []
+        for entry in entries:
+            if not self._is_manageable_memory(entry):
+                continue
+            metadata = _index_metadata(entry)
+            salt = new_salt()
+            memories.append(
+                ComplianceMemoryEntry(
+                    memory_id=entry.memory_id,
+                    content_digest=salted_digest(str(entry.memory_text), salt),
+                    status=MemoryStatus(entry.memory_status),
+                    source_type=SourceType(
+                        self._enum_value(
+                            SourceType,
+                            getattr(entry, "source_type", None),
+                            SourceType.CHAT_ROUND.value,
+                        )
+                    ),
+                    data_classification=DataClassification(
+                        self._enum_value(
+                            DataClassification,
+                            getattr(entry, "data_classification", None),
+                            DataClassification.NORMAL.value,
+                        )
+                    ),
+                    memory_type=getattr(entry, "memory_type", None),
+                    policy_version=(
+                        str(metadata["policy_version"]) if metadata.get("policy_version") else None
+                    ),
+                    extraction_prompt_version=(
+                        str(metadata["extraction_prompt_version"])
+                        if metadata.get("extraction_prompt_version")
+                        else None
+                    ),
+                    extractor=(str(metadata["extractor"]) if metadata.get("extractor") else None),
+                    valid_at=getattr(entry, "valid_at", None),
+                    expires_at=getattr(entry, "expires_at", None),
+                    recorded_at=getattr(entry, "recorded_at", None),
+                    source_refs=list(entry.source_refs or []),
+                    erased_tier=(
+                        str(metadata["erase_tier"]) if metadata.get("erase_tier") else None
+                    ),
+                    processing_stopped=memory_is_processing_stopped(entry),
+                    suppressed_reason=self._suppression_reason(
+                        MemoryStatus(entry.memory_status), metadata
+                    ),
+                    trust_level=(
+                        str(metadata["trust_level"]) if metadata.get("trust_level") else None
+                    ),
+                    quarantined=memory_is_quarantined(entry),
+                    last_recalled_at=getattr(entry, "last_recalled_at", None),
+                    recall_count=int(getattr(entry, "recall_count", 0) or 0),
+                )
+            )
+
+        proofs: list[dict[str, Any]] = []
+        for task in self.repository.list_tasks(limit=500):
+            result = task.result if isinstance(task.result, dict) else {}
+            proof_payload = result.get("erase_proof")
+            if not isinstance(proof_payload, dict):
+                continue
+            if str(proof_payload.get("user_id") or "") != user_id:
+                continue
+            if str(proof_payload.get("namespace") or DEFAULT_NAMESPACE) != namespace:
+                continue
+            proofs.append(proof_payload)
+
+        from thinkback.infra.config import settings as runtime_settings
+
+        retention_policy = {
+            "enabled": bool(getattr(runtime_settings, "memory_retention_enabled", False)),
+            "grace_days": int(getattr(runtime_settings, "memory_retention_grace_days", 7)),
+            "batch_size": int(getattr(runtime_settings, "memory_retention_batch_size", 500)),
+            "namespace": getattr(runtime_settings, "memory_retention_namespace", "") or "",
+        }
+        return ComplianceExportResponse(
+            version="1",
+            generated_at=datetime.now(UTC),
+            user_id=user_id,
+            namespace=namespace,
+            attestation_level="service_attested",
+            memories=memories,
+            erase_proofs=proofs,
+            retention_policy=retention_policy,
+        )
 
     def _reclaim_stale_running_task(self, task_id: str) -> bool:
         """读路径惰性回收；失败（DB 抖动等）不阻塞读，按原状态返回。"""
@@ -4589,6 +5059,11 @@ L2 更新 (缓存失效)
         )
 
     @staticmethod
+    def _env_is_processing_stopped(memory: Any) -> bool:
+        """「停止处理」标记（ADR-0026）：所有派生/召回路径共用同一判据。"""
+        return memory_is_processing_stopped(memory)
+
+    @staticmethod
     def _is_manageable_memory(memory: Any) -> bool:
         backend_memory_id = str(getattr(memory, "backend_memory_id", ""))
         if backend_memory_id.startswith(("deleted-source:", "delete-all:", "delete-session:")):
@@ -4609,10 +5084,12 @@ L2 更新 (缓存失效)
     def _managed_memory_item(self, memory: Any) -> ManagedMemoryItem:
         raw_memory_type = getattr(memory, "memory_type", None)
         memory_type = self._enum_or_none(MemoryType, raw_memory_type)
+        metadata = _index_metadata(memory)
+        status = MemoryStatus(memory.memory_status)
         return ManagedMemoryItem(
             memory_id=str(memory.memory_id),
             content=str(memory.memory_text),
-            status=MemoryStatus(memory.memory_status),
+            status=status,
             source_type=SourceType(
                 self._enum_value(
                     SourceType,
@@ -4632,7 +5109,38 @@ L2 更新 (缓存失效)
             # 原样带出类型名，调用方才知道这条记忆属于哪一类。
             memory_type_name=str(raw_memory_type) if raw_memory_type else None,
             backend_categories=list(getattr(memory, "backend_categories", []) or []),
+            policy_version=(
+                str(metadata["policy_version"]) if metadata.get("policy_version") else None
+            ),
+            extraction_prompt_version=(
+                str(metadata["extraction_prompt_version"])
+                if metadata.get("extraction_prompt_version")
+                else None
+            ),
+            extractor=str(metadata["extractor"]) if metadata.get("extractor") else None,
+            suppressed_reason=self._suppression_reason(status, metadata),
+            erased_tier=(str(metadata["erase_tier"]) if metadata.get("erase_tier") else None),
+            processing_stopped=memory_is_processing_stopped(memory),
+            trust_level=str(metadata["trust_level"]) if metadata.get("trust_level") else None,
+            quarantined=memory_is_quarantined(memory),
         )
+
+    @staticmethod
+    def _suppression_reason(status: MemoryStatus, metadata: dict[str, Any]) -> str | None:
+        """不可召回的原因（对外可查谱系，ADR-0020 §2(b)）。"""
+
+        if status is MemoryStatus.ACTIVE:
+            return None
+        explicit = metadata.get("suppressed_reason") or metadata.get("delete_scope")
+        if explicit:
+            return str(explicit)
+        if status is MemoryStatus.SUPERSEDED:
+            return "superseded"
+        if status is MemoryStatus.SUPPRESSED:
+            return "suppressed"
+        if status is MemoryStatus.DELETED:
+            return "deleted"
+        return None
 
     def _resolve_updated_memory_type(self, request: UpdateMemoryRequest) -> str | None:
         """更新时的记忆类型名。
@@ -6789,6 +7297,8 @@ L2 更新 (缓存失效)
         for memory in self.repository.list_memories(user_id, memory_scope_id):
             if memory.memory_id == deleted_memory_id:
                 continue
+            if memory_is_processing_stopped(memory) or memory_is_quarantined(memory):
+                continue
             if self._memory_conflict_slot(memory.memory_text) != slot:
                 continue
             if memory.memory_status.name != "SUPERSEDED":
@@ -6893,6 +7403,15 @@ L2 更新 (缓存失效)
             # 存下来是 profile」。
             "memory_type": str(request_metadata.get("memory_type") or MemoryType.PROFILE.value),
         }
+        # 信任等级由服务端按来源类型推导，不接受调用方自定义 metadata 覆盖。
+        # 导入数据默认不可信；系统迁移为系统级；对话/重建/人工修正为受信。
+        source_type = str(metadata["source_type"])
+        if source_type == SourceType.IMPORT.value:
+            metadata["trust_level"] = "untrusted"
+        elif source_type == SourceType.SYSTEM_MIGRATION.value:
+            metadata["trust_level"] = "system"
+        else:
+            metadata["trust_level"] = "trusted"
         backend_categories = self._list_metadata_value(request_metadata.get("backend_categories"))
         if backend_categories:
             metadata["backend_categories"] = backend_categories
@@ -7206,6 +7725,8 @@ L2 更新 (缓存失效)
         l3_scope_id = self._long_term_scope_id(request)
         for memory in self.repository.list_memories(request.user_id, l3_scope_id):
             if memory.memory_status is not MemoryStatus.ACTIVE:
+                continue
+            if memory_is_processing_stopped(memory) or memory_is_quarantined(memory):
                 continue
             for source_ref in memory.source_refs:
                 ref_key = source_ref_key(source_ref)
