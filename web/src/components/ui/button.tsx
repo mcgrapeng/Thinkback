@@ -11,7 +11,23 @@ const buttonVariants = cva(
   //
   // 注意：注释里不要写旧类名的字面量 —— Tailwind 会扫源码文本，注释里的类名也会
   // 被生成成无用规则（构建产物里出现过一条指向不存在元素的 transition 规则）。
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-[translate,scale,transform,color,background-color,border-color,box-shadow,opacity] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  //
+  // 焦点环：ring-inset（box-shadow 实现）而不是 outline。
+  // outline 有两个问题，叠在按钮组里很明显：
+  //   1. offset-2 时环向外扩 4px —— 侧栏尾部三个控件之间只有 gap-1（4px），
+  //      环的上下边正好铺满间隙，三个按钮被割成「被框住的孤岛 + 上下两截」，
+  //      中间那个像套了个浮层框，而不是「这个按钮有焦点」；
+  //   2. outline 的圆角不跟随元素的 border-radius，rounded-xl 的按钮配 outline
+  //      会看到角上轻微外凸。
+  // ring-inset 画在按钮内侧、圆角跟随自身，且不侵入相邻控件的间隙。
+  // 代价是它占 box-shadow 位 —— 但 box-shadow 支持逗号分隔的多层，
+  // 变体里的 shadow-sm / hover:shadow-md 会与它并存（Tailwind 的 ring 与 shadow
+  // 在同一层里合并，不会互相覆盖）。
+  //
+  // focus-visible:outline-none 必须带：index.css 的全局 :focus-visible 给了
+  // outline:2px/offset:2px，不关掉的话两套焦点环会同时画（ring 在内、outline
+  // 在外），看着像双层描边。
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-[translate,scale,transform,color,background-color,border-color,box-shadow,opacity] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
