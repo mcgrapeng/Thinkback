@@ -1,6 +1,6 @@
 [project]
 name = "thinkback"
-version = "0.1.10"
+version = "0.1.11"
 description = "Memory service for conversations (Thinkback)"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -19,10 +19,20 @@ dependencies = [
     "python-dotenv>=1.0.0,<2",
     "mem0ai==2.2.1",
     "pymilvus>=3.0.0,<4",
+    # orjson 的 4 条 CVE（CVE-2026-111182 等）至今**没有修复版本** ——
+    # 上游维护者不回应，Trail of Bits 发了 meteorjson 分支（API 兼容，
+    # 维护到 2027-05-31）。pymilvus 运行时 import orjson，所以用
+    # meteorjson[orjson] 的 import hook 把 orjson 指向打过补丁的分支。
+    "meteorjson[orjson]>=3.13,<4",
     "grpcio>=1.60,<2.0",
     "grpcio-reflection>=1.60,<2.0",
     "mcp>=1.2,<2",
 ]
+
+[tool.uv]
+# orjson 无修复版本 —— 用 meteorjson 的 import hook 顶替它。
+# 不 exclude 的话 uv 仍会把 orjson 装进来，pip-audit 会一直报这 4 条 CVE。
+exclude-dependencies = ["orjson"]
 
 [dependency-groups]
 dev = [
@@ -48,6 +58,7 @@ dev = [
 
 [project.scripts]
 thinkback-mcp = "thinkback.mcp.__main__:main"
+thinkback-verify-erase = "thinkback.cli.verify_erase:main"
 
 [build-system]
 requires = ["hatchling"]

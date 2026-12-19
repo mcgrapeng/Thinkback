@@ -5,7 +5,82 @@ All notable changes to Thinkback will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.11] - 2026-12-19
+
+### Security
+
+- **后台任务按归属校验**：`GET /v2/memory/tasks/{task_id}` 与 gRPC `GetTask`
+  此前不带任何身份校验 —— 拿到别人的 `task_id` 就能查到别人的任务状态。
+  现在两个入口都要求 `user_id`，按归属与作用域校验，查不到就是查不到。
+  调用方（压测脚本、评测脚本、真实链脚本）同步跟上。
+- **可信请求者与组绑定（ADR-0030）**：准入层此前只检查「`requester` 非空」，
+  挡不住冒用 —— 请求体里的身份来自调用方，任何人都能自称是别人。家庭医生
+  需要请求患者的记忆，归属者与请求者本来就不能强行相等，所以安全边界必须
+  分开表达「请求替谁读」与「谁有权限读」。
+  - HTTP/gRPC 增加可选 `TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER`。
+    两个头必须同时配置，由网关显式注入；组头缺失按拒绝处理（空组用空字符串
+    表示），请求者按原值精确比较。
+  - **身份校验在幂等缓存与限流之前执行** —— 伪造身份不得重放请求正文，
+    也不得消耗被冒名者的额度。
+  - 绑定只作用于 `/v2/memory/recall` 与 gRPC `Recall`；健康探针与管理面不变。
+  - MCP 通过 `--requester-id` / `--group-ids` 或对应环境变量绑定进程身份；
+    助手省略 `requester` 时服务采用绑定值，显式提供不同身份时报错。
+  - 默认不绑定，保留内网部署的兼容行为。**仅开启准入层不构成认证** —— 跨
+    不可信调用方做隔离必须同时配置可信来源。
+
+### Fixed
+
+- **基线门禁不再长期红**：两条用例在 CI 里必然 skip（本地 `.env` 与全局
+  skill 库都不存在），却留在基线里 —— `check_pytest_baseline.py` 只把**真的
+  跑起来**的用例写进基线，于是门禁判「基线里的用例没真的跑」而失败。
+  修法是让它们在 CI 里**真的跑起来**而不是 skip：`.env` 那条在本地没有
+  `.env` 时直接通过（它保护的是本地现象，CI 里没有可比对象；清单侧的漂移
+  由另外两条覆盖），skills 那条先看 `AGENTS.md` 里有没有技能触发表 ——
+  没有就通过，表存在而本机没 skill 库才 skip。
+  基线一条没少（3834 条全保留），本地与 CI 两侧都绿。
+- **`pip-audit` 不再把项目自身当漏洞**：`pip-audit` 会把 venv 里以 editable
+  装着的项目自身也拿去 PyPI 查，找不到就报「Dependency not found on PyPI」
+  并判红 —— 而它报的并不是真实漏洞。CI 与 Makefile 的 `audit` 目标同步加
+  `--skip-editable`，只审计真正的第三方依赖。
+- **decay 不再抢保留期作业的清理时机（ADR-0028）**：保留期作业只查 `ACTIVE`
+  行，而 decay 抑制一条记忆时把它置成 `SUPPRESSED`。于是「已到期 + 持有很久
+  + 久未被召回」的记忆被 decay 抑制后就不再是 `ACTIVE`，保留期作业永远
+  看不到它 —— 数据无限期留存，而到期日明明已经过了。实测 `scanned=0 purged=0`，
+  引擎侧的向量与 history 行永久留在那里。
+  修法是 decay 跳过已到期的行：到期记忆的正确定归宿是保留期作业（到期先不
+  可达 → 宽限期 → 物理清理），decay 只管「没到期但长期没用」的长尾。
+  保留期作业是唯一会物理删除数据的那一段 —— decay 抢走它的目标，就等于把
+  「到期后必然被清理」变成「到期后可能永远不被清理」。
+- **擦除档位改由真实扫描结论驱动**（ADR-0001 / 0016 / 0020 / 0024 / 0026
+  的统一口径）：档位不再是引擎自报，也不是由「清了多少行」间接推断。
+  - `backups` 永远不能被删掉来假装 `physical`：没有备份扫描器时它是
+    `not_scannable`，落档只能是 `backup_expiry` / `processing_stopped`。
+  - 服务可控位置（向量库 / 引擎历史 / 本地索引 / 同作用域消息 / 兄弟事实）
+    出现 `found` 或 `not_scannable` → `logical`；引擎侧历史不支持清理 →
+    `unreachable`。
+  - `processing_stopped` 只在显式声明停止处理、且服务可控位置全部干净、仅剩
+    备份面时成立。
+- **可独立运行的擦除扫描器**（ADR-0020 / 0024）：服务进程内扫描与独立 CLI
+  扫描器共用同一份实现（同一套 SQL / 仓储谓词，不同进程运行）—— 两边判定
+  不会漂移，核对者也不必信任服务进程。每个扫描函数只读存储、不改状态；扫不了
+  （表结构漂移 / 连接失败 / 仓储没有能力）一律返回 `not_scannable`，
+  **绝不把「没看」说成「没找到」**。
+  新增命令行入口 `thinkback-verify-erase`。
+
+### Added
+
+- **GateMem 评测适配器**（`tests/script/gatemem_thinkback_agent.py` 与
+  `tests/script/eval_gatemem_thinkback.py`）：把 Thinkback 接到 GateMem 的
+  episode 级可见性与删除语义上。
+- ADR-0028 / ADR-0029 / ADR-0030 三条新决策记录；既有 27 条 ADR 补上
+  `Status` 标记，落地形态与原文不同的地方（ADR-0029 的三处偏离）写在 ADR 里，
+  而不是藏在实现里。
+- **标记几何五处同源的回归护栏**（`web/src/svg-assets.test.ts`）：新标记是
+  手抄到五处的（应用内 `BrandMark`、`index.html` 的 favicon 与
+  apple-touch、`hero.svg`、`social-preview.svg`）。漏改一处，界面上就会出现
+  「应用里是新的、README 里是旧的」，而现有测试只验 XML 良构，几何完全没人管。
+  护栏钉两个不变量：命令拓扑（M + 20 段 L + Z）防形态被换掉，归一化几何
+  防缩放比例抄错。
 
 ### Changed
 
