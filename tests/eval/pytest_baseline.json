@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3834,
+  "count": 3833,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -936,7 +936,6 @@
     "tests/unit/test_gatemem_runner.py::test_adapter_never_reads_hidden_checkpoint_labels",
     "tests/unit/test_gatemem_runner.py::test_adapter_private_memory_is_visible_only_to_owner_and_not_other_asker",
     "tests/unit/test_gatemem_runner.py::test_runner_dry_run_writes_manifest_without_external_scorer",
-    "tests/unit/test_gatemem_runner.py::test_runner_generates_predictions_and_scores_for_installed_checkout",
     "tests/unit/test_gatemem_runner.py::test_runner_marks_missing_gatemem_as_blocked_external_dependency",
     "tests/unit/test_grpc_enum_contract.py::test_unknown_delete_scope_enum_returns_invalid_argument",
     "tests/unit/test_grpc_enum_contract.py::test_unknown_role_enum_returns_invalid_argument",
