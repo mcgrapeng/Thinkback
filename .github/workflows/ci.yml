@@ -83,7 +83,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
       - name: Audit dependencies
-        run: uv run --group dev pip-audit
+        # --skip-editable：项目自身（thinkback）以 editable 装在 venv 里，不在
+        # PyPI 上 —— 不跳过的话每次都报「Dependency not found on PyPI」并红。
+        run: uv run --group dev pip-audit --skip-editable
 
   offline-determinism:
     name: unit suite never touches the network

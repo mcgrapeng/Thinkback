@@ -125,7 +125,7 @@ test-fuzz:
 
 # 供应链 CVE 扫描（需网络查漏洞库；进 CI 门禁，check 层保持离线）
 audit:
-	uv run --group dev pip-audit
+	uv run --group dev pip-audit --skip-editable
 
 # k6 冒烟压测：需真实后端（BASE_URL 指向被测服务）。
 # 被测服务的单 IP 限流要调高：压测测的是服务容量，不是限流器
