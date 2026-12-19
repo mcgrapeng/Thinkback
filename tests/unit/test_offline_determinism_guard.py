@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -116,19 +117,21 @@ def test_unit_suite_never_touches_the_network() -> None:
     判据是运行时拦截，不是静态扫描 —— 「没有 import requests」证明不了
     「没有出网」，httpx / urllib / grpc / SQLAlchemy 都能绕开这类扫描。
     """
-    probe = REPO_ROOT / "_offline_probe.py"
-    probe.write_text(_PROBE, encoding="utf-8")
-    try:
+    # 探针写到临时目录，不落在仓库根：CI 里 ``ruff format --check .`` 与本用例
+    # 的 job 是并行跑的（两者都只 needs lint-and-typecheck），探针落在仓库根会被
+    # ruff 当成一个待格式化的源码文件扫到 —— 那个 job 随机红，而红的不是真缺陷。
+    # cwd 仍是仓库根：套件要从仓库根跑，import 路径才对。
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "_offline_probe.py"
+        probe.write_text(_PROBE, encoding="utf-8")
         result = subprocess.run(
-            [sys.executable, "_offline_probe.py"],
+            [sys.executable, str(probe)],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             check=False,
             timeout=1800,
         )
-    finally:
-        probe.unlink(missing_ok=True)
 
     assert result.returncode == 0, (
         "tests/unit 有出网行为或套件本身失败。\n"
