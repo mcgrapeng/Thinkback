@@ -153,6 +153,15 @@ def test_the_proof_round_trips_through_its_dict_form() -> None:
         tier=payload["tier"],
         version=payload["version"],
         engine_rows_purged=payload["engine_rows_purged"],
+        verified_at=payload["verified_at"],
+        verified_method=payload["verified_method"],
+        attestation_level=payload["attestation_level"],
+        user_id=payload["user_id"],
+        namespace=payload["namespace"],
+        local_memory_ids=tuple(payload["local_memory_ids"]),
+        round_ids=tuple(payload["round_ids"]),
+        sessions=tuple(payload["sessions"]),
+        scanner_version=payload["scanner_version"],
         notes=tuple(payload["notes"]),
     )
 

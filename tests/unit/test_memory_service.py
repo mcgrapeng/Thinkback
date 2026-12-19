@@ -9345,8 +9345,10 @@ def test_erase_records_audit_without_content() -> None:
     audit = audits[-1]
     assert audit.action == "memory.erase"
     assert audit.detail["affected_memories"] == 1
-    # Fake 后端没有引擎历史可清：审计不得声称已清理。
-    assert audit.detail["erase_tier"] == "unreachable"
+    # Fake 后端没有引擎历史可清：按 ADR-0016 缺 HISTORY_PURGE 时档位封顶为
+    # logical（逻辑删除、引擎历史是已知残留面），不得声称已物理擦除，
+    # 也不得误报成 unreachable（记录本身确实已从后端删除且可复核）。
+    assert audit.detail["erase_tier"] == "logical"
     assert "engine_history" in audit.detail["residual_locations"]
     assert "SECRET-TOKEN" not in str(audit.detail)
 
@@ -9379,6 +9381,16 @@ class _PurgingBackend(FakeMemoryBackend):
             "supported": True,
         }
 
+    def scan_history(self, **kwargs: Any) -> Any:
+        from thinkback.domain.proof import ScanOutcome, ScanRecord
+
+        _ = kwargs
+        return ScanRecord(
+            location="engine_history",
+            outcome=ScanOutcome.NOT_FOUND,
+            detail="test double: history rows purged",
+        )
+
 
 def test_erase_audit_reports_complete_when_the_raw_messages_were_purged() -> None:
     """清掉了原始消息就不能写"只清了一部分"。
@@ -9403,7 +9415,10 @@ def test_erase_audit_reports_complete_when_the_raw_messages_were_purged() -> Non
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["erase_tier"] == "backup_expiry"
+    # test double 不声明 HISTORY_PURGE：按 ADR-0016 能力位封顶为 logical，
+    # 即使 purge_history 回报 supported=True 也不能声称引擎历史已清。
+    assert audit.detail["erase_tier"] == "logical"
+    assert "engine_history" in audit.detail["residual_locations"]
     assert "backups" in audit.detail["residual_locations"]
     assert audit.detail["engine_message_rows_deleted"] == 2
 
@@ -9427,7 +9442,7 @@ def test_erase_audit_reports_partial_when_no_raw_message_was_purged() -> None:
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["erase_tier"] == "backup_expiry"
+    assert audit.detail["erase_tier"] == "logical"
 
 
 class _NoFactBackend(FakeMemoryBackend):
@@ -9706,6 +9721,16 @@ def test_erase_audit_reports_tier_instead_of_unconditional_true() -> None:
             _ = (user_id, memory_ids, namespace, message_texts, purge_all_messages)
             return {"history": 1, "messages": 0, "supported": True}
 
+        def scan_history(self, **kwargs: Any) -> Any:
+            from thinkback.domain.proof import ScanOutcome, ScanRecord
+
+            _ = kwargs
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_FOUND,
+                detail="test double: history rows purged",
+            )
+
     repository = InMemoryMemoryRepository()
     service = MemoryService(
         repository=repository, backend=_RecordingPurgeBackend(), l3_write_mode="sync"
@@ -9724,7 +9749,7 @@ def test_erase_audit_reports_tier_instead_of_unconditional_true() -> None:
     )
 
     audit = repository.list_admin_audit()[-1]
-    assert audit.detail["erase_tier"] == "backup_expiry"
+    assert audit.detail["erase_tier"] == "logical"
 
 
 class _CountingAddBackend(FakeMemoryBackend):

@@ -391,7 +391,10 @@ def test_erase_returns_per_resource_receipt_and_hides_everything(
     )
     assert erased.status_code == 200, erased.text
 
-    task = client.get(f"/v2/memory/tasks/{erased.json()['task_id']}")
+    task = client.get(
+        f"/v2/memory/tasks/{erased.json()['task_id']}",
+        params={"user_id": "user-1", "namespace": NAMESPACE},
+    )
     assert task.status_code == 200, task.text
     result = task.json()["result"]
     assert set(result["done_stages"]) >= {"barrier", "backend", "history", "l1", "audit", "index"}

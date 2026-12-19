@@ -253,7 +253,7 @@ def test_append_recall_delete_task_api(client, monkeypatch) -> None:
     assert delete_response.json()["summary_state"] == "dirty"
 
     delete_task_id = delete_response.json()["task_id"]
-    task_response = client.get(f"/v2/memory/tasks/{delete_task_id}")
+    task_response = client.get(f"/v2/memory/tasks/{delete_task_id}", params={"user_id": "user-1"})
 
     assert task_response.status_code == 200
     assert task_response.json()["status"] == "completed"
@@ -333,7 +333,9 @@ def test_memory_management_routes_list_get_update_and_hide_internal_fields(
     assert update_response.json()["status"] == "completed"
     assert update_response.json()["memory"]["content"] == "User does not want sleep reminders"
 
-    task_response = client.get(f"/v2/memory/tasks/{update_response.json()['task_id']}")
+    task_response = client.get(
+        f"/v2/memory/tasks/{update_response.json()['task_id']}", params={"user_id": "user-1"}
+    )
     assert task_response.status_code == 200
     assert task_response.json()["op_type"] == "update_memory"
     assert task_response.json()["status"] == "completed"

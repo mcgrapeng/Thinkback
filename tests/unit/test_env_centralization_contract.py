@@ -57,6 +57,8 @@ _TOOLCHAIN_VARS = frozenset(
         "THINKBACK_MCP_PORT",
         "THINKBACK_MCP_TRANSPORT",
         "THINKBACK_MCP_USER_ID",
+        "THINKBACK_MCP_REQUESTER_ID",
+        "THINKBACK_MCP_GROUP_IDS",
         # 真实栈脚本（tests/script/realchain/）驱动运行中的服务
         "THINKBACK_MEMORY_API_URL",
         # 引擎对比评测（tests/script/eval_engine_comparison.py）指向 Hindsight 服务

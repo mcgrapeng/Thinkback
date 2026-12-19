@@ -189,7 +189,7 @@ def test_invalid_namespace_rejected_over_grpc(stub: memory_pb2_grpc.MemoryServic
 
 def test_get_task_not_found(stub: memory_pb2_grpc.MemoryServiceStub) -> None:
     with pytest.raises(grpc.RpcError) as exc_info:
-        stub.GetTask(pb.GetTaskRequest(task_id="no-such-task"))
+        stub.GetTask(pb.GetTaskRequest(task_id="no-such-task", user_id="u1"))
     assert exc_info.value.code() == grpc.StatusCode.NOT_FOUND
 
 
@@ -322,7 +322,7 @@ class _ExplodingService:
                 rebuild_l3=False,
             ),
         ),
-        ("GetTask", pb.GetTaskRequest(task_id="task-1")),
+        ("GetTask", pb.GetTaskRequest(task_id="task-1", user_id="u1")),
         ("GetL3BackgroundStatus", pb.L3BackgroundStatusRequest()),
     ],
 )
@@ -365,7 +365,7 @@ def test_update_memory_over_grpc(stub: memory_pb2_grpc.MemoryServiceStub) -> Non
 
 def test_get_task_returns_task_snapshot(stub: memory_pb2_grpc.MemoryServiceStub) -> None:
     appended = stub.AppendEvent(_append_event_request("event-task"))
-    resp = stub.GetTask(pb.GetTaskRequest(task_id=appended.task_id))
+    resp = stub.GetTask(pb.GetTaskRequest(task_id=appended.task_id, user_id="u1"))
     assert resp.task_id == appended.task_id
     assert resp.status
 
@@ -373,7 +373,7 @@ def test_get_task_returns_task_snapshot(stub: memory_pb2_grpc.MemoryServiceStub)
 def test_get_task_reports_retry_count(stub: memory_pb2_grpc.MemoryServiceStub) -> None:
     """任务查询必须带重试次数：客户端据此判断是否接近重试预算上限。"""
     appended = stub.AppendEvent(_append_event_request("event-retry-count"))
-    resp = stub.GetTask(pb.GetTaskRequest(task_id=appended.task_id))
+    resp = stub.GetTask(pb.GetTaskRequest(task_id=appended.task_id, user_id="u1"))
     assert resp.retry_count >= 0
 
 
@@ -394,7 +394,7 @@ def test_erase_task_is_queryable_over_grpc(stub: memory_pb2_grpc.MemoryServiceSt
     assert resp.status in {"completed", "already_done"}
     assert resp.task_id
 
-    task = stub.GetTask(pb.GetTaskRequest(task_id=resp.task_id))
+    task = stub.GetTask(pb.GetTaskRequest(task_id=resp.task_id, user_id="u1"))
     assert task.status
     assert task.op_type == pb.OPERATION_TYPE_ERASE
 

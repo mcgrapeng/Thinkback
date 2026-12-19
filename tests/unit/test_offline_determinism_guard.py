@@ -57,16 +57,23 @@ def _host_of(address):
     return str(address)
 
 
+def _is_local_unix_socket(address):
+    # AF_UNIX addresses are filesystem paths / abstract names, not remote
+    # endpoints.  Local IPC sockets (including harness daemon sockets) are
+    # deterministic and explicitly allowed by the guard's contract.
+    return isinstance(address, (str, bytes))
+
+
 def guarded_connect(self, address):
     host = _host_of(address)
-    if host not in allowed:
+    if not _is_local_unix_socket(address) and host not in allowed:
         violations.append(("connect", host))
     return _connect(self, address)
 
 
 def guarded_connect_ex(self, address):
     host = _host_of(address)
-    if host not in allowed:
+    if not _is_local_unix_socket(address) and host not in allowed:
         violations.append(("connect_ex", host))
     return _connect_ex(self, address)
 

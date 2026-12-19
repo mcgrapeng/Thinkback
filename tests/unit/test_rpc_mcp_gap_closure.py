@@ -228,7 +228,7 @@ async def test_get_operation_returns_the_real_task(mcp_server) -> None:
         assert not appended.isError
 
         task_id = _task_id(appended.content[0].text)
-        result = await client.call_tool("get_operation", {"task_id": task_id})
+        result = await client.call_tool("get_operation", {"task_id": task_id, "user_id": "user-1"})
 
     assert not result.isError
     assert task_id in result.content[0].text
