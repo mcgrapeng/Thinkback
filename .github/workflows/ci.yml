@@ -343,9 +343,14 @@ jobs:
         run: docker compose -f deploy/milvus-local/docker-compose.yml up -d
       - name: Wait for Milvus
         if: steps.creds.outputs.available == 'true'
+        # **探的是 metrics 端口，不是 proxy 端口。**
+        # Milvus 2.6 把 /healthz 挂在 9091（metrics）上，proxy 的 19530
+        # 上没有这个路径 —— 实测 proxy/healthz 恒 404，metrics/healthz 200。
+        # 用 proxy 端口探的话这个 job 永远红，而且日志里只有一串 404，看不出
+        # 是「Milvus 挂了」还是「探错了路径」。
         run: |
           for i in $(seq 1 60); do
-            if curl -sf http://localhost:19540/healthz > /dev/null; then
+            if curl -sf http://localhost:9095/healthz > /dev/null; then
               echo "milvus ready"; exit 0
             fi
             sleep 5

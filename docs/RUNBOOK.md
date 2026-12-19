@@ -54,7 +54,17 @@ curl $MEMORY_LLM_BASE_URL/v1/chat/completions \
 
 **Symptom**: Append fails, logs show Milvus errors.
 
-**Check**: `curl $MILVUS_URL/healthz`
+**Check**: Milvus 2.6 把 `/healthz` 挂在 **metrics 端口（容器 9091）** 上，
+proxy 端口（容器 19530）上**没有**这个路径 —— 拿 proxy 端口探会得到 404，
+看起来像「Milvus 挂了」，其实只是探错了地方。
+
+- 本机基建（`MILVUS_URL` 指向 proxy）：`curl http://127.0.0.1:9092/healthz`
+  （9092 是宿主映射到容器 9091 的端口）
+- 仓库自带的单机实例：`MILVUS_METRICS_HOST_PORT` 默认 9095，
+  即 `curl http://localhost:9095/healthz`
+
+真正要确认「能不能用」而不是「活着没有」，用 gRPC 侧的
+`pymilvus.MilvusClient(...).list_collections()` —— `/healthz` 只说明进程起来了。
 
 ## Milvus collection rebuild (中文 BM25)
 
