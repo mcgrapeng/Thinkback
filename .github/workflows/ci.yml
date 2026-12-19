@@ -65,9 +65,33 @@ jobs:
       - name: Test baseline (no deletions, no skipped pins)
         # 删用例或把它 skip 掉都必须显式更新基线 —— 门禁因此不会静默失效。
         # 复用上一步那次跑的 junit 报告，不重复跑一遍套件。
+        #
+        # 另外：基线必须按 **CI 的环境** 生成。CI 上没有 /tmp 下的 checkout、
+        # 没有全局 skill 库、没有上游源码；开发机有。一条只在开发机上跑得起来
+        # 的用例被钉进基线，在这里就会 skip —— 门禁报「基线里的用例没真的跑」，
+        # 而本地那台机器一直是绿的。
+        # check_pytest_baseline.py 里的 ENV_DEPENDENT_TESTS 把这类用例显式登记
+        # 下来，校验路径会拒绝它们、--update 路径会自动剔除它们。
         run: >-
           uv run --group dev python tests/eval/check_pytest_baseline.py
           --junit /tmp/pytest-junit.xml
+      - name: Baseline is reproducible on a bare runner
+        # 在**这台干净的 CI runner 上**重新生成一遍基线，跟入库的那份比对。
+        #
+        # 这是上面那条教训的机器化落实：入库的基线必须是一台「什么都没有的
+        # 机器」也能生成出来的那一份。开发机上生成、机器上带 /tmp/gatemem
+        # 之类的前置条件时，多生成出来的条目在这台 runner 上就会缺 ——
+        # 那份基线迟早在这里红。
+        #
+        # 跑的是 --update，但它写的是临时文件；比对的是**内容**，不是 mtime。
+        run: |
+          uv run --group dev python tests/eval/check_pytest_baseline.py \
+            --update --junit /tmp/pytest-junit.xml \
+            --baseline /tmp/pytest_baseline_regen.json
+          if ! diff -u tests/eval/pytest_baseline.json /tmp/pytest_baseline_regen.json; then
+            echo "::error::入库的用例基线在一台干净 runner 上生成不出来 —— 基线是按开发机环境生成的。请在一台没有 /tmp/gatemem、没有全局 skill 库、没有上游源码的机器上重跑 --update 并提交。"
+            exit 1
+          fi
 
   supply-chain-audit:
     name: pip-audit (CVE gate)
@@ -221,6 +245,19 @@ jobs:
         run: >-
           uv run --group dev python tests/eval/check_pytest_baseline.py
           --suite tests/e2e --junit /tmp/pytest-junit.xml
+      - name: E2E baseline is reproducible on a bare runner
+        # 同 unit 那道：入库的基线必须是一台干净 runner 也能生成出来的那一份。
+        # 这条尤其重要 —— 用例一旦参数化（比如 a11y 冒烟拆成亮/暗两套主题），
+        # node id 就多出 [light]/[dark] 后缀，而基线还钉着裸 id。
+        # 「用例改了、基线没跟着改」就是这么变成 CI 红的。
+        run: |
+          uv run --group dev python tests/eval/check_pytest_baseline.py \
+            --update --junit /tmp/pytest-junit.xml \
+            --baseline /tmp/pytest_baseline_e2e_regen.json
+          if ! diff -u tests/eval/pytest_baseline_e2e.json /tmp/pytest_baseline_e2e_regen.json; then
+            echo "::error::入库的 e2e 用例基线在一台干净 runner 上生成不出来 —— 基线与当前用例集不同步（常见原因：用例被参数化，node id 变了）。重跑 --update 并提交。"
+            exit 1
+          fi
 
   nightly-full:
     name: nightly (full local gates + real-stack scripts)

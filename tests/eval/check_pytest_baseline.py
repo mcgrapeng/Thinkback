@@ -40,6 +40,34 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SUITE = "tests/unit"
 DEFAULT_BASELINE = REPO_ROOT / "tests" / "eval" / "pytest_baseline.json"
 
+# 环境依赖型用例 —— 这些用例的通过与否取决于**运行环境**，不是代码。
+#
+# 基线门禁要求「基线里的每一条都真的跑起来」。一条用例只在特定环境下才跑
+# （本机有 /tmp 下的 checkout、有全局 skill 库、有上游源码），那么它一旦被
+# 写进基线，换到没有这些前置条件的机器上就会 skip —— 门禁立刻判「基线里的
+# 用例没真的跑」而失败。
+#
+# 这就是 CI 上 ``pytest (no real deps)`` 长期红的成因：基线是在开发机生成的，
+# 而开发机有 CI 没有的东西。**基线必须按 CI 的环境生成。**
+#
+# 这里的清单是**显式声明**：新增一条环境依赖型用例时，同步登记进来。
+# 门禁会检查「基线里不得出现这些用例」—— 防止有人在本机跑一次 --update
+# 就把它们顺手钉进基线。
+#
+# 一条用例要登记在这里，必须满足：CI 上它会 **skip**（而不是 pass）。
+# 「CI 上没有 .env 却直接 pass」的用例（例如环境镜像契约）不属于这一类 ——
+# 它的保护力在两种环境里是一致的。
+#
+# 登记标准是**实测**的：把前置条件移走再跑一次，确认它真的 skip。
+# 只有「本机恰好有那个目录」是不够的判据 —— 曾经把
+# test_agents_md_referenced_skills_are_installed 误登记进来，实测它
+# 在没有 ~/.agents/skills 时是 **pass**（技能触发表已被消融删除，用例直接
+# return），所以它不属于这一类，登记它反而会误伤基线。
+ENV_DEPENDENT_TESTS: dict[str, str] = {
+    "tests/unit/test_gatemem_runner.py::test_runner_generates_predictions_and_scores_for_installed_checkout": "需要 /tmp/gatemem 的 GateMem checkout；CI 上没有 → skip",
+    "tests/unit/test_hindsight_deployment_contract.py::test_the_pinned_env_list_matches_the_upstream_source": "需要上游 hindsight 源码做清单漂移核对；CI 上没有 → skip",
+}
+
 
 class BaselineError(Exception):
     """基线本身不可信 —— 判失败，绝不放行。"""
@@ -111,6 +139,40 @@ def _junit_key(node_id: str) -> tuple[str, str]:
         return (module, "")
     classname = ".".join([module, *parts[1:-1]]) if len(parts) > 2 else module
     return (classname, parts[-1])
+
+
+def find_env_dependent_in_baseline(baseline: list[str]) -> list[tuple[str, str]]:
+    """返回基线里被登记为「环境依赖型」的用例及其原因。
+
+    这些用例在 CI 上会 skip，而基线门禁要求基线里的每一条都真的跑起来 ——
+    于是它们一旦进基线，CI 必红。查出来是为了让成因可读：不是「用例被删了」，
+    是「基线是在开发机生成的，把本机才有的前置条件也钉了进去」。
+    """
+    hits: list[tuple[str, str]] = []
+    for node_id in baseline:
+        reason = ENV_DEPENDENT_TESTS.get(node_id)
+        if reason is not None:
+            hits.append((node_id, reason))
+    return hits
+
+
+def _report_env_dependent(hits: list[tuple[str, str]]) -> None:
+    print(
+        f"\n基线里钉了 {len(hits)} 条环境依赖型用例 —— 它们在 CI 上会 skip，基线门禁必然失败：",
+        file=sys.stderr,
+    )
+    for node_id, reason in hits:
+        print(f"  - {node_id}\n      {reason}", file=sys.stderr)
+    print(
+        "\n基线必须按 CI 的环境生成：CI 上没有的目录（/tmp 下的 checkout、"
+        "全局 skill 库、上游源码）在本机可能有，\n把它们钉进基线就等于要求"
+        "「每台机器都得有这些前置条件」。\n"
+        "解法一：把这条用例登记进 check_pytest_baseline.py 的 "
+        "ENV_DEPENDENT_TESTS，\n            然后重跑 --update 生成基线（它会自动剔除这些用例）。\n"
+        "解法二：让这条用例在缺少前置条件时**直接 pass 而不是 skip** —— "
+        "如果它保护的行为\n            在两种环境里意义一致。",
+        file=sys.stderr,
+    )
 
 
 def load_baseline(path: Path) -> list[str]:
@@ -234,6 +296,10 @@ def main() -> int:
             return 1
         kept = [node_id for node_id in collected if _junit_key(node_id) in executed]
         dropped = [node_id for node_id in collected if _junit_key(node_id) not in executed]
+        # 环境依赖型用例即使本机跑过了，也不进基线：它在本机跑过只说明本机
+        # 有那些前置条件，换台机器就会 skip —— 钉进去等于给 CI 埋雷。
+        env_dropped = [node_id for node_id in kept if node_id in ENV_DEPENDENT_TESTS]
+        kept = [node_id for node_id in kept if node_id not in ENV_DEPENDENT_TESTS]
         if not kept:
             print(
                 f"基线更新失败：没有任何用例真的跑起来（报告 {report_path}）—— "
@@ -243,6 +309,13 @@ def main() -> int:
             return 1
         write_baseline(baseline_path, kept)
         print(f"基线已更新：{len(kept)} 条用例（{baseline_path}）")
+        if env_dropped:
+            # 这些用例本机真的跑了，但它们是环境依赖型 —— 本机跑得过只说明
+            # 本机有那些前置条件（/tmp 下的 checkout、全局 skill 库、上游源码），
+            # 换台机器就会 skip。钉进基线等于要求「每台机器都得有这些前置条件」。
+            print(f"另有 {len(env_dropped)} 条环境依赖型用例已剔除（它们在 CI 上会 skip）：")
+            for node_id in env_dropped:
+                print(f"  - {node_id}\n      {ENV_DEPENDENT_TESTS[node_id]}")
         if dropped:
             # 这些用例被 skip / xfail 掉了 —— 它们没有保护价值，所以不进基线。
             # 点名出来，是因为「让一条用例不再受保护」应该是看得见的动作。
@@ -258,6 +331,14 @@ def main() -> int:
         )
     except BaselineError as exc:
         print(f"基线校验失败：{exc}", file=sys.stderr)
+        return 1
+
+    env_hits = find_env_dependent_in_baseline(baseline)
+    if env_hits:
+        # 这条检查**先于**「用例没真的跑」那条：环境依赖型用例在开发机上
+        # 往往真的跑了，所以「没跑」那条不会触发 —— 但它们在 CI 上必然 skip，
+        # 换台机器就红。这是「本机绿、CI 红」最常见的一种成因，必须当场拦下。
+        _report_env_dependent(env_hits)
         return 1
 
     missing: list[str] = []

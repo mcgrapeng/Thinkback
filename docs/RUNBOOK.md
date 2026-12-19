@@ -96,6 +96,65 @@ MEMORY_MILVUS_MIRROR_COLLECTION=agent_semantic_memory_v1
 **Cleanup**（窗口结束后）：清空 `MEMORY_MILVUS_MIRROR_COLLECTION`，确认旧集合
 不再被写入后再删除；旧集合至少保留 30 天。
 
+## 用例基线门禁（pytest baseline）
+
+`tests/eval/pytest_baseline.json` 钉住「哪些用例必须真的跑起来」。删用例、
+把用例 skip 掉，都要显式更新它 —— 门禁因此不会静默失效。
+
+**Symptom**：CI 的 `pytest (no real deps)` 或 `admin console` 红，报
+「基线里的 N 条用例没有真的跑起来」。
+
+**先分清是哪一种**：
+
+| 报告里的原因 | 含义 | 修法 |
+| --- | --- | --- |
+| `被 skip/xfail` | 用例还在，但这次没跑 | 看它为什么 skip |
+| `用例不在了` | 用例被删了或改名了 | 确认不再需要保护，跑 `--update` |
+
+### 基线必须按 CI 的环境生成
+
+**这是最常见的一种「本地绿、CI 红」。** CI 上没有 `/tmp` 下的 checkout、
+没有全局 skill 库、没有上游源码；开发机有。一条只在开发机上跑得起来的用例
+被钉进基线，换到 CI 上就 skip —— 门禁立刻红，而本地那台机器一直是绿的。
+
+`tests/eval/check_pytest_baseline.py` 里的 `ENV_DEPENDENT_TESTS` 把这类用例
+显式登记下来：
+
+- **校验路径**会拒绝钉了它们的基线，并说明原因；
+- **`--update` 路径**会自动把它们剔除，并点名报告。
+
+新增一条环境依赖型用例时，同步登记进这个清单。登记标准是**实测**的：
+把前置条件移走再跑一次，确认它真的 `skip`（而不是 `pass`）。
+
+### 重新生成基线
+
+在一台**没有**那些前置条件的机器上跑（CI runner 就是这种机器）：
+
+```bash
+# 用例基线
+uv run --group dev python tests/eval/check_pytest_baseline.py \
+  --suite tests/unit --update --junit junit.xml
+
+# e2e 基线（浏览器用例）
+uv run --group dev python tests/eval/check_pytest_baseline.py \
+  --suite tests/e2e --update --junit junit-e2e.xml
+```
+
+CI 里有一道 `Baseline is reproducible on a bare runner` 的步骤：在干净的
+runner 上重新生成一遍基线，跟入库的那份比对 —— 入库的基线必须是「一台什么
+都没有的机器」也能生成出来的那一份。
+
+### 本机想模拟 CI 的干净环境
+
+```bash
+mv /tmp/gatemem /tmp/gatemem_hidden   # 需要 /tmp 下 checkout 的用例会 skip
+mv ~/.agents/skills ~/.agents/skills_hidden
+uv run --group dev python tests/eval/check_pytest_baseline.py \
+  --suite tests/unit --update --junit junit.xml
+mv /tmp/gatemem_hidden /tmp/gatemem
+mv ~/.agents/skills_hidden ~/.agents/skills
+```
+
 ## 真实栈门禁（gate-real）
 
 真实栈门禁验的是「真实引擎 + 真实向量库」上的抽取质量、召回水位、擦除残留与

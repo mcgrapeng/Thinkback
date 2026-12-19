@@ -161,3 +161,50 @@ def test_the_junit_key_matches_pytest_for_the_ordinary_shapes() -> None:
         "tests.unit.test_x",
         "test_in[1-2]",
     )
+
+
+def test_no_env_dependent_test_is_pinned_in_any_baseline() -> None:
+    """基线里不得出现「在 CI 上会 skip」的用例。
+
+    基线门禁要求每一条基线用例都真的跑起来。一条只在特定机器上才跑的用例
+    （要 /tmp 下的 checkout、要全局 skill 库、要上游源码）一旦被钉进基线，
+    换台没有这些前置条件的机器就必然 skip —— 门禁当场红。
+
+    这正是「本机绿、CI 红」最常见的一种成因：基线是在开发机上生成的，
+    而开发机有 CI 没有的东西。**基线必须按 CI 的环境生成。**
+    """
+    for path in sorted(Path("tests/eval").glob("pytest_baseline*.json")):
+        pinned = set(baseline.load_baseline(path))
+        offenders = sorted(pinned & set(baseline.ENV_DEPENDENT_TESTS))
+        assert not offenders, (
+            f"{path} 钉了 {len(offenders)} 条环境依赖型用例，"
+            f"它们在 CI 上会 skip，门禁必然失败：{offenders}。"
+            "解法：把用例登记进 check_pytest_baseline.ENV_DEPENDENT_TESTS 后重跑 --update。"
+        )
+
+
+def test_every_registered_env_dependent_test_still_exists() -> None:
+    """登记在 ENV_DEPENDENT_TESTS 里的用例必须真的存在。
+
+    用例改名或删除后，登记项就成了陈旧条目 —— 它不再有保护作用，却还在
+    清单里占位，让人以为「这条已经处理过了」。更糟的是：如果用例被改名，
+    新名字会被当成普通用例钉进基线，门禁的拦截就失效了。
+    """
+    collected = set(baseline.collect_test_ids("tests/unit"))
+    vanished = sorted(set(baseline.ENV_DEPENDENT_TESTS) - collected)
+    assert not vanished, (
+        f"ENV_DEPENDENT_TESTS 里登记了 {len(vanished)} 条已不存在的用例：{vanished}。"
+        "它们改名或被删了 —— 清掉登记，否则门禁的拦截会静默失效。"
+    )
+
+
+def test_the_env_dependent_guard_rejects_a_pinned_one() -> None:
+    """守卫本身要真的会拦 —— 不能只是一段没人调用的说明。"""
+    node_id = "tests/unit/test_gatemem_runner.py::test_runner_generates_predictions_and_scores_for_installed_checkout"
+    assert node_id in baseline.ENV_DEPENDENT_TESTS
+
+    hits = baseline.find_env_dependent_in_baseline([node_id])
+    assert hits == [(node_id, baseline.ENV_DEPENDENT_TESTS[node_id])]
+
+    # 不在清单里的用例不该被误伤。
+    assert baseline.find_env_dependent_in_baseline(["tests/unit/test_x.py::test_in"]) == []
