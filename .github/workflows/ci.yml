@@ -440,6 +440,11 @@ jobs:
         run: uv sync --frozen
       - name: Full local gate
         run: make check
+      - name: Coverage gate (line coverage floor)
+        # `make coverage` 是硬门禁：行覆盖率低于 COVERAGE_FLOOR 即非零退出。
+        # 不放进 make check —— PR 门禁已经跑过整套单测几遍，nightly 再跑一遍
+        # 带 --cov 的即可。
+        run: make coverage
       - name: Contract fuzz
         run: uv run --group dev pytest tests/fuzz -q
 
@@ -477,6 +482,15 @@ jobs:
         run: pip install uv
       - name: Install dependencies
         run: uv sync --frozen
+      - name: Install k6
+        # k6 用于 load-smoke 冒烟压测（4 VU × 30s，正确性参与退出码）。
+        # GitHub hosted runner 不预装 k6；固定版本避免 upstream 漂移。
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/k6.tar.gz https://github.com/grafana/k6/releases/download/v0.57.0/k6-v0.57.0-linux-amd64.tar.gz
+          tar -xzf /tmp/k6.tar.gz -C /tmp
+          sudo install -m 755 /tmp/k6-v0.57.0-linux-amd64/k6 /usr/local/bin/k6
+          k6 version
       - name: Check credentials
         id: creds
         # 凭据经 env 传进脚本，不直接拼进 run: —— 避免把 secret 值当代码。
@@ -662,6 +676,22 @@ jobs:
           export MEM0_HISTORY_DB_PATH=.mem0/ci-extraction-ab-history.db
           mkdir -p .mem0
           uv run --group dev python tests/script/eval_extraction_mode_ab.py --cases 8
+      - name: Extraction prompt A/B (real stack)
+        if: steps.creds.outputs.available == 'true'
+        # 抽取指令的 A/B：同一套后端、同一批半导体语料，只换「抽取指令」。
+        #
+        # 为什么必须门禁：抽取指令是实测调优出来的（现行 + 候选瘦身/少量示例
+        # 变体）；指令被改坏不会让任何单元测试变红 —— 自包含评测跑的是假后端，
+        # 看不见真实抽取效果。判据：至少一个变体覆盖率达到地板 0.66
+        # （现行指令实测 1.00）。
+        #
+        # 评测集合：脚本内部走 eval_settings，落进 agent_semantic_memory_eval，
+        # 不污染生产集合。
+        run: |
+          set -euo pipefail
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-prompt-ab-history.db
+          mkdir -p .mem0
+          uv run --group dev python tests/script/eval_prompt_ab.py --cases 8
       - name: Gate report matches its contract
         if: steps.creds.outputs.available == 'true'
         # 门禁跑完了，再核对一遍它**这次真的检查了该检查的东西**。
@@ -690,6 +720,70 @@ jobs:
           uv run --group dev python tests/script/eval/check_baseline.py \
             --report-dir docs/memory/report/semiconductor \
             --baseline tests/eval/baseline_semiconductor_real.json
+      - name: HTTP-driven real-stack gates (quality, pressure, load)
+        if: steps.creds.outputs.available == 'true'
+        # 三个 HTTP 驱动脚本需要同一个运行中的服务：
+        #   - real_mem0_quality_regression.py：14 轮写入/冲突纠正 + 12 次召回
+        #     + 跨用户隔离 + 删除后不残留；
+        #   - real_mem0_p0_short_pressure.py：P0 压测（并发召回 p95 相对门禁、
+        #     并发写、删后读）；
+        #   - tests/load/smoke.k6.js（k6）：4 VU × 30s 冒烟，断言任务终态、
+        #     非降级与召回命中 —— 只看 2xx 的压测测不出「写进去却召不回来」。
+        #
+        # 服务必须用 eval 集合启动：这三个脚本的数据不该落进生产集合。
+        # 限流按 Makefile load-smoke 的注释调高：压测测的是服务容量，不是限流器。
+        #
+        # 服务与测试在同一个 shell 里：trap 收尾，步骤失败也不留孤儿进程。
+        run: |
+          set -euo pipefail
+          export MEMORY_MILVUS_COLLECTION=agent_semantic_memory_eval
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-http-gates-history.db
+          export MEMORY_RATE_LIMIT_PER_MINUTE=600000
+          export MEMORY_RATE_LIMIT_BURST=10000
+          mkdir -p .mem0
+          cat > /tmp/ci_http_gates_api.py <<'PY'
+          from dotenv import load_dotenv
+
+          load_dotenv(".env")
+
+          import uvicorn
+
+          uvicorn.run(
+              "thinkback.api.app:app",
+              host="127.0.0.1",
+              port=18080,
+              log_level="warning",
+          )
+          PY
+          uv run --group dev python /tmp/ci_http_gates_api.py > /tmp/http-gates-api.log 2>&1 &
+          api=$!
+          trap 'pkill -P "$api" 2>/dev/null || true; kill "$api" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18080/health/ready > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo "::error::HTTP gate API 未在 120s 内就绪"
+            tail -50 /tmp/http-gates-api.log
+            exit 1
+          fi
+          export THINKBACK_MEMORY_API_URL=http://127.0.0.1:18080
+          uv run --group dev python tests/script/real_mem0_quality_regression.py
+          uv run --group dev python tests/script/real_mem0_p0_short_pressure.py
+          BASE_URL=http://127.0.0.1:18080 k6 run tests/load/smoke.k6.js
+      - name: P0 fault injection (real stack)
+        if: steps.creds.outputs.available == 'true'
+        # 三个依赖（mem0 模型端点 / milvus / postgres）各自注入不可达：
+        # readiness 必须变 503 或连不上，恢复后必须回到 200。
+        # 脚本自己起 uvicorn 子进程（故障环境 + 恢复环境），不需要运行中的服务。
+        run: |
+          set -euo pipefail
+          uv run --group dev python tests/script/real_mem0_p0_fault_injection.py \
+            --output-dir docs/memory/report
       - name: Upload gate report
         if: steps.creds.outputs.available == 'true' && always()
         # 报告目录在 .gitignore 里 —— 归档走 artifact，不进版本库。
@@ -699,6 +793,10 @@ jobs:
           path: |
             docs/memory/report/real/
             docs/memory/report/semiconductor/
+            docs/memory/report/p0-short-*.json
+            docs/memory/report/p0-short-*.md
+            docs/memory/report/p0-fault-injection-*.json
+            docs/memory/report/p0-fault-injection-*.md
           if-no-files-found: ignore
       - name: Prove the gate actually ran
         if: always()

@@ -318,6 +318,57 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 > 与 `eval_prompt_ab.py` 的区别：那个比**指令变体**（同一引擎换 prompt），
 > 这个比**执行者**。两者不能互相替代。
 
+#### 抽取指令 A/B 也在夜间跑
+
+`eval_prompt_ab.py`：同一套后端、同一批半导体语料，只换**抽取指令**。
+现行指令 + 瘦身 / 少量示例 / 覆盖率版等候选变体各跑一遍，量覆盖率、空抽率、
+中文合规率。
+
+判据：**至少一个变体**覆盖率达到地板 `0.66`（现行指令实测 1.00）。
+指令被改坏不会让任何单元测试变红（自包含评测跑的是假后端），所以必须真实栈跑。
+
+#### HTTP 驱动的真实栈门禁（质量回归 / 短压测 / k6 / 故障注入）
+
+这几个脚本驱动的是**运行中的服务**（`THINKBACK_MEMORY_API_URL`），不是进程内
+构造的 MemoryService。CI 在 real-stack-gate job 里把服务起在 `127.0.0.1:18080`：
+
+| 脚本 | 验什么 |
+| --- | --- |
+| `real_mem0_quality_regression.py` | 14 轮写入/冲突纠正 + 12 次召回 + 跨用户隔离 + 删除后不残留 |
+| `real_mem0_p0_short_pressure.py` | P0 压测：并发召回 p95 相对门禁、并发写、删后读 |
+| `tests/load/smoke.k6.js`（k6） | 4 VU × 30s 冒烟，断言任务终态、非降级、召回命中 |
+| `real_mem0_p0_fault_injection.py` | 三个依赖各自注入不可达 → readiness 503/连不上，恢复后回 200 |
+
+起服务的要点（CI 步骤已按此写）：
+
+- **集合**：服务用 `MEMORY_MILVUS_COLLECTION=agent_semantic_memory_eval` 启动 ——
+  这三个脚本的数据不该落生产集合。它们由服务进程的配置决定集合，脚本改不动。
+- **限流**：`MEMORY_RATE_LIMIT_PER_MINUTE=600000` / `MEMORY_RATE_LIMIT_BURST=10000`
+  —— 压测测的是服务容量，不是限流器（同 `make load-smoke` 的注释）。
+- **history db**：`MEM0_HISTORY_DB_PATH=.mem0/ci-http-gates-history.db` 隔离。
+- **k6**：hosted runner 不预装，CI 显式下载固定版本（`v0.57.0`）。
+- **故障注入**不需要运行中的服务：脚本自己起 uvicorn 子进程（故障环境 + 恢复环境）。
+
+#### 覆盖率硬门禁（nightly）
+
+`make coverage` 是硬门禁：行覆盖率低于 `COVERAGE_FLOOR`（92）即非零退出。
+它在 2026-10-19 曾被降级为「观测水位」（理由：行覆盖率衡量「这行跑过」，
+不衡量「结果对不对」）；现在恢复为硬门禁 —— 大块代码悄悄没人跑时，其它
+门禁看不出来（变异审计只变异被覆盖到的代码）。
+
+跑在 nightly-full job（`make check` 之后）—— 不进 `make check`：PR 门禁已经
+跑过整套单测几遍，nightly 再跑一遍带 `--cov` 的即可。
+
+#### 生产就绪评测（readiness，进 make check）
+
+`make readiness` 跑 `tests/script/run_production_readiness_evaluation.py` —— 33 条
+PRD 用例（功能覆盖 / 状态机 / 故障注入 / 并发 / 边界 / 安全 / 性能 / 幂等），
+用确定性 fakes，秒级，必须 100% 通过。
+
+它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽的旧契约
+（「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
+现在进 `make check`。
+
 ### 镜像冒烟（docker build verify）
 
 「镜像构建成功」不等于「镜像能跑」。打包环节最容易坏的是运行时：

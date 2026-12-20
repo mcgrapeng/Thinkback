@@ -5,7 +5,7 @@ IMAGE ?= thinkback
 VERSION ?= 0.1.0
 # K8S_DIR：Kustomize 部署目录，环境 overlay 可覆盖为其他目录。
 K8S_DIR ?= k8s
-.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-e2e test-fuzz eval audit load-smoke mutation-audit gate-real gate-contract k8s-validate hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
+.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-e2e test-fuzz eval readiness audit load-smoke mutation-audit gate-real gate-contract k8s-validate hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
 
 proto-gen:
 	# 固定生成器版本：不固定时 grpcio-tools 升级会产出大量无关 diff。
@@ -65,21 +65,24 @@ test-order:
 		| xargs -0 uv run --group dev pytest -q || exit 1; \
 	done
 
-# 覆盖率观测（非阻断）。行覆盖率不再当门禁：_verify_secret 那个恒真函数
-# 在 95.9% 覆盖率下活着——覆盖率衡量「这行被执行过」，不衡量「结果对不对」。
-# COVERAGE_FLOOR 只作为观测水位打印，不让 make coverage 失败。
+# 覆盖率硬门禁（行覆盖率）。它曾在 2026-10-19 被降级为「观测水位」—— 理由是
+# 行覆盖率衡量「这行被执行过」，不衡量「结果对不对」（_verify_secret 恒真函数
+# 在 95.9% 覆盖率下活着）。但水位写了就得对得上：大块代码悄悄没人跑时，
+# 其它门禁看不出来（变异审计只变异被覆盖到的代码，没覆盖的它根本看不见）。
+# 因此恢复为硬门禁：低于 COVERAGE_FLOOR 即非零退出；进 nightly（不进 make check，
+# 免得 PR 门禁再多跑一遍整套单测）。
 COVERAGE_FLOOR ?= 92
 
 coverage:
 	uv run --group dev pytest --cov=thinkback --cov-report=term-missing --cov-report=xml -v
-	@uv run --group dev python -c "import xml.etree.ElementTree as ET;f=float('$(COVERAGE_FLOOR)');r=float(ET.parse('coverage.xml').getroot().get('line-rate',0))*100;print(f'行覆盖率 {r:.1f}%，观测水位 {f:.0f}%（非阻断）')" || echo "覆盖率报告不可用（非阻断）"
+	@uv run --group dev python -c "import sys, xml.etree.ElementTree as ET; f=float('$(COVERAGE_FLOOR)'); r=float(ET.parse('coverage.xml').getroot().get('line-rate',0))*100; print(f'行覆盖率 {r:.1f}%，地板 {f:.0f}%'); sys.exit(0 if r >= f else 1)"
 
-# 完成定义：格式 / lint / 类型 / 单元测试 / 顺序依赖 / 变异审计 / 评测 全绿。
+# 完成定义：格式 / lint / 类型 / 单元测试 / 顺序依赖 / 变异审计 / 评测 / 就绪评测 全绿。
 # 单元测试进 check：否则单测红着 check 照样绿 —— 门禁漏门。
 # test-order 进 check：顺序依赖的用例「单独跑绿、一起跑红」，不换顺序
 # 发现不了；而它们会让变异审计的整批判定变假（见 test-order 的注释）。
 # 全程离线确定：不触真实 PG / Milvus / LLM，不需要任何凭证。
-check: format-check lint typecheck test test-baseline test-order mutation-audit eval gate-contract
+check: format-check lint typecheck test test-baseline test-order mutation-audit eval readiness gate-contract
 
 # 前端组件测试（vitest，确定性无网络）
 test-ui:
@@ -113,6 +116,14 @@ eval:
 	uv run --group dev python tests/script/eval/check_baseline.py \
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
+
+# 生产就绪评测（PRD harness，确定性 fakes、秒级）。33 条用例必须 100% 通过。
+#
+# 为什么进 check：它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽
+# 的旧契约（「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
+# 「有断言、但没人跑」的脚本是门禁最容易烂掉的地方。
+readiness:
+	uv run --group dev python tests/script/run_production_readiness_evaluation.py
 
 # 真实栈门禁：需要真实 Milvus + 可达的 LLM/embedding endpoint + 可写的 PG。
 # 不进 PR 门禁（要真凭据与真实栈），但进 nightly 与手动触发的 real-stack

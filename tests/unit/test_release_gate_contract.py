@@ -642,3 +642,100 @@ def test_the_extraction_ab_evaluation_runs_in_ci() -> None:
     )
     # 隔离 history db：别让 A/B 的写入与别的脚本混在一起。
     assert "MEM0_HISTORY_DB_PATH" in script, "A/B 没有隔离 history db"
+
+
+def test_the_prompt_ab_evaluation_runs_in_ci() -> None:
+    """抽取指令的 A/B 必须在真实栈上跑。
+
+    指令被改坏不会让任何单元测试变红（自包含评测跑的是假后端，看不见真实
+    抽取效果）。判据：至少一个变体覆盖率达到地板 0.66（现行指令实测 1.00）。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    step = [s for s in steps if s.get("name") == "Extraction prompt A/B (real stack)"]
+    assert step, "真实栈 job 没有跑抽取指令 A/B"
+
+    script = step[0]["run"]
+    assert "eval_prompt_ab.py" in script
+    assert step[0].get("if") == "steps.creds.outputs.available == 'true'", (
+        f"prompt A/B 步骤的 if 条件不对：{step[0].get('if')}"
+    )
+    assert "MEM0_HISTORY_DB_PATH" in script, "prompt A/B 没有隔离 history db"
+
+
+def test_the_http_driven_real_stack_gates_run_in_ci() -> None:
+    """quality_regression / p0_short_pressure / load-smoke / fault_injection。
+
+    这三个 HTTP 脚本此前从未进过任何 CI job —— 有断言、但没人跑。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    http = [
+        s
+        for s in steps
+        if s.get("name") == "HTTP-driven real-stack gates (quality, pressure, load)"
+    ]
+    assert http, "真实栈 job 没有跑 HTTP 驱动的三个门禁脚本"
+    assert http[0].get("if") == "steps.creds.outputs.available == 'true'"
+    script = http[0]["run"]
+
+    # 服务必须用 eval 集合启动：评测数据不该落生产集合。
+    assert "MEMORY_MILVUS_COLLECTION=agent_semantic_memory_eval" in script
+    # 压测需要把限流调高，否则测的是限流器。
+    assert "MEMORY_RATE_LIMIT_PER_MINUTE=600000" in script
+    assert "MEMORY_RATE_LIMIT_BURST=10000" in script
+    # 起服务 + 等就绪 + 三个脚本
+    assert "health/ready" in script
+    assert "real_mem0_quality_regression.py" in script
+    assert "real_mem0_p0_short_pressure.py" in script
+    assert "tests/load/smoke.k6.js" in script
+    assert "THINKBACK_MEMORY_API_URL" in script
+    # 隔离 history db
+    assert "MEM0_HISTORY_DB_PATH" in script
+
+    fault = [s for s in steps if s.get("name") == "P0 fault injection (real stack)"]
+    assert fault, "真实栈 job 没有跑 P0 故障注入"
+    assert fault[0].get("if") == "steps.creds.outputs.available == 'true'"
+    assert "real_mem0_p0_fault_injection.py" in fault[0]["run"]
+
+
+def test_load_smoke_gets_k6_installed_in_ci() -> None:
+    """load-smoke 需要 k6，而 hosted runner 不预装 —— 必须显式安装。"""
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    install = [s for s in steps if s.get("name") == "Install k6"]
+    assert install, "真实栈 job 没有安装 k6"
+    assert "github.com/grafana/k6" in install[0]["run"]
+
+
+def test_the_nightly_coverage_gate_blocks_below_floor() -> None:
+    """覆盖率是硬门禁：低于地板必须非零退出，且要在 nightly 真跑。"""
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["nightly-full"]["steps"]
+
+    coverage_steps = [s for s in steps if "make coverage" in str(s.get("run", ""))]
+    assert coverage_steps, "nightly-full 没有跑覆盖率门禁"
+
+    makefile = Path("Makefile").read_text(encoding="utf-8")
+    assert "sys.exit(0 if r >= f else 1)" in makefile, (
+        "coverage 目标没有把「低于地板」变成非零退出 —— 那就还是观测水位"
+    )
+    # 观测水位语义（非阻断）不能在注释里再出现。
+    assert "（非阻断）" not in makefile.split("COVERAGE_FLOOR", 1)[0]
+
+
+def test_the_readiness_harness_runs_in_make_check() -> None:
+    """生产就绪评测（33 条 PRD 用例）必须在完成定义里。
+
+    它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽的旧契约
+    （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
+    """
+    makefile = Path("Makefile").read_text(encoding="utf-8")
+    check_line = next(line for line in makefile.splitlines() if line.startswith("check:"))
+    assert " readiness " in f" {check_line} ", f"make check 没有包含 readiness：{check_line}"
+
+    target = makefile.split("\nreadiness:", 1)[1].split("\n\n", 1)[0]
+    assert "run_production_readiness_evaluation.py" in target

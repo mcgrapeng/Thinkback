@@ -151,62 +151,87 @@ class Result:
 # 维度 1：功能覆盖（每个公开方法 + 每个文档不变量）
 
 
-def case_append_requires_user_then_assistant() -> Result:
-    """合约：append 必须接受完整 user → assistant 两消息。"""
-    service, _, _ = _new_service()
+def case_append_accepts_any_role_order() -> Result:
+    """合约：消息角色与顺序不再受限（ADR-0008 放宽「恰好 user→assistant 两条」）。
+
+    反向顺序、单条 tool、user/assistant/tool 三条都必须被接受，并且只有
+    属于 user 来源角色的内容才落成用户记忆。
+    """
+    service, _, repo = _new_service()
     t0 = time.perf_counter()
-    raised = False
-    try:
-        service.append(
-            AppendMemoryRequest(
-                request_id="req-bad-order",
-                user_id="user-1",
-                session_id="session-1",
-                round_id="r-bad-order",
-                messages=[
-                    _msg("u", MessageRole.ASSISTANT, "我先说"),
-                    _msg("a", MessageRole.USER, "我才回"),
-                ],
-                source_timestamp=datetime.now(UTC),
-                metadata={},
+    rounds: dict[str, list[tuple[str, MessageRole, str]]] = {
+        "r-role-reversed": [
+            ("u", MessageRole.ASSISTANT, "我先说"),
+            ("a", MessageRole.USER, "我才回"),
+        ],
+        "r-tool-only": [("t", MessageRole.TOOL, "工具返回")],
+        "r-three-messages": [
+            ("u", MessageRole.USER, "问"),
+            ("a", MessageRole.ASSISTANT, "答"),
+            ("t", MessageRole.TOOL, "工具"),
+        ],
+    }
+    ok = True
+    details: list[str] = []
+    for round_id, messages in rounds.items():
+        try:
+            response = service.append(
+                AppendMemoryRequest(
+                    request_id=f"req-{round_id}",
+                    user_id="user-1",
+                    session_id="session-1",
+                    round_id=round_id,
+                    messages=[_msg(mid, role, content) for mid, role, content in messages],
+                    source_timestamp=datetime.now(UTC),
+                    metadata={},
+                )
             )
-        )
-    except ValueError:
-        raised = True
+            details.append(f"{round_id}=completed:{response.status == 'completed'}")
+            ok = ok and response.status == "completed"
+        except Exception as exc:
+            ok = False
+            details.append(f"{round_id}=raised:{type(exc).__name__}")
+    texts = [m.memory_text for m in repo.list_memories("user-1", "thinkback")]
+    only_user_facts = set(texts) == {"我才回", "问"}
+    ok = ok and only_user_facts
+    details.append(f"memories={texts}")
     return Result(
-        "case_append_requires_user_then_assistant",
+        "case_append_accepts_any_role_order",
         "功能覆盖",
-        raised,
-        f"raises ValueError when message order is reversed: {raised}",
+        ok,
+        " ".join(details),
         (time.perf_counter() - t0) * 1000,
     )
 
 
-def case_append_rejects_non_two_messages() -> Result:
-    """合约：append 拒绝 0、1、3 条消息。"""
+def case_append_requires_at_least_one_message() -> Result:
+    """合约：append 拒绝 0 条消息；1 条与 3 条必须通过（ADR-0008）。"""
     service, _, _ = _new_service()
     t0 = time.perf_counter()
     fail = False
     details: list[str] = []
     for n in (0, 1, 3):
+        raised = False
         try:
             service.append(
                 AppendMemoryRequest(
-                    request_id=f"req-bad-{n}",
+                    request_id=f"req-count-{n}",
                     user_id="user-1",
                     session_id="session-1",
-                    round_id=f"r-bad-{n}",
+                    round_id=f"r-count-{n}",
                     messages=[_msg("u", MessageRole.USER, "x")] * n,
                     source_timestamp=datetime.now(UTC),
                     metadata={},
                 )
             )
-            details.append(f"n={n} 不应通过")
-            fail = True
         except ValueError:
-            details.append(f"n={n} OK")
+            raised = True
+        should_raise = n == 0
+        details.append(f"n={n} raised={raised} expected={should_raise}")
+        if raised != should_raise:
+            fail = True
     return Result(
-        "case_append_rejects_non_two_messages",
+        "case_append_requires_at_least_one_message",
         "功能覆盖",
         not fail,
         " ".join(details),
@@ -1138,12 +1163,14 @@ def _build_registry() -> list[Case]:
     return [
         # 维度 1：功能覆盖
         Case(
-            "case_append_requires_user_then_assistant",
+            "case_append_accepts_any_role_order",
             "功能覆盖",
-            case_append_requires_user_then_assistant,
+            case_append_accepts_any_role_order,
         ),
         Case(
-            "case_append_rejects_non_two_messages", "功能覆盖", case_append_rejects_non_two_messages
+            "case_append_requires_at_least_one_message",
+            "功能覆盖",
+            case_append_requires_at_least_one_message,
         ),
         Case(
             "case_recall_empty_history_returns_no_l3",
