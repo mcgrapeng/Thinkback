@@ -167,29 +167,33 @@ function EndpointTable({
 }) {
   return (
     <Card className="border-border-muted overflow-hidden p-0">
-      {/* 横向滚动容器必须可聚焦：旧实现 tabindex=null，窄屏下键盘滚不动表格（实测）。
-          role=region + aria-label 让读屏知道这是一个可滚区域。 */}
-      <div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label={caption}>
+      {/* 滚动容器必须可聚焦：旧实现 tabindex=null，窄屏下键盘滚不动表格（实测）。
+          role=region + aria-label 让读屏知道这是一个可滚区域。
+          max-h + overflow-auto：只 overflow-x-auto 时容器纵向不滚，thead 的
+          sticky top-0 不会粘住（实测）；加高度上限后表头随纵向滚动固定。 */}
+      <div className="max-h-[70vh] min-w-0 overflow-auto" tabIndex={0} role="region" aria-label={caption}>
         <table className="w-full text-sm">
           <caption className="sr-only">{caption}</caption>
-          <thead className="bg-background-subtle">
+          <thead className="sticky top-0 z-10 bg-background-subtle">
             <tr className="border-b border-border-muted">
               {/* 表头是中文：uppercase 对汉字无效，tracking-wider 会把汉字拉散
                   （实测 0.96px）。拉丁表头才用 .label-latin。 */}
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">方法</th>
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">路径</th>
-              <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">说明</th>
+              <th scope="col" className="min-w-[4.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">方法</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">路径</th>
+              <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">说明</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((ep) => (
               <tr key={ep.method + ep.path} className="border-b border-border-muted last:border-0">
-                <td className="px-4 py-2.5">
+                <td className="whitespace-nowrap px-4 py-2.5">
                   <span className={cn("rounded-md px-2 py-0.5 font-mono text-xs font-medium", METHOD_TONE[ep.method])}>
                     {ep.method}
                   </span>
                 </td>
-                <td className="px-4 py-2.5">
+                {/* 路径不折行：/v2/memory/l3/background-status 这类长串在 390px 会被
+                    折成两行（实测 180px 宽、2 行）。不折行后由外层容器横向滚动。 */}
+                <td className="whitespace-nowrap px-4 py-2.5">
                   <code className="font-mono text-xs text-foreground-intense">{ep.path}</code>
                 </td>
                 <td className="px-4 py-2.5 text-foreground-muted">{ep.desc}</td>
@@ -339,10 +343,10 @@ export function IntegrationPage() {
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
             <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">异步写入（默认）</dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
-              <code className="font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
+              <code className="whitespace-nowrap font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
               返回 <code className="font-mono text-foreground-emphasis">status="accepted"</code>
               ，L3 抽取在后台执行。轮询{" "}
-              <code className="font-mono text-foreground-emphasis">
+              <code className="whitespace-nowrap font-mono text-foreground-emphasis">
                 {"GET /v2/memory/tasks/{task_id}"}
               </code>{" "}
               取终态：completed / failed / dead_letter。
@@ -431,23 +435,23 @@ export function IntegrationPage() {
           <AlertTriangle className="size-4" /> 错误码
         </h2>
         <Card className="border-border-muted overflow-hidden p-0">
-          <div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label="标准化错误码">
+          <div className="max-h-[70vh] min-w-0 overflow-auto" tabIndex={0} role="region" aria-label="标准化错误码">
             <table className="w-full text-sm">
               <caption className="sr-only">标准化错误码：错误码 / HTTP 状态 / 语义</caption>
-              <thead className="bg-background-subtle">
+              <thead className="sticky top-0 z-10 bg-background-subtle">
                 <tr className="border-b border-border-muted">
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">错误码</th>
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium label-latin text-foreground-muted">HTTP</th>
-                  <th scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">语义</th>
+                  <th scope="col" className="min-w-[5.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">错误码</th>
+                  <th scope="col" className="min-w-[4rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium label-latin text-foreground-muted">HTTP</th>
+                  <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">语义</th>
                 </tr>
               </thead>
               <tbody>
                 {ERROR_CODES.map((e) => (
                   <tr key={e.code} className="border-b border-border-muted last:border-0">
-                    <td className="px-4 py-2.5">
+                    <td className="whitespace-nowrap px-4 py-2.5">
                       <code className="font-mono text-xs font-medium text-foreground-intense">{e.code}</code>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-foreground-muted">{e.http}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-foreground-muted">{e.http}</td>
                     <td className="px-4 py-2.5 text-foreground-muted">{e.desc}</td>
                   </tr>
                 ))}

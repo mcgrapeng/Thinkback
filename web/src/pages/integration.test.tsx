@@ -50,3 +50,76 @@ describe("IntegrationPage", () => {
     expect(screen.queryByText("TB-1002")).not.toBeInTheDocument();
   });
 });
+
+/** 表格细节契约：长串不折行 / 数字列等宽 / 表头随滚动固定。
+ *  实测依据（Playwright）：390px 下 /v2/memory/l3/background-status 这类路径
+ *  会被折成两行（180px 宽）；表头在只 overflow-x-auto 的容器里不会粘住。 */
+describe("IntegrationPage 表格可读性契约", () => {
+  function renderRoot(): HTMLElement {
+    const { container } = render(<IntegrationPage />);
+    return container;
+  }
+
+  it("长串列不折行：表头 + 方法 / 路径 / 错误码 / HTTP 列都带 whitespace-nowrap", () => {
+    const root = renderRoot();
+
+    const ths = [...root.querySelectorAll("thead th")];
+    expect(ths.length).toBeGreaterThan(0);
+    for (const th of ths) expect(th.className).toContain("whitespace-nowrap");
+
+    const pathCell = [...root.querySelectorAll("td")].find(
+      (td) => td.textContent?.trim() === "/v2/memory/l3/background-status",
+    );
+    expect(pathCell?.className).toContain("whitespace-nowrap");
+
+    const errCell = [...root.querySelectorAll("td")].find(
+      (td) => td.textContent?.trim() === "TB-1005",
+    );
+    expect(errCell?.className).toContain("whitespace-nowrap");
+
+    // 内联 code 里的端点路径本来是 `POST /v2/...`（含空格）—— 会从空格处断开
+    const inline = [...root.querySelectorAll("dd code")].filter((c) =>
+      c.textContent?.startsWith("GET /v2/"),
+    );
+    expect(inline.length).toBeGreaterThan(0);
+    for (const c of inline) expect(c.className).toContain("whitespace-nowrap");
+  });
+
+  it("数字列等宽对齐：HTTP 状态码列带 tabular-nums", () => {
+    const root = renderRoot();
+
+    const httpCells = [...root.querySelectorAll("td")].filter((td) =>
+      /^\d{3}$/.test(td.textContent?.trim() ?? ""),
+    );
+    expect(httpCells.length).toBeGreaterThanOrEqual(9);
+    for (const td of httpCells) {
+      expect(td.className).toContain("tabular-nums");
+      expect(td.className).toContain("whitespace-nowrap");
+    }
+  });
+
+  it("表格窄列有最小宽度，不被挤成一条", () => {
+    const root = renderRoot();
+
+    const methodTh = [...root.querySelectorAll("th")].find((th) => th.textContent === "方法");
+    expect(methodTh?.className).toMatch(/min-w-\[/);
+    const httpTh = [...root.querySelectorAll("th")].find((th) => th.textContent === "HTTP");
+    expect(httpTh?.className).toMatch(/min-w-\[/);
+  });
+
+  it("表头 sticky：有纵向滚动上限 + overflow-auto，thead 才粘得住", () => {
+    const root = renderRoot();
+
+    const regions = [...root.querySelectorAll<HTMLElement>('[role="region"]')].filter((r) =>
+      r.querySelector("thead"),
+    );
+    expect(regions.length).toBe(3);
+    for (const region of regions) {
+      expect(region.className).toContain("overflow-auto");
+      expect(region.className).toContain("max-h-[70vh]");
+      const thead = region.querySelector("thead");
+      expect(thead?.className).toContain("sticky");
+      expect(thead?.className).toContain("top-0");
+    }
+  });
+});

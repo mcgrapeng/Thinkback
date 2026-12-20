@@ -349,3 +349,57 @@ test.describe("P1-4 滚动快照跨页不错配", () => {
     ).toBe(true);
   });
 });
+
+test.describe("表格可读性：长串不折行 / 表头 sticky", () => {
+  test("390px 下 /integration：长路径单行、滚动容器内表头固定在顶部、页面不横向溢出", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.goto("/integration");
+    await page.waitForTimeout(600);
+
+    const result = await page.evaluate(() => {
+      const regions = [...document.querySelectorAll<HTMLElement>('[role="region"]')].filter(
+        (r) => r.querySelector("thead"),
+      );
+      const first = regions[0];
+      if (!first) return { regions: 0 };
+      const thead = first.querySelector("thead");
+      const stickyBefore = thead ? thead.getBoundingClientRect().top - first.getBoundingClientRect().top : null;
+      first.scrollTop = 120;
+      const stickyAfter = thead ? thead.getBoundingClientRect().top - first.getBoundingClientRect().top : null;
+      const scrolled = first.scrollTop;
+      first.scrollTop = 0;
+
+      // 长路径是否被折成多行（看 Range 的行数，不看元素高度）
+      const longPath = [...document.querySelectorAll("td code")].find((c) =>
+        c.textContent?.includes("l3/background-status"),
+      );
+      let lines = 0;
+      if (longPath) {
+        const range = document.createRange();
+        range.selectNodeContents(longPath);
+        lines = new Set(
+          [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)),
+        ).size;
+      }
+
+      return {
+        regions: regions.length,
+        stickyBefore: stickyBefore === null ? null : Math.round(stickyBefore),
+        stickyAfter: stickyAfter === null ? null : Math.round(stickyAfter),
+        scrolled: Math.round(scrolled),
+        lines,
+        vScrollable: first.scrollHeight > first.clientHeight,
+        docNoOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      };
+    });
+
+    expect(result.regions).toBe(3);
+    expect(result.vScrollable).toBe(true);
+    expect(result.scrolled).toBeGreaterThan(50);
+    expect(result.stickyAfter).toBe(0);
+    expect(result.lines).toBe(1);
+    expect(result.docNoOverflow).toBe(true);
+  });
+});
