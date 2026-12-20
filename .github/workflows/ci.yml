@@ -461,6 +461,37 @@ jobs:
       - name: Real-stack gate
         if: steps.creds.outputs.available == 'true'
         run: make gate-real
+      - name: Erase contract verification (real stack)
+        if: steps.creds.outputs.available == 'true'
+        # 擦除契约的 19 条断言：PG 索引行 / Milvus 向量行 / Mem0 事实抽取历史 /
+        # 原始消息，四处都要真的擦掉，还要保证「同源兄弟事实」一起消失、
+        # 审计记录里不含原文。
+        #
+        # 为什么它必须在 CI 里：gate-real 的擦除检查只查「查不到残留」，这个
+        # 脚本查的是更细的契约（审计声明是否清理引擎历史、审计不含原文）。
+        # ADR-0001 / 0024 / 0027 都把它列为验收测试，但它此前从未被任何
+        # 自动化路径执行过 —— 验收证据是手工跑出来的。
+        #
+        # 独立的 history db：别让脚本的写入与生产/评测的历史混在一起。
+        run: |
+          set -euo pipefail
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-erase-verify-history.db
+          mkdir -p .mem0
+          uv run --group dev python tests/script/real_mem0_erase_verification.py
+      - name: Admission contract verification (real stack)
+        if: steps.creds.outputs.available == 'true'
+        # 召回准入的 20 条断言：属主能看到自己的私密记忆、越权者看不到、
+        # 没带 requester 时 fail-closed、跨 session 越权是 refuse 而不是
+        # no_memory、受限记忆走 L1 路径也带 acl_redacted 标记。
+        #
+        # 这是 ADR-0022 / 0023 的验收测试，同样从未进过 CI。单元测试用 fake
+        # 后端验证逻辑；这里验的是「mem0 + Milvus」这条真实链路上，过滤条件
+        # 能不能真的在 ANN 之前生效（越权记录不占名额）。
+        run: |
+          set -euo pipefail
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-adm-verify-history.db
+          mkdir -p .mem0
+          uv run --group dev python tests/script/real_mem0_admission_verification.py
       - name: Gate report matches its contract
         if: steps.creds.outputs.available == 'true'
         # 门禁跑完了，再核对一遍它**这次真的检查了该检查的东西**。

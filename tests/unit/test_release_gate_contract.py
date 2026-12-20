@@ -376,3 +376,64 @@ def test_the_real_stack_gate_runs_in_nightly_only() -> None:
     assert "schedule" in condition
     assert "workflow_dispatch" in condition
     assert "pull_request" not in condition
+
+
+def test_the_real_stack_security_contracts_run_in_nightly() -> None:
+    """擦除与准入这两个安全契约脚本必须在夜间真实栈 job 里跑。
+
+    它们是 ADR-0001 / 0024 / 0027（擦除）与 ADR-0022 / 0023（准入）的验收
+    测试，此前从未被任何自动化路径执行过 —— ADR 里写着「已实现、验收测试是
+    这个脚本」，但那份验收证据是手工跑出来的。
+
+    为什么必须单独排一条：``gate-real`` 的擦除检查只查「查不到残留」，
+    这两个脚本查的是更细的契约 —— 同源兄弟事实是否一起消失、审计记录是否
+    不含原文、越权召回是 refuse 而不是 no_memory。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+    names = {s.get("name") for s in steps}
+
+    assert "Erase contract verification (real stack)" in names, "夜间 job 没有跑擦除契约脚本"
+    assert "Admission contract verification (real stack)" in names, "夜间 job 没有跑准入契约脚本"
+
+
+def test_the_security_contract_scripts_keep_their_isolated_history_db() -> None:
+    """两个脚本要用各自的 history db —— 别让它们的写入混进同一个库。
+
+    混在一起就分不清「哪条断言对应哪次运行」，出问题时也没法单独复现。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    dbs = set()
+    for s in steps:
+        if s.get("name") in {
+            "Erase contract verification (real stack)",
+            "Admission contract verification (real stack)",
+        }:
+            script = s["run"]
+            assert "MEM0_HISTORY_DB_PATH" in script, "没有隔离 history db"
+            for line in script.splitlines():
+                if "MEM0_HISTORY_DB_PATH=" in line and "export" in line:
+                    dbs.add(line.split("MEM0_HISTORY_DB_PATH=")[1].strip())
+
+    assert len(dbs) == 2, f"两个脚本的 history db 应各不相同，实际 {dbs}"
+
+
+def test_the_security_contract_steps_are_skipped_only_with_credentials() -> None:
+    """这两个步骤跟着凭据条件走 —— 凭据缺失时它们不该假装跑过。
+
+    整体 job 的「凭据缺失即失败」由 Check credentials 负责；这里只保证
+    步骤本身的 if 条件没有变成「永远 true」或「永远 false」。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    for s in steps:
+        if s.get("name") in {
+            "Erase contract verification (real stack)",
+            "Admission contract verification (real stack)",
+        }:
+            assert s.get("if") == "steps.creds.outputs.available == 'true'", (
+                f"{s.get('name')} 的 if 条件不对：{s.get('if')}"
+            )

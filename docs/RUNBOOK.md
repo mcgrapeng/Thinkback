@@ -280,6 +280,29 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 `MEMORY_EMBEDDING_DIMS`。模型名写错会让抽取全空、门禁以「召回 0 条」的形式红，
 而根因是配置 —— 详见下面的「模型名要写对」。
 
+#### 安全契约脚本也在夜间跑
+
+夜间 job 里除了 `gate-real`，还有两个**安全契约**脚本：
+
+| 脚本 | 断言 | 验的是什么 |
+| --- | --- | --- |
+| `real_mem0_erase_verification.py` | 19 | PG 索引行 / Milvus 向量行 / Mem0 事实历史 / 原始消息四处都要真擦掉；同源兄弟事实一起消失；审计记录不含原文 |
+| `real_mem0_admission_verification.py` | 20 | 属主能看到自己的私密记忆、越权者看不到、没带 requester 时 fail-closed、跨 session 越权是 refuse 而不是 no_memory、受限记忆走 L1 也带 `acl_redacted` |
+
+它们是 ADR-0001 / 0024 / 0027（擦除）与 ADR-0022 / 0023（准入）的验收测试，
+**此前从未被任何自动化路径执行过** —— ADR 里写着「已实现、验收测试是这个脚本」，
+而那份验收证据是手工跑出来的。
+
+`gate-real` 的擦除检查只查「查不到残留」，这两个脚本查的是更细的契约。两者
+是互补关系，不是重复。
+
+两个脚本各自用独立的 history db（`.mem0/ci-*-verify-history.db`），别让它们的
+写入混进同一个库 —— 混在一起就分不清哪条断言对应哪次运行。
+
+> **注意**：这两个脚本跑完会在评测集合与 PG 里留下少量行（内容是「青鸟计划…
+> 代号」这类**合成数据**），每次跑固定几条，不影响垂类评测 —— 评测按
+> `user_id=semi-user` 取作用域，与验证脚本的 `adm-verify-*` 作用域互不可见。
+
 ## 垂类评测（真实模式）
 
 `gate-real` 验的是「记忆系统本身对不对」；垂类评测验的是「换成垂类语料后还对不对」
