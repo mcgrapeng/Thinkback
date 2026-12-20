@@ -409,23 +409,34 @@ def trusted_requester_stub(trusted_stub: object, monkeypatch: pytest.MonkeyPatch
 
 
 def test_grpc_rejects_forged_requester_identity(trusted_requester_stub: object) -> None:
+    # metadata 必须带齐 x-user-id：否则先被受信用户门拦下，requester 校验没走到。
     with pytest.raises(grpc.RpcError) as excinfo:
         trusted_requester_stub.Recall(
             _grpc_recall("attacker", []),
-            metadata=(("x-requester-id", "doctor-7"), ("x-group-ids", "")),
+            metadata=(
+                ("x-user-id", "patient-9"),
+                ("x-requester-id", "doctor-7"),
+                ("x-group-ids", ""),
+            ),
         )
 
     assert excinfo.value.code() == grpc.StatusCode.PERMISSION_DENIED
+    assert "requester_id does not match" in (excinfo.value.details() or "")
 
 
 def test_grpc_rejects_forged_group_membership(trusted_requester_stub: object) -> None:
     with pytest.raises(grpc.RpcError) as excinfo:
         trusted_requester_stub.Recall(
             _grpc_recall("doctor-7", ["admin"]),
-            metadata=(("x-requester-id", "doctor-7"), ("x-group-ids", "cardiology")),
+            metadata=(
+                ("x-user-id", "patient-9"),
+                ("x-requester-id", "doctor-7"),
+                ("x-group-ids", "cardiology"),
+            ),
         )
 
     assert excinfo.value.code() == grpc.StatusCode.PERMISSION_DENIED
+    assert "group_ids does not match" in (excinfo.value.details() or "")
 
 
 def test_grpc_allows_a_trusted_proxy_requester(trusted_requester_stub: object) -> None:
