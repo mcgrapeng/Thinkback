@@ -48,21 +48,25 @@ def test_chinese_supports_all_three_axes() -> None:
         assert extract and tokenize and judge, f"{language.value} 不该有缺口"
 
 
-def test_english_and_japanese_declare_the_judgement_gap_explicitly() -> None:
-    """英文与日语的「判定支持=否」是**声明过的缺口**。
+def test_english_supports_judgement_via_its_own_strategy() -> None:
+    """英文判定支持已落地（ADR-0018 §3 英文策略：空白分词 + 小写化 + 停用词）。"""
+    extract, tokenize, judge = language_support(Language.ENGLISH)
+    assert extract and tokenize and judge
 
-    断言这个状态存在，是为了防止它被「顺手实现」时静默改变语义：
-    判定不支持和判定支持是两回事——不支持时判定要**跳过**，不是拿中文规则
-    去判（那会大量误杀）。
+
+def test_japanese_declares_the_judgement_gap_explicitly() -> None:
+    """日语的「判定支持=否」是**声明过的缺口**（ADR-0018 明确日语本阶段不做）。
+
+    断言这个状态存在，是为了防止它被「顺手实现」或「顺手判掉」时静默改变
+    语义：判定不支持时判定要**跳过**，不是拿中文规则去判（那会大量误杀）。
     """
-    for language in (Language.ENGLISH, Language.JAPANESE):
-        extract, tokenize, judge = language_support(language)
-        assert extract, f"{language.value} 的抽取支持不该缺"
-        assert tokenize, f"{language.value} 的分词支持不该缺"
-        assert not judge, (
-            f"{language.value} 的判定支持当前应为否（ADR-0018 明确日语本阶段不做）；"
-            "若已实现请同步更新 ADR-0018 与本用例"
-        )
+    extract, tokenize, judge = language_support(Language.JAPANESE)
+    assert extract, "日语的抽取支持不该缺（抽取保持源语言）"
+    assert tokenize, "日语的分词支持不该缺（japanese analyzer）"
+    assert not judge, (
+        "日语的判定支持当前应为否（ADR-0018 明确日语本阶段不做）；"
+        "若已实现请同步更新 ADR-0018 与本用例"
+    )
 
 
 def test_unknown_language_falls_back_to_no_support() -> None:

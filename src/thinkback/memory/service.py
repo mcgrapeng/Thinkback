@@ -57,6 +57,7 @@ from thinkback.domain.errors import (
     TaskLockExhaustedError,
     TaskStaleWriteError,
 )
+from thinkback.domain.language import detect_language
 from thinkback.domain.memory_types import (
     MemoryTypeRegistry,
     MemoryTypeSpec,
@@ -170,6 +171,7 @@ _RESERVED_METADATA_KEYS = frozenset(
         "extraction_prompt_version",
         "extractor",
         "force_extract",
+        "language",
         "memory_type",
         "policy_version",
         "source_text",
@@ -6198,7 +6200,11 @@ L2 更新 (缓存失效)
         rejected: list[dict[str, Any]] = []
         for event in events:
             memory_text = str(event.get("memory", ""))
-            verdict = verify_grounding(memory_text, attribution)
+            verdict = verify_grounding(
+                memory_text,
+                attribution,
+                language=detect_language(memory_text),
+            )
             if verdict.admitted:
                 admitted.append(event)
                 continue
@@ -7433,6 +7439,10 @@ L2 更新 (缓存失效)
                 metadata[acl_key] = str(acl_value)
         if request_metadata.get("source_text"):
             metadata["source_text"] = str(request_metadata["source_text"])
+            # 语言标记随记忆记录留存（ADR-0018 §3）：内容判定按它分派策略。
+            language = detect_language(metadata["source_text"])
+            if language is not None:
+                metadata["language"] = language.value
         # 产生这条事实的策略版本（ADR-0009）：策略或引擎变更后仍能解释它，
         # 也能判断哪些记忆需要重建。
         for key in ("policy_version", "extraction_prompt_version", "extractor"):

@@ -61,6 +61,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from thinkback.domain.engine import Language
+
 # 实义 token：ASCII 串（型号 / 数字，允许内部 ``.`` ``-`` 连接）或 CJK 二字词。
 #
 # 与 ``dedup.normalize_text`` 的关键差异：**保留数字内部的小数点与负号**。
@@ -133,6 +135,108 @@ _CJK_STOP_CHARS = frozenset("的了是在有和与及或把被让给对从到为
 
 _MIN_TOKEN_LEN = 2
 
+# 英文策略（ADR-0018 §3）：空白分词 + 小写化 + 英文停用词。
+# 英文没有中文那套虚词，但有功能词；不滤掉它们，任何英文句子都会被
+# 「the / is / in 没有在源里出现」判成未接地。
+_EN_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "being",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "hers",
+        "him",
+        "his",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "me",
+        "more",
+        "most",
+        "my",
+        "no",
+        "nor",
+        "not",
+        "of",
+        "off",
+        "on",
+        "once",
+        "only",
+        "or",
+        "other",
+        "our",
+        "out",
+        "over",
+        "own",
+        "same",
+        "she",
+        "should",
+        "so",
+        "some",
+        "such",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "too",
+        "under",
+        "until",
+        "up",
+        "very",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+
 
 @dataclass(frozen=True)
 class SpeechAttribution:
@@ -199,11 +303,30 @@ def resolve_attribution(
     )
 
 
-def salient_tokens(text: str) -> tuple[str, ...]:
+def _english_tokens(text: str) -> tuple[str, ...]:
+    """英文策略（ADR-0018 §3）：空白/标点分词 + 小写化 + 英文停用词过滤。"""
+
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for match in _ASCII_TOKEN.finditer(text):
+        token = match.group(0).lower()
+        if len(token) < _MIN_TOKEN_LEN or token in _EN_STOPWORDS or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    return tuple(tokens)
+
+
+def salient_tokens(text: str, *, language: Language | None = None) -> tuple[str, ...]:
     """文本里的实义 token（去重、保持出现顺序）。
 
-    ASCII 串整体保留（``HBM4`` / ``1.2`` / ``E-7788``）；CJK 串切二字词。
+    默认（中文/未指定）策略：ASCII 串整体保留（``HBM4`` / ``1.2`` /
+    ``E-7788``）；CJK 串切二字词。``language=Language.ENGLISH`` 时走英文
+    策略：空白分词 + 小写化 + 英文停用词。
     """
+
+    if language is Language.ENGLISH:
+        return _english_tokens(text)
 
     tokens: list[str] = []
 
@@ -227,7 +350,9 @@ def salient_tokens(text: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
-def ungrounded_tokens(candidate_text: str, grounded: set[str]) -> list[str]:
+def ungrounded_tokens(
+    candidate_text: str, grounded: set[str], *, language: Language | None = None
+) -> list[str]:
     """候选里那些**没有**在 ``grounded`` 集合里出现的实义 token。
 
     ``grounded`` 是「允许的来源」（user ∪ tool）里出现过的全部 token。
@@ -236,7 +361,7 @@ def ungrounded_tokens(candidate_text: str, grounded: set[str]) -> list[str]:
 
     return [
         token
-        for token in salient_tokens(candidate_text)
+        for token in salient_tokens(candidate_text, language=language)
         if token not in grounded and token not in _TEMPLATE_WORDS
     ]
 
@@ -262,12 +387,18 @@ def _high_confidence_tokens(text: str) -> tuple[str, ...]:
 def verify_grounding(
     candidate_text: str,
     attribution: SpeechAttribution,
+    *,
+    language: Language | None = None,
 ) -> AttributionVerdict:
     """判定一条候选事实里的**确定值**（型号 / 数字 / 编号）是否有来源支撑。
 
     口径：ASCII 确定值必须在 user 或 tool 里出现过；仅在 assistant 出现或
     三处都没出现则拒绝。中文语义接地交给 P0 槽位源校验（理由见
     :func:`_high_confidence_tokens`）。
+
+    语言分派（ADR-0018 §3）：``language=Language.ENGLISH`` 时走英文策略
+    （空白分词 + 小写化 + 英文停用词）替代「ASCII 高置信 token」口径；
+    判定不支持的语言（日语等）仍保留 ASCII token 兜底 —— 它与语言无关。
 
     允许的来源是 **user ∪ tool**（2026-12-08 裁定允许 tool 观测）：
     ``equipment_context`` / ``event`` 等 6 个类型本就靠工具返回的设备状态
@@ -289,20 +420,21 @@ def verify_grounding(
             reason="no_source_messages",
         )
 
-    candidate_values = _high_confidence_tokens(candidate_text)
+    tokenize = _english_tokens if language is Language.ENGLISH else _high_confidence_tokens
+    candidate_values = tokenize(candidate_text)
     if not candidate_values:
         # 候选不含确定值（纯中文叙述）⇒ 本层无判据，不拦（其它校验负责）。
         return AttributionVerdict(admitted=True)
 
-    grounded: set[str] = set(_high_confidence_tokens(attribution.user_text))
-    grounded |= set(_high_confidence_tokens(attribution.tool_text))
+    grounded: set[str] = set(tokenize(attribution.user_text))
+    grounded |= set(tokenize(attribution.tool_text))
 
     rejected = tuple(value for value in candidate_values if value not in grounded)
     if not rejected:
         return AttributionVerdict(admitted=True)
 
     # 区分两种拒绝原因，便于运维判断是「助手内容泄漏」还是「模型编造」。
-    assistant_values = set(_high_confidence_tokens(attribution.assistant_text))
+    assistant_values = set(tokenize(attribution.assistant_text))
     leaked_from_assistant = [value for value in rejected if value in assistant_values]
     reason = (
         "grounded_only_in_assistant_speech" if leaked_from_assistant else "ungrounded_fabrication"

@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from thinkback.domain.language import judgment_language, judgment_supported
 from thinkback.domain.slots._vocabulary import (
     ANXIETY_MEMORY_MARKERS,
     ANXIETY_SOURCE_MARKERS,
@@ -112,6 +113,16 @@ def memory_supported_by_source(
     slot = memory_conflict_slot(memory_text)
     if allowed_slots and slot not in allowed_slots:
         return False
+    # 内容判定按语言分派（ADR-0018 §3）：优先读记忆上存的抽取语言标记，
+    # 缺失时从文本识别。判定不支持的语言（当前的日语、识别不出的未知文本）
+    # **跳过**槽位级来源校验，而不是拿中文正则去判它；简繁共用中文策略。
+    language = judgment_language(memory_text, l3_metadata)
+    if not judgment_supported(language):
+        return True
+
+    def has_marker(text: str, markers: tuple[str, ...]) -> bool:
+        return source_has_any(text, markers, language=language)
+
     pet_name = extract_pet_name(memory_text)
     if pet_name:
         pet_kind, name = pet_name
@@ -159,7 +170,7 @@ def memory_supported_by_source(
         # 没识别出 P0 slot；gate 留空时（默认）放行，非空时已在上面 return False。
         return True
     if slot == "birthday":
-        return source_has_any(source_text, BIRTHDAY_SOURCE_MARKERS)
+        return has_marker(source_text, BIRTHDAY_SOURCE_MARKERS)
     source_slots = {
         memory_conflict_slot(source_memory_text)
         for source_memory_text in p0_canonical_memories_from_source(source_text)
@@ -168,46 +179,46 @@ def memory_supported_by_source(
     if source_slots and slot not in source_slots:
         return False
     if slot == "current_location":
-        return source_has_any(
+        return has_marker(
             source_text,
             LOCATION_SOURCE_MARKERS,
         )
     if slot == "current_work_status":
-        return source_has_any(source_text, WORK_STATUS_SOURCE_MARKERS)
+        return has_marker(source_text, WORK_STATUS_SOURCE_MARKERS)
     if slot == "communication_preference":
         lowered_memory = memory_text.lower()
-        if source_has_any(
+        if has_marker(
             memory_text,
             ANXIETY_MEMORY_MARKERS,
         ):
-            return source_has_any(
+            return has_marker(
                 source_text,
                 ANXIETY_SOURCE_MARKERS,
             )
-        if source_has_any(
+        if has_marker(
             memory_text,
             CONCISE_MEMORY_MARKERS,
         ):
-            return source_has_any(
+            return has_marker(
                 source_text,
                 CONCISE_SOURCE_MARKERS,
             )
         if "reassurance" in lowered_memory or "comfort" in lowered_memory or "安慰" in memory_text:
-            return source_has_any(
+            return has_marker(
                 source_text,
                 REASSURANCE_SOURCE_MARKERS,
             )
-        return source_has_any(
+        return has_marker(
             source_text,
             COMMUNICATION_SOURCE_MARKERS,
         )
     if slot == "favorite:drink":
-        return source_has_any(
+        return has_marker(
             source_text,
             DRINK_SOURCE_MARKERS,
         )
     if slot == "favorite:food":
-        return source_has_any(source_text, FOOD_SOURCE_MARKERS)
+        return has_marker(source_text, FOOD_SOURCE_MARKERS)
     if slot == "sleep_reminder_preference":
-        return source_has_any(source_text, SLEEP_SOURCE_MARKERS)
+        return has_marker(source_text, SLEEP_SOURCE_MARKERS)
     return True

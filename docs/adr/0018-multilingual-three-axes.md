@@ -1,8 +1,8 @@
 # 多语言：语言不是配置项，是三条独立的轴
 
 **Status:** partially implemented
-**验收测试:** `tests/unit/test_language_capability_matrix.py`; `tests/unit/test_memory_contract_honesty.py`; `tests/unit/test_milvus_collection.py`
-**缺口:** 抽取保持源语言、分析器可配置与能力矩阵已落地；英文/日语内容判定与多语言运行时评测未完成。
+**验收测试:** `tests/unit/test_language_capability_matrix.py`; `tests/unit/test_memory_contract_honesty.py`; `tests/unit/test_milvus_collection.py`; `tests/unit/test_language_judgment_dispatch.py`
+**缺口:** 抽取保持源语言、分析器可配置、能力矩阵与英文内容判定（空白分词 + 小写化 + 停用词，按语言分派）已落地；日语判定保持声明的不支持（跳过判定）；多语言运行时评测未完成。
 
 Thinkback 支持多语言。语言落在三条互相独立的轴上——**抽取语言**（记忆写成什么语言）、**检索分词**（BM25 按什么切词）、**内容判定**（槽位/来源校验按什么规则判）。三者当前都是**中文硬编码**，必须一起改；只改一处会得到「抽出来是英文、检索按中文切、校验按中文规则」的三方错位。
 

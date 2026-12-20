@@ -20,6 +20,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from thinkback.domain.engine import Language
 from thinkback.domain.keys import source_ref_key
 from thinkback.domain.slots.canonical import memory_conflict_slot
 
@@ -179,9 +180,25 @@ def _parse_source_timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def source_has_any(source_text: str, markers: tuple[str, ...]) -> bool:
-    """源文本是否包含任一关键字（大小写不敏感）。"""
+def source_has_any(
+    source_text: str, markers: tuple[str, ...], *, language: Language | None = None
+) -> bool:
+    """源文本是否包含任一关键字（大小写不敏感）。
+
+    英文策略（ADR-0018 §3）：ASCII 关键字按整词匹配（空白分词 + 小写化），
+    ``live`` 不得命中 ``deliver``；非 ASCII（中文/繁体）关键字保持子串匹配。
+    """
+
     lowered_source = source_text.lower()
+    if language is Language.ENGLISH:
+        for marker in markers:
+            lowered = marker.lower()
+            if lowered.isascii():
+                if re.search(rf"(?<![a-z0-9]){re.escape(lowered)}(?![a-z0-9])", lowered_source):
+                    return True
+            elif lowered in lowered_source:
+                return True
+        return False
     return any(marker.lower() in lowered_source for marker in markers)
 
 

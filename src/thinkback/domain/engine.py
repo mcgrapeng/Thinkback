@@ -168,7 +168,9 @@ LANGUAGE_CAPABILITY_MATRIX: Mapping[Language, LanguageSupport] = {
     # 抽取 / 分词 / 判定
     Language.SIMPLIFIED_CHINESE: (True, True, True),
     Language.TRADITIONAL_CHINESE: (True, True, True),
-    Language.ENGLISH: (True, True, False),
+    # 英文内容判定：空白分词 + 小写化 + 英文停用词（见 domain/attribution.py）。
+    Language.ENGLISH: (True, True, True),
+    # 日语本阶段不做：判定支持=否是**声明过的缺口**，判定路径要跳过它。
     Language.JAPANESE: (True, True, False),
 }
 

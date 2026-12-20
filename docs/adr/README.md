@@ -84,7 +84,7 @@
 | 0015 | implemented | `tests/unit/test_l3_write_verification.py`、`tests/unit/test_attribution_wiring.py` |
 | 0016 | implemented | `tests/unit/test_engine_capabilities.py`、`tests/unit/test_mem0_engine_adapter.py` |
 | 0017 | implemented | `tests/unit/test_hindsight_deployment_contract.py` |
-| 0018 | partially implemented | `tests/unit/test_language_capability_matrix.py`、`tests/unit/test_memory_contract_honesty.py` |
+| 0018 | partially implemented | `tests/unit/test_language_capability_matrix.py`、`tests/unit/test_memory_contract_honesty.py`、`tests/unit/test_language_judgment_dispatch.py` |
 | 0019 | partially implemented | `tests/unit/test_engine_capabilities.py`、`tests/unit/test_milvus_collection.py` |
 | 0020 | implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_erase_backend_verification.py` |
 | 0021 | accepted | `tests/unit/test_language_capability_matrix.py` |
@@ -92,7 +92,7 @@
 | 0023 | implemented | `tests/unit/test_admission_layer.py`、`tests/unit/test_recall_admission_e2e.py` |
 | 0024 | implemented | `tests/unit/test_erase_proof.py`、`tests/script/real_mem0_erase_verification.py` |
 | 0025 | implemented | `tests/unit/test_doc_drift_contract.py` |
-| 0026 | partially implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_memory_service.py` |
+| 0026 | partially implemented | `tests/unit/test_erase_proof.py`、`tests/unit/test_processing_stopped_paths.py` |
 | 0027 | implemented | `tests/unit/test_erase_sibling_facts.py`、`tests/script/real_mem0_erase_verification.py` |
 | 0028 | implemented | `tests/unit/test_memory_decay.py`、`tests/unit/test_retention_three_stages_e2e.py` |
 | 0029 | implemented | `tests/unit/test_recall_admission_e2e.py`、`tests/unit/test_memory_grpc.py` |
@@ -101,8 +101,8 @@
 ## 状态与证据映射说明
 
 - 0017 的引擎适配器本体不在当前树中，但部署基线、ConfigMap 与测试契约已落地；因此状态按「部署契约已实现」记录，不宣称 Hindsight 端到端跑通。
-- 0018 的抽取保持源语言、集合 analyzer 可配置与语言能力矩阵已落地；英文/日语内容判定与多语言运行时评测仍未完成，故为 `partially implemented`。
+- 0018 的抽取保持源语言、集合 analyzer 可配置、语言能力矩阵与英文内容判定已落地；日语判定保持声明的不支持（跳过判定）；多语言运行时评测仍未完成，故为 `partially implemented`。
 - 0019 的引擎中立端口与能力声明已落地；mem0 向量库配置仍固定 `milvus`，其他后端适配与跨后端一致性评测未落地，故为 `partially implemented`。
 - 0021 的分档判据已采纳并取代 0019 的分档表；pgvector/多后端实测待补，故为 `accepted`。
-- 0026 的 `stop_processing` 标记、召回/decay/冲突过滤、证明字段与擦除接线已存在，但仍需补齐全部派生路径与独立核验覆盖，故为 `partially implemented`。
+- 0026 的 `stop_processing` 标记、召回/decay/冲突/取代/重建过滤、证明字段与独立核验覆盖已落地；归档通道（移入独立存储）未实现、真实栈独立核验未验证，故为 `partially implemented`。
 - 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

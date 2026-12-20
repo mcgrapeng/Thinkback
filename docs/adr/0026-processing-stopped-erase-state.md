@@ -1,8 +1,8 @@
 # 擦除需要第五个状态：「停止处理，只保留存储」
 
 **Status:** partially implemented
-**验收测试:** `tests/unit/test_erase_proof.py`; `tests/unit/test_memory_service.py`; `tests/unit/test_memory_decay.py`
-**缺口:** 显式 stop_processing 标记、召回/decay/冲突过滤与擦除证明字段已落地；全派生路径与独立核验覆盖仍需补齐。
+**验收测试:** `tests/unit/test_erase_proof.py`; `tests/unit/test_memory_service.py`; `tests/unit/test_memory_decay.py`; `tests/unit/test_processing_stopped_paths.py`
+**缺口:** 显式 stop_processing 标记、召回/decay/冲突/取代/重建过滤、擦除证明字段、全派生路径与独立核验覆盖已落地；归档通道（移入独立存储）未实现，真实栈独立核验未验证。
 
 PIPL 第 47 条的后半句要求一个 Thinkback 目前**没有**的状态：
 
