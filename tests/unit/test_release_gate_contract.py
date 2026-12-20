@@ -437,3 +437,166 @@ def test_the_security_contract_steps_are_skipped_only_with_credentials() -> None
             assert s.get("if") == "steps.creds.outputs.available == 'true'", (
                 f"{s.get('name')} 的 if 条件不对：{s.get('if')}"
             )
+
+
+def test_the_k8s_manifest_gate_is_on_the_blocking_path() -> None:
+    """k8s 清单校验必须在阻断路径上，而不是只躺在 Makefile 里。
+
+    清单渲染能过不代表清单合法：schema 不对集群会拒收，环境变量名写错
+    容器照常启动但静默用默认值。两者都要在发布之前挡下来。
+    """
+    workflow = _ci_workflow()
+    jobs = workflow["jobs"]
+
+    assert "k8s-manifests" in jobs, "CI 缺少 k8s 清单校验 job"
+    job = jobs["k8s-manifests"]
+
+    # 必须在阻断路径上：不能只靠 nightly。
+    assert "lint-and-typecheck" in job.get("needs", []), "k8s 校验不在阻断路径上"
+
+    steps = "\n".join(str(s) for s in job["steps"])
+    assert "validate_k8s_manifests.py" in steps, "k8s job 没有跑清单校验脚本"
+    # kubeconform 必须真的装上 —— 脚本在缺它时会失败，不会静默放过。
+    # 只看名字里有没有 "kubeconform" 不够：步骤被改名成 "Install kubeconform
+    # DISABLED" 时那个字符串还在，但工具根本没装。
+    install_steps = [s for s in job["steps"] if "kubeconform" in str(s.get("name", ""))]
+    assert install_steps, "k8s job 没有安装 kubeconform 的步骤"
+    # 必须真的把二进制下载下来 —— 只在名字里提一句、或把下载命令删掉，
+    # 步骤看起来还在，工具却没装。
+    downloads = [
+        s
+        for s in install_steps
+        if "releases/download" in str(s.get("run", ""))
+        and "kubeconform-linux" in str(s.get("run", ""))
+    ]
+    assert downloads, "kubeconform 安装步骤没有真正下载二进制"
+
+
+def test_the_k8s_validator_checks_schema_and_env_names() -> None:
+    """校验脚本要同时管 schema 与环境变量名，少一项就少一类缺陷。"""
+    source = Path("tests/script/validate_k8s_manifests.py").read_text(encoding="utf-8")
+
+    assert "kubeconform" in source, "没有用 kubeconform 做 schema 校验"
+    assert "_env_example_keys" in source, "没有比对 .env.example"
+    assert "_configmap_env_keys" in source, "没有读 configmap 里的变量名"
+    assert "-strict" in source, "schema 校验没用严格模式"
+    # 严格模式下 schema 版本要固定，否则上游改 schema 会突然红。
+    assert "_K8S_VERSION" in source
+
+
+def test_the_k8s_schemas_are_vendored_in_the_repo() -> None:
+    """schema 必须 vendored 在库里，不能靠运行时下载。
+
+    kubeconform 默认从 GitHub CDN 下载 schema，而那条连接经常卡在
+    SYN_SENT —— 表现为校验步骤无限期挂住，门禁自己变成负担。schema 只有
+    1.4MB，vendored 在库里就没这个依赖。
+    """
+    schema_dir = Path("k8s/schemas/1.31.0")
+    assert schema_dir.is_dir(), f"schema 没有 vendored：{schema_dir} 缺失"
+
+    schemas = sorted(p.name for p in schema_dir.glob("*.json"))
+    assert schemas, "vendored 的 schema 目录是空的"
+
+    # 清单里用到的每一种 kind 都得有 schema，否则 kubeconform 会去网络上找。
+    for kind in ("configmap", "deployment", "job", "networkpolicy", "service"):
+        assert f"{kind}.json" in schemas, f"缺少 {kind} 的 schema"
+
+    source = Path("tests/script/validate_k8s_manifests.py").read_text(encoding="utf-8")
+    assert "-schema-location" in source, "校验没有指定 schema 位置（会去网络下载）"
+
+
+def test_the_docker_image_is_actually_run_not_just_built() -> None:
+    """「镜像构建成功」不等于「镜像能跑」。
+
+    打包环节最容易出的问题是运行时缺东西：依赖裁剪掉了、profiles/ 没进
+    镜像、PYTHONPATH 没设、非 root 用户没权限写目录 —— 这些在构建输出里
+    一个都看不出来，只有把容器跑起来才知道。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["docker-build-verify"]["steps"]
+
+    smoke = [s for s in steps if s.get("name") == "Smoke test the image"]
+    assert smoke, "docker job 只是构建，没有把镜像跑起来"
+
+    script = smoke[0]["run"]
+    assert "docker run" in script, "冒烟步骤没有真的起容器"
+    # 必须打健康端点，否则只是「容器活着」而已。
+    assert "/health" in script, "冒烟步骤没有打健康端点"
+    assert "/health/live" in script, "冒烟步骤没有打存活探针"
+    # 容器退出时要把日志打出来，否则失败了只剩一句「起不来」。
+    assert "docker logs" in script, "容器起不来时看不到日志"
+    # 凭据缺失时跳过要留下痕迹。
+    assert "::notice::" in "\n".join(str(s) for s in steps), "跳过时没有留下说明"
+
+
+def test_the_smoke_test_container_gets_the_configured_model_names() -> None:
+    """模型名必须传进容器。
+
+    漏了会怎样：容器用产品默认的 qwen-plus-latest 去请求，而端点是自建的
+    vLLM —— 端点上没有这个模型（实测 404），抽取全空。冒烟只打 /health 不会
+    暴露这一点，但真实栈门禁会以「召回 0 条」的形式红掉，而根因是配置。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["docker-build-verify"]["steps"]
+
+    smoke = [s for s in steps if s.get("name") == "Smoke test the image"]
+    assert smoke, "缺少冒烟步骤"
+    script = smoke[0]["run"]
+
+    assert '-e MEMORY_LLM_MODEL="$LLM_MODEL"' in script, "模型名没传进容器"
+    assert '-e MEMORY_EMBEDDING_MODEL="$EMBEDDING_MODEL"' in script, "嵌入模型名没传进容器"
+
+    # 模型名来自仓库变量，得真的在 env 里声明。
+    env = smoke[0].get("env", {})
+    assert "LLM_MODEL" in env, "步骤 env 里没有 LLM_MODEL"
+    assert "EMBEDDING_MODEL" in env, "步骤 env 里没有 EMBEDDING_MODEL"
+
+
+def test_the_smoke_test_container_can_reach_the_host_services() -> None:
+    """容器要能连到宿主机上的 PG 与 Milvus。
+
+    容器里的 127.0.0.1 是容器自己。GitHub 的 Linux runner 没有 Docker
+    Desktop，host.docker.internal 默认解析不了 —— 不加 --add-host 的话，
+    容器会在 lifespan 里连不上数据库而硬失败退出，冒烟变成永远红。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["docker-build-verify"]["steps"]
+
+    smoke = [s for s in steps if s.get("name") == "Smoke test the image"]
+    assert smoke, "缺少冒烟步骤"
+    script = smoke[0]["run"]
+
+    # docker run 是多行命令（行尾带 \ 续行），所以先把命令拼回一行。
+    # 注释也要去掉 —— 注释里同样写着这些字符串，只看全文会把「注释提到
+    # 参数」误判成「真的带了参数」。
+    joined = "\n".join(line for line in script.splitlines() if not line.strip().startswith("#"))
+    joined = joined.replace("\\\n", " ")
+    assert "docker run -d --name tb-smoke" in joined, "冒烟步骤里没有 docker run"
+    assert "--add-host host.docker.internal:host-gateway" in joined, (
+        "docker run 没有带 host-gateway 映射，Linux runner 上连不上宿主机的服务"
+    )
+    assert "host.docker.internal:5432" in joined, "容器没有指向宿主机 PG"
+    assert "host.docker.internal:19540" in joined, "容器没有指向宿主机 Milvus"
+
+
+def test_the_extraction_ab_evaluation_runs_in_ci() -> None:
+    """自建抽取的等价性必须在真实栈上量过。
+
+    自建抽取（extraction_mode="own"）已接线但默认关闭。抽取指令是实测调优
+    出来的，但**指令等价 ≠ 执行等价** —— 自建多一次 LLM 往返，可能静默丢
+    事实。这个 A/B 此前只在本地手工跑过。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+
+    ab = [s for s in steps if s.get("name") == "Extraction mode A/B (own vs mem0)"]
+    assert ab, "真实栈 job 没有跑抽取模式 A/B"
+
+    script = ab[0]["run"]
+    assert "eval_extraction_mode_ab.py" in script
+    # 必须跟着凭据条件走 —— 没 LLM 端点时这个脚本没有意义。
+    assert ab[0].get("if") == "steps.creds.outputs.available == 'true'", (
+        f"A/B 步骤的 if 条件不对：{ab[0].get('if')}"
+    )
+    # 隔离 history db：别让 A/B 的写入与别的脚本混在一起。
+    assert "MEM0_HISTORY_DB_PATH" in script, "A/B 没有隔离 history db"
