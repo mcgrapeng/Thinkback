@@ -322,11 +322,37 @@ async def main() -> int:
         # 而 L3 的准入条件拼进了引擎查询（过滤在 ANN 之前），被挡条目
         # 根本不返回服务层 —— 服务层无从计数，于是「存在且被拒」会被
         # 说成「我没有」。这里必须看到 refuse + filtered_out >= 1。
+        #
+        # 用**只含私密记忆**的独立用户做这个场景：同一用户里那条公开记忆
+        # （「青鸟计划公开代号是…」）也含 run_id，偶尔会被这次查询召回 →
+        # has_items=True → answer（公开记忆本来就能看，这是对的）——
+        # 「必须是 refuse」的断言于是变成 flaky（实测 5 次挂 2 次）。
+        cross_user = f"{user_id}-cross"
+        cross_session = f"{session_id}-cross"
+        cross_secret = f"CrossSecret{run_id}"
+        service.append(
+            AppendMemoryRequest(
+                request_id=f"req-{run_id}-cross",
+                user_id=cross_user,
+                session_id=cross_session,
+                round_id=f"round-{run_id}-cross",
+                messages=[
+                    MemoryMessage(
+                        message_id=f"m-{run_id}-cross",
+                        role=MessageRole.USER,
+                        content=f"跨会话受保护内容 {cross_secret}",
+                        timestamp="2026-12-17T10:00:00Z",
+                    )
+                ],
+                source_timestamp="2026-12-17T10:00:00Z",
+                access_grant=AccessGrant(Visibility.PRIVATE, owner_id=cross_user),
+            )
+        )
         cross_intruder = service.recall(
             RecallMemoryRequest(
-                user_id=user_id,
-                session_id=f"{session_id}-other-{run_id}",
-                query=f"PublicContract{run_id}",
+                user_id=cross_user,
+                session_id=f"{cross_session}-other-{run_id}",
+                query=cross_secret,
                 requester=Requester(requester_id=f"attacker-{run_id}"),
             )
         )
@@ -342,20 +368,20 @@ async def main() -> int:
         )
         check(
             "跨 session 越权召回的正文不含受保护内容",
-            f"PublicContract{run_id}" not in cross_intruder.model_dump_json(),
+            cross_secret not in cross_intruder.model_dump_json(),
             "响应里出现了受保护内容",
         )
         cross_owner = service.recall(
             RecallMemoryRequest(
-                user_id=user_id,
-                session_id=f"{session_id}-other-{run_id}",
-                query=f"PublicContract{run_id}",
-                requester=Requester(requester_id=user_id),
+                user_id=cross_user,
+                session_id=f"{cross_session}-other-{run_id}",
+                query=cross_secret,
+                requester=Requester(requester_id=cross_user),
             )
         )
         check(
             "跨 session 的属主自己仍能召回",
-            any(f"PublicContract{run_id}" in item.content for item in cross_owner.items),
+            any(cross_secret in item.content for item in cross_owner.items),
             f"实际 {[item.content[:40] for item in cross_owner.items]}",
         )
 
