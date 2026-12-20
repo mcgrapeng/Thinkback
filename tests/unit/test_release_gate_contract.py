@@ -323,3 +323,56 @@ def test_the_gate_contract_rejects_a_dropped_check() -> None:
     # 每一项缺失的检查都要被点名 —— 少报一条就等于漏守一件事。
     assert len(violations) == len(contract)
     assert any(dropped in violation for violation in violations)
+
+
+def test_the_nightly_summary_depends_on_the_real_stack_gate() -> None:
+    """nightly 汇总必须**等**真实栈门禁。
+
+    之前这两个是并行 job —— 真实栈门禁红了，nightly 汇总照样绿，
+    看板上那盏绿灯不代表「今晚该检查的都检查过了」。
+    """
+    workflow = _ci_workflow()
+    needs = workflow["jobs"]["nightly-full"]["needs"]
+    if isinstance(needs, str):
+        needs = [needs]
+    assert "real-stack-gate" in needs, "nightly 汇总没有依赖真实栈门禁 —— 门禁红了汇总还是绿的"
+
+
+def test_missing_credentials_fail_the_real_stack_gate() -> None:
+    """凭据缺失必须让门禁失败，不能是「跳过」。
+
+    「跳过」在这里等于「报 success 却什么都没检查」—— 比没有门禁更糟。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+    creds = next(s for s in steps if s.get("name") == "Check credentials")
+
+    script = creds["run"]
+    assert "exit 1" in script, "凭据缺失时没有失败路径"
+    assert "::error::" in script, "凭据缺失必须报 error，而不是 notice"
+    # 允许跳过必须靠显式开关，而不是悄悄的默认。
+    assert "ALLOW_SKIP" in script, "跳过必须是显式选择，不是默认行为"
+
+
+def test_the_real_stack_gate_proves_it_actually_ran() -> None:
+    """门禁必须自证真的跑过 —— 产出了报告，且报告里每项都有结果。
+
+    这是最后一道：前面任何一步被 if 掉，这里会因为「没有报告」而失败。
+    """
+    workflow = _ci_workflow()
+    steps = workflow["jobs"]["real-stack-gate"]["steps"]
+    prove = next(s for s in steps if s.get("name") == "Prove the gate actually ran")
+
+    script = prove["run"]
+    assert "gate-*.json" in script, "没有检查报告是否存在"
+    assert "exit 1" in script, "报告缺失时必须失败"
+    assert "check_gate_contract.py" in script, "必须核对报告里的每项检查都有结果"
+
+
+def test_the_real_stack_gate_runs_in_nightly_only() -> None:
+    """真实栈门禁要真实凭据，只能在夜间/手动跑 —— 不能进 PR 阻断路径。"""
+    workflow = _ci_workflow()
+    condition = workflow["jobs"]["real-stack-gate"]["if"]
+    assert "schedule" in condition
+    assert "workflow_dispatch" in condition
+    assert "pull_request" not in condition

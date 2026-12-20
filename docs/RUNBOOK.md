@@ -252,6 +252,34 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 由服务进程的配置决定集合，被驱动的服务要用
 `MEMORY_MILVUS_COLLECTION=agent_semantic_memory_eval` 启动。
 
+### 夜间 CI 的阻断路径
+
+真实栈门禁只在夜间（cron 03:00）或手动触发时跑 —— 它要真实凭据和分钟级时间，
+不能进 PR 阻断路径。
+
+但「在夜间跑」不等于「在夜间**拦得住**」。这里曾经长期处于一种危险状态：
+
+> 凭据没配 → `available=false` → 后续步骤全被 `if` 掉 → job 报 **success**。
+
+看板上是一盏绿灯，实际什么都没检查。**这比没有门禁更糟** —— 它让人以为
+这条链路有人在看着。现在三道闸挡住这种情况：
+
+| 闸 | 位置 | 拦什么 |
+| --- | --- | --- |
+| 凭据缺失 = 失败 | `Check credentials` | 没凭据就让 job 红，而不是跳过 |
+| 汇总依赖它 | `nightly-full.needs` 含 `real-stack-gate` | 门禁红了，夜间汇总跟着红 |
+| 自证跑过 | `Prove the gate actually ran` | 没有报告 = 没执行过 = 失败 |
+
+**确实拿不到凭据时**（私有 fork、一次性排障），显式设仓库变量
+`ALLOW_SKIP_REAL_STACK_GATE=true` 才退回跳过 —— 而且会留 `::notice::` 说明
+本次未执行任何检查。**默认是失败，不是跳过。**
+
+需要的仓库 secrets：`MEMORY_LLM_BASE_URL` / `MEMORY_LLM_KEY` /
+`MEMORY_EMBEDDING_BASE_URL` / `MEMORY_EMBEDDING_API_KEY`；
+仓库 variables：`MEMORY_LLM_MODEL` / `MEMORY_EMBEDDING_MODEL` /
+`MEMORY_EMBEDDING_DIMS`。模型名写错会让抽取全空、门禁以「召回 0 条」的形式红，
+而根因是配置 —— 详见下面的「模型名要写对」。
+
 ## 垂类评测（真实模式）
 
 `gate-real` 验的是「记忆系统本身对不对」；垂类评测验的是「换成垂类语料后还对不对」

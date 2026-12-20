@@ -272,7 +272,10 @@ jobs:
 
   nightly-full:
     name: nightly (full local gates + real-stack scripts)
-    needs: [lint-and-typecheck, unit-tests, mutation-and-eval, web-gates]
+    # 依赖 real-stack-gate：nightly 是「今晚该检查的都检查了」的汇总，
+    # 真实栈门禁是其中一项。之前它和 nightly-full 是**并行**的 job ——
+    # 真实栈门禁红了，nightly 汇总照样绿。
+    needs: [lint-and-typecheck, unit-tests, mutation-and-eval, web-gates, real-stack-gate]
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -329,15 +332,39 @@ jobs:
         env:
           LLM_BASE_URL: ${{ secrets.MEMORY_LLM_BASE_URL }}
           LLM_KEY: ${{ secrets.MEMORY_LLM_KEY }}
-        # 没配凭据就跳过，而不是红着：仓库没有 LLM 凭据时，每晚一条红 job
-        # 只会让人学会忽略它 —— 那比没有门禁更糟。
+          EMBEDDING_BASE_URL: ${{ secrets.MEMORY_EMBEDDING_BASE_URL }}
+          EMBEDDING_API_KEY: ${{ secrets.MEMORY_EMBEDDING_API_KEY }}
+          ALLOW_SKIP: ${{ vars.ALLOW_SKIP_REAL_STACK_GATE }}
+        # 没配凭据 = 门禁没跑成。
+        #
+        # 这里曾经是「跳过」（available=false → 后续步骤全部 if 掉 → job 报
+        # success）。问题不在于红，在于它**报 success 却什么都没检查** ——
+        # 比没有门禁更糟：看板上是一盏绿灯，实际是空的。
+        #
+        # 现在默认硬失败：nightly 的意义就是这条链路必须真的跑过。
+        # 确实拿不到凭据（比如私有 fork、一次性排障）时，显式设仓库变量
+        # ALLOW_SKIP_REAL_STACK_GATE=true 才会退回到跳过 —— 而且会留下
+        # notice 说明这次没检查。
         run: |
+          set -euo pipefail
+          missing=""
           if [ -z "$LLM_BASE_URL" ] || [ -z "$LLM_KEY" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::未配置 LLM 凭据，跳过真实栈门禁"
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
+            missing="$missing MEMORY_LLM_*"
           fi
+          if [ -z "$EMBEDDING_BASE_URL" ] || [ -z "$EMBEDDING_API_KEY" ]; then
+            missing="$missing MEMORY_EMBEDDING_*"
+          fi
+          if [ -n "$missing" ]; then
+            if [ "$ALLOW_SKIP" = "true" ]; then
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::缺少凭据（$missing）且已显式允许跳过 —— 本次真实栈门禁未执行"
+              exit 0
+            fi
+            echo "::error::缺少凭据（$missing）—— 真实栈门禁无法执行。配置仓库 secrets，或显式设 ALLOW_SKIP_REAL_STACK_GATE=true 退回跳过。"
+            exit 1
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+          echo "凭据齐备，真实栈门禁将真正执行"
       - name: Start Milvus
         if: steps.creds.outputs.available == 'true'
         run: docker compose -f deploy/milvus-local/docker-compose.yml up -d
@@ -472,4 +499,29 @@ jobs:
             docs/memory/report/real/
             docs/memory/report/semiconductor/
           if-no-files-found: ignore
+      - name: Prove the gate actually ran
+        if: always()
+        # 到这一步，如果前面任何一步失败，job 已经是红的。这里再补一道**证明**：
+        # 本次确实产出了一份报告，且里面每项检查都真的记录了结果。
+        #
+        # 背景：这道门禁曾经长期「报 success 却什么都没检查」—— 凭据缺失时
+        # 全部步骤被 if 掉，job 依然是绿的。挡住这种情况的是两道：
+        #   ① 凭据缺失现在直接失败（上面的 Check credentials）
+        #   ② 这里是最后一道：没有报告就是没跑过，报错
+        #
+        # 只在确实允许跳过时才放行，并且明确说出来「这次没检查」。
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.creds.outputs.available }}" != "true" ]; then
+            echo "::notice::本次真实栈门禁被显式跳过（ALLOW_SKIP_REAL_STACK_GATE=true）—— 未执行任何检查"
+            exit 0
+          fi
+          report=$(ls -t docs/memory/report/real/gate-*.json 2>/dev/null | head -1 || true)
+          if [ -z "$report" ]; then
+            echo "::error::真实栈门禁没有产出报告 —— 它没有真正执行过"
+            exit 1
+          fi
+          echo "本次门禁报告: $report"
+          uv run --group dev python tests/eval/check_gate_contract.py --check-gate "$report"
+          echo "已确认：报告存在，且每项检查都有结果"
 
