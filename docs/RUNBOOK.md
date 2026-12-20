@@ -303,6 +303,67 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 > 代号」这类**合成数据**），每次跑固定几条，不影响垂类评测 —— 评测按
 > `user_id=semi-user` 取作用域，与验证脚本的 `adm-verify-*` 作用域互不可见。
 
+#### 抽取模式 A/B 也在夜间跑
+
+`eval_extraction_mode_ab.py` 比的是**抽取权归属**：同一语料、同一指令，只换
+「谁来抽」—— mem0 引擎自己抽，还是自建抽取（`extraction_mode="own"`）。
+
+自建抽取已接线但默认关闭。抽取指令是实测调优出来的（8 条约束，消融实验证明
+每条承重），但**指令等价 ≠ 执行等价**：自建多一次 LLM 往返，可能静默丢事实。
+切默认之前必须量一次。
+
+判据：自建覆盖率 ≥ 地板 `0.66`，且 ≥ 引擎自己的覆盖率。低于引擎就是「自建丢了
+东西」，不要切默认。
+
+> 与 `eval_prompt_ab.py` 的区别：那个比**指令变体**（同一引擎换 prompt），
+> 这个比**执行者**。两者不能互相替代。
+
+### 镜像冒烟（docker build verify）
+
+「镜像构建成功」不等于「镜像能跑」。打包环节最容易坏的是运行时：
+
+- 依赖裁剪把运行时需要的包裁掉了
+- `profiles/` 没进镜像 → namespace 的类型注册表静默回退到默认注册表，
+  行业类型直接变成「未注册」
+- `PYTHONPATH` 没设 → 模块找不到
+- 非 root 用户对 `/tmp/thinkback` 没写权限
+
+这些在构建输出里一个都看不出来。`docker-build-verify` job 因此在构建之后
+**真的把容器起起来**，打 `/health` 与 `/health/live`，容器退出时把日志打出来。
+
+镜像启动要连 PG、Milvus、LLM，所以这个 job 挂了 postgres 服务并起 Milvus；
+凭据缺失时跳过冒烟（构建仍然验证），并在输出里留 `::notice::` 说明。
+
+> 只打 `/health` 与 `/health/live`：这两个端点不依赖外部系统。`/health/ready`
+> 会探测 PG / Milvus，而容器网络与宿主机不同，探不到宿主机服务是预期的。
+
+### k8s 清单校验（阻断路径）
+
+`make k8s-render` 只把清单打印出来就算完事 —— **渲染能过不代表清单合法**，
+集群要等到部署那天才拒收。
+
+`validate_k8s_manifests.py` 做三件事：
+
+1. `kubectl kustomize` 能渲染出清单；
+2. 每个资源通过 kubeconform 的**严格** schema 校验（k8s 1.31）；
+3. thinkback 自有的环境变量名与 `.env.example` 一致。
+
+第 3 条挡的是最难发现的一类缺陷：变量名写错时容器**照常启动**，只是静默用
+默认值。曾经就发生过 —— configmap 里写 `MEMORY_BACKEND_MAX_CONCURRENT_CALLS`，
+而真实字段是 `MEMORY_BACKEND_MAX_CONCURRENT_WRITES` / `_READS`，限流静默失效。
+
+schema 已经 vendored 在 `k8s/schemas/1.31.0/`（1.4MB），校验**不依赖网络** ——
+kubeconform 默认从 GitHub CDN 下载 schema，那条连接经常卡在 `SYN_SENT`，
+表现为校验步骤无限期挂住，门禁自己变成负担。
+
+本地跑：
+
+```bash
+make k8s-validate
+```
+
+需要 `kubeconform`（`brew install kubeconform`）与 `kubectl`。
+
 ## 垂类评测（真实模式）
 
 `gate-real` 验的是「记忆系统本身对不对」；垂类评测验的是「换成垂类语料后还对不对」

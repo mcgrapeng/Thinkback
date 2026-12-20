@@ -41,6 +41,38 @@ jobs:
       - name: mypy strict
         run: uv run mypy --strict src
 
+  k8s-manifests:
+    name: k8s manifests render + validate
+    needs: lint-and-typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        run: pip install uv
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Install kubeconform
+        # kubeconform 官方发布页的固定版本：清单按 k8s 1.31 的 schema 校验。
+        run: |
+          set -euo pipefail
+          version=0.6.7
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${version}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+      - name: Render and validate manifests
+        # 三件事：kustomize 能渲染、每个资源过严格 schema 校验、
+        # thinkback 自有的环境变量名与 .env.example 一致。
+        #
+        # 为什么必须是门禁而不是文档：`make k8s-render` 只把清单打印出来就算
+        # 完事 —— 渲染能过不代表清单合法，集群要等到部署那天才拒收。而环境
+        # 变量名写错时容器照常启动、只是静默用默认值（曾经就发生过：
+        # MEMORY_BACKEND_MAX_CONCURRENT_CALLS 这个名字并不存在）。
+        #
+        # schema 已经 vendored 在 k8s/schemas/1.31.0/ —— 校验不依赖网络，
+        # 也不会因为 GitHub CDN 卡住而把门禁挂死。
+        run: |
+          uv run --group dev python tests/script/validate_k8s_manifests.py
+
   unit-tests:
     name: pytest (no real deps)
     needs: lint-and-typecheck
@@ -168,10 +200,119 @@ jobs:
     name: docker build (verify)
     needs: [lint-and-typecheck, unit-tests]
     runs-on: ubuntu-latest
+    # 镜像启动时要连 PG、Milvus、LLM —— 没有它们容器在 lifespan 里硬失败退出。
+    # 所以冒烟测试需要真实服务；凭据缺失时退回到「只构建不冒烟」并留下说明。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: thinkback
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Build docker image (no push)
         run: docker build -t thinkback:ci-${{ github.sha }} .
+      - name: Check credentials for smoke test
+        id: smoke_creds
+        env:
+          LLM_BASE_URL: ${{ secrets.MEMORY_LLM_BASE_URL }}
+          LLM_KEY: ${{ secrets.MEMORY_LLM_KEY }}
+          EMBEDDING_BASE_URL: ${{ secrets.MEMORY_EMBEDDING_BASE_URL }}
+          EMBEDDING_API_KEY: ${{ secrets.MEMORY_EMBEDDING_API_KEY }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in LLM_BASE_URL LLM_KEY EMBEDDING_BASE_URL EMBEDDING_API_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::缺少凭据（$missing）—— 镜像冒烟测试未执行（构建已验证）"
+            exit 0
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Start Milvus for smoke test
+        if: steps.smoke_creds.outputs.available == 'true'
+        run: docker compose -f deploy/milvus-local/docker-compose.yml up -d
+      - name: Wait for Milvus
+        if: steps.smoke_creds.outputs.available == 'true'
+        # 探 metrics 端口（9095），不是 proxy 端口 —— 见 real-stack job 的说明。
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:9095/healthz > /dev/null; then
+              echo "milvus ready"; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Milvus 5 分钟内没就绪"
+          docker compose -f deploy/milvus-local/docker-compose.yml logs
+          exit 1
+      - name: Smoke test the image
+        if: steps.smoke_creds.outputs.available == 'true'
+        # 「镜像构建成功」不等于「镜像能跑」。这个步骤真的把容器起起来，
+        # 打健康端点，确认打包后的运行时（依赖裁剪、profiles/ 目录、
+        # PYTHONPATH、非 root 用户）没有把服务打死。
+        #
+        # 只打 /health 与 /health/live：这两个端点不依赖外部系统，
+        # 能在没有 LLM 的情况下证明进程真的起来了。/health/ready 会探测
+        # PG/Milvus，容器的网络与宿主机不同，探不到宿主机服务是预期的。
+        env:
+          LLM_BASE_URL: ${{ secrets.MEMORY_LLM_BASE_URL }}
+          LLM_KEY: ${{ secrets.MEMORY_LLM_KEY }}
+          EMBEDDING_BASE_URL: ${{ secrets.MEMORY_EMBEDDING_BASE_URL }}
+          EMBEDDING_API_KEY: ${{ secrets.MEMORY_EMBEDDING_API_KEY }}
+          LLM_MODEL: ${{ vars.MEMORY_LLM_MODEL }}
+          EMBEDDING_MODEL: ${{ vars.MEMORY_EMBEDDING_MODEL }}
+          EMBEDDING_DIMS: ${{ vars.MEMORY_EMBEDDING_DIMS || '1024' }}
+        run: |
+          set -euo pipefail
+          # host.docker.internal：容器里的 127.0.0.1 是容器自己。
+          # --add-host host.docker.internal:host-gateway 让 Linux runner
+          # （GitHub 的 ubuntu-latest 没有 Docker Desktop）也能解析到宿主机；
+          # 不加这一行，容器会连不上宿主机上的 PG/Milvus 而在 lifespan
+          # 里硬失败退出。
+          docker run -d --name tb-smoke -p 18099:8000 \
+            --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgres://postgres:postgres@host.docker.internal:5432/thinkback \
+            -e MILVUS_URL=http://host.docker.internal:19540 \
+            -e MILVUS_DATABASE=default \
+            -e MEMORY_LLM_BASE_URL="$LLM_BASE_URL" \
+            -e MEMORY_LLM_KEY="$LLM_KEY" \
+            -e MEMORY_EMBEDDING_BASE_URL="$EMBEDDING_BASE_URL" \
+            -e MEMORY_EMBEDDING_API_KEY="$EMBEDDING_API_KEY" \
+            -e MEMORY_EMBEDDING_DIMS="$EMBEDDING_DIMS" \
+            -e MEMORY_LLM_MODEL="$LLM_MODEL" \
+            -e MEMORY_EMBEDDING_MODEL="$EMBEDDING_MODEL" \
+            -e MEM0_HISTORY_DB_PATH=/tmp/thinkback/mem0/history.db \
+            thinkback:ci-${{ github.sha }}
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18099/health > /tmp/health.json 2>/dev/null; then
+              echo "容器健康检查通过：$(cat /tmp/health.json)"
+              break
+            fi
+            if ! docker ps --filter name=tb-smoke --filter status=running -q | grep -q .; then
+              echo "::error::容器退出了 —— 镜像起不来"
+              docker logs tb-smoke || true
+              exit 1
+            fi
+            sleep 5
+          done
+          curl -sf http://127.0.0.1:18099/health > /tmp/health.json \
+            || { echo "::error::2 分钟内没等到健康响应"; docker logs tb-smoke || true; exit 1; }
+          curl -sf http://127.0.0.1:18099/health/live > /dev/null \
+            || { echo "::error::存活探针没响应"; docker logs tb-smoke || true; exit 1; }
+          echo "存活探针通过"
+          docker rm -f tb-smoke
+      - name: Report smoke test logs on failure
+        if: failure() && steps.smoke_creds.outputs.available == 'true'
+        run: docker logs tb-smoke || true
 
   mutation-and-eval:
     name: mutation audit + self-contained evaluation
@@ -492,6 +633,25 @@ jobs:
           export MEM0_HISTORY_DB_PATH=.mem0/ci-adm-verify-history.db
           mkdir -p .mem0
           uv run --group dev python tests/script/real_mem0_admission_verification.py
+      - name: Extraction mode A/B (own vs mem0)
+        if: steps.creds.outputs.available == 'true'
+        # 自建抽取 vs 引擎抽取：同一语料、同一指令，只换「谁来抽」。
+        #
+        # 为什么必须门禁：自建抽取（extraction_mode="own"）的**等价性**从未在
+        # 真实语料上验过。抽取指令是实测调优出来的（8 条约束，消融实验证明
+        # 每条承重，精简版空抽率 1.00），指令等价 ≠ 执行等价 —— 自建多一次
+        # LLM 往返，可能静默丢事实。切默认之前必须量一次。
+        #
+        # 判据：自建覆盖率不低于地板 0.66，且不低于引擎自己的覆盖率。
+        # 低于引擎就是「自建丢了东西」，不要切默认。
+        #
+        # 评测集合：脚本内部走 eval_settings，落进 agent_semantic_memory_eval，
+        # 不污染生产集合（ADR-0007 的「新旧行数一致」回滚判据依赖这个）。
+        run: |
+          set -euo pipefail
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-extraction-ab-history.db
+          mkdir -p .mem0
+          uv run --group dev python tests/script/eval_extraction_mode_ab.py --cases 8
       - name: Gate report matches its contract
         if: steps.creds.outputs.available == 'true'
         # 门禁跑完了，再核对一遍它**这次真的检查了该检查的东西**。
