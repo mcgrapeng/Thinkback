@@ -386,6 +386,11 @@ pytest_add_cli_args_test_selection = [
     # 依据词表的**逐条隔离**用例（slots/support）：每个 marker 单独成立，
     # 以及排序游标 / 字节阈值的**精确值**断言。
     "tests/unit/test_support_marker_isolation_contract.py",
+    # 语言分派（ADR-0018 §3）：judgment_language 读记忆 metadata 的 language、
+    # 判定不支持的语言跳过来源校验、source_has_any 英文整词匹配 —— 不选它，
+    # support / source_order 的判定语言分派变异体会因为「选择集里没有能杀它的
+    # 用例」而存活。
+    "tests/unit/test_language_judgment_dispatch.py",
     # 服务层调用到 support/entities 判定的那几条路径（写归属、冲突回落、
     # 重建覆盖判定）—— 同上，不选则相关变异体全部存活。
     "tests/unit/test_service_core_decisions.py",
