@@ -484,6 +484,28 @@ def test_the_k8s_validator_checks_schema_and_env_names() -> None:
     assert "_K8S_VERSION" in source
 
 
+def test_the_k8s_unit_tests_skip_when_the_tools_are_missing() -> None:
+    """单元测试套件里没有 kubectl / kubeconform，用例必须**跳过**而不是红。
+
+    这两个工具只有 CI 的 k8s-manifests job 会装。别的 job（pytest、离线守卫）
+    跑整份 tests/unit —— 那里用例硬失败就等于门禁红，而根因只是缺个工具。
+
+    真正跑这些检查的是 k8s-manifests job；单元测试负责的是逻辑本身。
+    """
+    source = Path("tests/unit/test_k8s_manifest_validation.py").read_text(encoding="utf-8")
+
+    assert "skipif" in source, "没有跳过机制"
+    assert "_has_kubectl" in source, "没有检查 kubectl 是否可用"
+    assert "_has_kubeconform" in source, "没有检查 kubeconform 是否可用"
+
+    workflow = _ci_workflow()
+    jobs = workflow["jobs"]
+    # 装工具的 job 必须真的装了 kubectl —— runner 自带的版本会变。
+    k8s_steps = "\n".join(str(s) for s in jobs["k8s-manifests"]["steps"])
+    assert "kubectl" in k8s_steps, "k8s job 没有准备 kubectl"
+    assert "dl.k8s.io/release" in k8s_steps, "kubectl 没有钉版本下载"
+
+
 def test_the_k8s_schemas_are_vendored_in_the_repo() -> None:
     """schema 必须 vendored 在库里，不能靠运行时下载。
 
@@ -503,6 +525,26 @@ def test_the_k8s_schemas_are_vendored_in_the_repo() -> None:
 
     source = Path("tests/script/validate_k8s_manifests.py").read_text(encoding="utf-8")
     assert "-schema-location" in source, "校验没有指定 schema 位置（会去网络下载）"
+
+
+def test_the_env_dependent_manifest_covers_the_k8s_tests() -> None:
+    """k8s 那些用例必须登记进环境依赖清单。
+
+    它们在 CI 的普通 job 里会 skip，而基线门禁要求基线里的每一条都真的
+    跑起来 —— 登记之后 --update 会自动把它们剔除，钉不进基线。
+    """
+    source = Path("tests/eval/check_pytest_baseline.py").read_text(encoding="utf-8")
+    assert "test_k8s_manifest_validation.py" in source, (
+        "k8s 用例没有登记进环境依赖清单 —— 它们在 CI 上会 skip，钉进基线必红"
+    )
+
+
+def test_the_env_dependent_manifest_only_lists_real_tests() -> None:
+    """环境依赖清单里的用例 ID 必须真的存在 —— 拼错就等于没登记。"""
+    collected = set(baseline.collect_test_ids("tests/unit"))
+
+    for node_id in baseline.ENV_DEPENDENT_TESTS:
+        assert node_id in collected, f"环境依赖清单里的用例不存在：{node_id}"
 
 
 def test_the_docker_image_is_actually_run_not_just_built() -> None:

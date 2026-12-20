@@ -25,6 +25,21 @@ def _has_kubeconform() -> bool:
     return shutil.which("kubeconform") is not None
 
 
+def _has_kubectl() -> bool:
+    return shutil.which("kubectl") is not None
+
+
+# 清单校验需要 kubectl（渲染）与 kubeconform（schema 校验）。这两个工具不是
+# 单元测试套件的依赖 —— 只有 k8s-manifests 那个 CI job 会装它们。
+#
+# 所以：工具不在时**跳过**相关用例，而不是让它们红。CI 的 k8s job 会真跑
+# 这些检查（那才是门禁）；单元测试套件负责的是逻辑本身。
+needs_k8s_tools = pytest.mark.skipif(
+    not (_has_kubectl() and _has_kubeconform()),
+    reason="需要 kubectl 与 kubeconform（由 CI 的 k8s-manifests job 提供）",
+)
+
+
 def _write_manifests(tmp_path: Path, deployment_extra: str = "") -> Path:
     """抄一份 k8s 清单到临时目录，可选地注入 deployment 的额外片段。"""
     target = tmp_path / "k8s"
@@ -37,6 +52,7 @@ def _write_manifests(tmp_path: Path, deployment_extra: str = "") -> Path:
     return target
 
 
+@needs_k8s_tools
 def test_the_real_manifests_pass_validation() -> None:
     """仓库里真实的清单必须过 —— 否则门禁从第一天起就是红的。"""
     result = validator.validate(_K8S_DIR, _ENV_EXAMPLE)
@@ -47,6 +63,7 @@ def test_the_real_manifests_pass_validation() -> None:
     assert "ConfigMap" in result["kinds"]
 
 
+@needs_k8s_tools
 def test_a_broken_env_var_name_is_reported() -> None:
     """configmap 里的变量名不存在时必须报出来。
 
@@ -72,6 +89,7 @@ def test_a_broken_env_var_name_is_reported() -> None:
     assert "MEMORY_BACKEND_MAX_CONCURRENT_CALLS" in result["failures"][0]
 
 
+@needs_k8s_tools
 def test_a_render_failure_is_reported_not_raised() -> None:
     """渲染失败要变成一条可读的失败，不是抛栈。"""
     tmp_path = Path("/tmp") / "tb-k8s-render-fail"
@@ -90,6 +108,7 @@ def test_a_render_failure_is_reported_not_raised() -> None:
 
 
 @pytest.mark.skipif(not _has_kubeconform(), reason="需要 kubeconform")
+@needs_k8s_tools
 def test_an_invalid_schema_is_reported(tmp_path: Path) -> None:
     """schema 不合法的资源必须被抓出来。"""
     manifests = _write_manifests(tmp_path, deployment_extra="\n")
@@ -108,6 +127,7 @@ def test_an_invalid_schema_is_reported(tmp_path: Path) -> None:
     assert result["schema_failures"], "没有归类到 schema_failures"
 
 
+@needs_k8s_tools
 def test_the_cli_writes_a_report(tmp_path: Path) -> None:
     """CLI 要能出 JSON 报告（夜间 job 会留档）。"""
     report = tmp_path / "k8s-report.json"
@@ -172,6 +192,7 @@ def test_the_configmap_scan_only_covers_our_own_prefixes() -> None:
     assert keys == {"MEMORY_LLM_MODEL"}, "把随附服务的变量名也算进来了"
 
 
+@needs_k8s_tools
 def test_the_rendered_manifests_are_valid_yaml() -> None:
     """渲染结果必须是可解析的 YAML —— 解析不了时门禁要报出来而不是崩。"""
     rendered, failures = validator._render(_K8S_DIR)
@@ -191,6 +212,7 @@ def test_the_subprocesses_have_a_timeout() -> None:
     assert validator._SUBPROCESS_TIMEOUT <= 300, "超时太长，卡住时要等太久"
 
 
+@needs_k8s_tools
 def test_the_subprocesses_do_not_run_from_a_temporary_directory(tmp_path: Path) -> None:
     """子进程不能在临时目录里跑。
 
@@ -206,6 +228,7 @@ def test_the_subprocesses_do_not_run_from_a_temporary_directory(tmp_path: Path) 
     assert rendered.strip(), "渲染结果为空"
 
 
+@needs_k8s_tools
 def test_the_vendored_schemas_cover_every_kind_in_the_manifests() -> None:
     """vendored 的 schema 必须覆盖清单里出现的每一种 kind。
 

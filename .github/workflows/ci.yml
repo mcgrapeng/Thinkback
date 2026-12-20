@@ -59,6 +59,16 @@ jobs:
           curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${version}/kubeconform-linux-amd64.tar.gz" \
             | tar -xz -C /usr/local/bin kubeconform
           kubeconform -v
+      - name: Install kubectl
+        # runner 自带的 kubectl 版本会变，渲染结果随之可能变。这里钉死版本，
+        # 让「清单能不能渲染」这件事在每次运行里都一样。
+        run: |
+          set -euo pipefail
+          version=1.31.0
+          curl -fsSL "https://dl.k8s.io/release/v${version}/bin/linux/amd64/kubectl" \
+            -o /usr/local/bin/kubectl
+          chmod +x /usr/local/bin/kubectl
+          kubectl version --client
       - name: Render and validate manifests
         # 三件事：kustomize 能渲染、每个资源过严格 schema 校验、
         # thinkback 自有的环境变量名与 .env.example 一致。

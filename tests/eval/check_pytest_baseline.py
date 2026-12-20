@@ -66,6 +66,17 @@ DEFAULT_BASELINE = REPO_ROOT / "tests" / "eval" / "pytest_baseline.json"
 ENV_DEPENDENT_TESTS: dict[str, str] = {
     "tests/unit/test_gatemem_runner.py::test_runner_generates_predictions_and_scores_for_installed_checkout": "需要 /tmp/gatemem 的 GateMem checkout；CI 上没有 → skip",
     "tests/unit/test_hindsight_deployment_contract.py::test_the_pinned_env_list_matches_the_upstream_source": "需要上游 hindsight 源码做清单漂移核对；CI 上没有 → skip",
+    # k8s 清单校验的用例需要 kubectl 与 kubeconform。这两个工具只有 CI 的
+    # k8s-manifests job 会装，别的 job（pytest、离线守卫）跑整份 tests/unit ——
+    # 那里它们会 skip。钉进基线就等于要求「每台机器都装这两个工具」。
+    "tests/unit/test_k8s_manifest_validation.py::test_the_real_manifests_pass_validation": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_a_broken_env_var_name_is_reported": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_a_render_failure_is_reported_not_raised": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_an_invalid_schema_is_reported": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_the_cli_writes_a_report": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_the_rendered_manifests_are_valid_yaml": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_the_subprocesses_do_not_run_from_a_temporary_directory": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
+    "tests/unit/test_k8s_manifest_validation.py::test_the_vendored_schemas_cover_every_kind_in_the_manifests": "需要 kubectl 与 kubeconform；CI 的 k8s-manifests job 才装 → skip",
 }
 
 
