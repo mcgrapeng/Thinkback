@@ -690,6 +690,10 @@ def test_the_http_driven_real_stack_gates_run_in_ci() -> None:
     assert "health/ready" in script
     assert "real_mem0_quality_regression.py" in script
     assert "real_mem0_p0_short_pressure.py" in script
+    # 并发召回的相对延迟门禁：默认 3.0 按开发机标定（顺序基线被远端 embedding
+    # 主导 ~0.5–1.8s）；CI runner 到 embedding 更快（基线 ~290ms）、2 vCPU 上
+    # 8 并发再加 ~600ms → 实测比值 3.09 刚好越线。显式给 5.0 并在注释里写清。
+    assert "--recall-ratio-gate 5.0" in script
     assert "tests/load/smoke.k6.js" in script
     assert "THINKBACK_MEMORY_API_URL" in script
     # 隔离 history db

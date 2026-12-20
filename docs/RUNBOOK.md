@@ -345,6 +345,11 @@ uv run --group dev python tests/eval/check_gate_contract.py \
   这三个脚本的数据不该落生产集合。它们由服务进程的配置决定集合，脚本改不动。
 - **限流**：`MEMORY_RATE_LIMIT_PER_MINUTE=600000` / `MEMORY_RATE_LIMIT_BURST=10000`
   —— 压测测的是服务容量，不是限流器（同 `make load-smoke` 的注释）。
+- **延迟相对门禁**：CI 给 `p0_short_pressure` 显式传 `--recall-ratio-gate 5.0`。
+  默认 3.0 按开发机标定（那边顺序召回 p95 被远端 embedding 主导，0.5–1.8s，
+  比值只有 0.5–1.2）；GitHub runner 到 embedding 更快，顺序基线只有 ~290ms，
+  8 并发读在 2 vCPU 上再加 ~600ms → 实测 3.09 刚好越线（绝对 p95 889ms）。
+  5.0 仍拦得住「并发下串行化/锁死」的吹爆（≈1.4s），又不会随机红。
 - **history db**：`MEM0_HISTORY_DB_PATH=.mem0/ci-http-gates-history.db` 隔离。
 - **k6**：hosted runner 不预装，CI 显式下载固定版本（`v0.57.0`）。
 - **故障注入**不需要运行中的服务：脚本自己起 uvicorn 子进程（故障环境 + 恢复环境）。
