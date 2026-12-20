@@ -114,10 +114,32 @@ describe("F9 行主体 button 的可访问名不吞正文", () => {
   });
 });
 
+describe("F12 桌面行与移动卡片只渲染当前断点的那一份", () => {
+  it("桌面列表按 isMobile 条件渲染，不再靠 CSS 断点藏一份", () => {
+    // 旧实现：<ul className="hidden md:block"> 与 <div className="space-y-2 md:hidden">
+    // 两份都渲染，靠 CSS 藏掉其中一份。50 条时 DOM 里躺着 100 行，其中 50 行
+    // display:none —— 实测占全部 DOM 的 43%（1853 → 1052），那 50 行各挂 2 个
+    // button，翻页/筛选时布局算两遍。
+    expect(MEMORIES).not.toContain("hidden md:block");
+    expect(MEMORIES).not.toContain("md:hidden");
+  });
+
+  it("两个分支都由 useIsMobile 驱动", () => {
+    expect(MEMORIES).toContain("useIsMobile");
+    expect(MEMORIES).toContain("{!isMobile && (");
+    expect(MEMORIES).toContain("{isMobile && (");
+  });
+
+  it("用已有的 useIsMobile hook，不另造一套断点判定", () => {
+    // 断点必须与 Tailwind 的 md（768px）对齐：hook 用的是 max-width: 767px。
+    expect(MEMORIES).toContain('from "@/lib/use-is-mobile"');
+  });
+});
+
 describe("F10 移动端记忆卡带 user_id", () => {
-  /** 移动卡片是 `.md:hidden` 容器里的 Card。 */
+  /** 移动卡片是 `{isMobile && (` 之后的 `.space-y-2` 容器。 */
   function mobileCardBlock(): string {
-    const anchor = MEMORIES.indexOf('className="space-y-2 md:hidden"');
+    const anchor = MEMORIES.indexOf("{isMobile && (");
     expect(anchor, "找不到移动卡片容器").toBeGreaterThan(-1);
     const end = MEMORIES.indexOf("{/* 分页器 */}", anchor);
     return MEMORIES.slice(anchor, end === -1 ? undefined : end);

@@ -28,6 +28,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { StaleIndicator } from "@/components/stale-indicator";
 import { useListKeyboardNavigation, LIST_ITEM_ATTR } from "@/lib/use-list-keyboard-nav";
 import { useReturnFocus } from "@/lib/use-return-focus";
+import { useIsMobile } from "@/lib/use-is-mobile";
 import { pruneSelection, selectionCount } from "@/lib/selection";
 import { shouldOpenOnClick } from "@/lib/click-intent";
 import {
@@ -56,6 +57,14 @@ const PAGE_SIZE = 50;
 export function MemoriesPage() {
   useDocumentTitle("记忆浏览器");
   const navigate = useNavigate({ from: "/memories" });
+  // 桌面行与移动卡片是**同一批数据的两种排版**。以前两边都渲染、靠 CSS
+  // 断点隐藏其中一份：50 条时 DOM 里躺着 100 行，其中 50 行 display:none ——
+  // 实测占全部 DOM 的 43%（1853 → 1052）。隐藏的那份仍挂着 100 个 button，
+  // 每次翻页 / 筛选都要重算两遍布局。
+  //
+  // 现在只渲染当前断点的那一份（govern 页已有同样的 useIsMobile 模式）。
+  // 代价：跨越断点时换一次渲染 —— 那是视口变化，不是数据变化，频率极低。
+  const isMobile = useIsMobile();
   // 类型由路由的 validateSearch 保证（见 main.tsx）：page ≥ 1，status 在白名单内。
   const search = useSearch({ from: "/memories" });
   // 输入框（受控，未应用）
@@ -478,10 +487,16 @@ export function MemoriesPage() {
             {/* 桌面：editorial card 列表。
                 行不再逐条 stagger：实测翻页 / 筛选后最后一行 775-785ms 不可见
                 （400ms delay + 640ms duration），首行 374-382ms —— 50 行时底部整片
-                空白近 0.8s。入场动画只留给路由切换（main.tsx 的 View Transition）。 */}
+                空白近 0.8s。入场动画只留给路由切换（main.tsx 的 View Transition）。
+
+                只在桌面断点渲染 —— 以前移动那份也一并渲染、靠 CSS 断点藏起来：
+                50 条时 DOM 里躺着 100 行，其中 50 行 display:none，占全部 DOM 的
+                43%（实测 1853 → 1052），且那 50 行各挂 2 个 button，翻页/筛选
+                时布局算两遍。 */}
+            {!isMobile && (
             <ul
               aria-describedby="memories-keyboard-hint"
-              className="hidden md:block divide-y divide-border-muted border-t border-b border-border-muted"
+              className="divide-y divide-border-muted border-t border-b border-border-muted"
             >
               {data.items.map((memory, i) => {
                 const isSelected = selectedIds.has(memory.memory_id);
@@ -582,12 +597,16 @@ export function MemoriesPage() {
                 );
               })}
             </ul>
+            )}
 
             {/* 移动卡片（触达 ≥44px）。
                 旧实现移动卡片里没有 checkbox —— 触屏用户无法选择 / 对比，而键盘
                 hook 仍 enabled: true，按 x 会出幽灵选择（实测 checkbox 与 row 全部
-                vis=false）。这里补上真 checkbox。 */}
-            <div className="space-y-2 md:hidden">
+                vis=false）。这里补上真 checkbox。
+
+                只在移动断点渲染（理由同上：桌面那份不重复渲染）。 */}
+            {isMobile && (
+            <div className="space-y-2">
               {data.items.map((item) => {
                 const isSelected = selectedIds.has(item.memory_id);
                 return (
@@ -647,6 +666,7 @@ export function MemoriesPage() {
                 );
               })}
             </div>
+            )}
 
             {/* 分页器。flex-wrap：200% 根字号下（390px 视口 → 有效宽度不足）
                 「第 1 / 5 页 · 共 250 条」+ 两个 44px 按钮排不开，整页横向溢出
