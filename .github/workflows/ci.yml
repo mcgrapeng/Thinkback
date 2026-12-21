@@ -826,6 +826,19 @@ jobs:
           # 的吹爆（5× ≈ 1.4s），又不在 2 核 runner 上随机红。
           uv run --group dev python tests/script/real_mem0_p0_short_pressure.py \
             --recall-ratio-gate 5.0
+          # 中文回放评测：4 场景 7 题，判分是「期望实体必须出现在召回 L3 内容里」
+          # （substring 保守口径，衡量「该记得的有没有记对」，不衡量排序质量）。
+          # 退出码参与门禁：任何一题没命中就退 1。
+          #
+          # 为什么进 CI：它测的是**真实栈上的中文召回质量**——自包含评测用 fake
+          # backend，永远测不到「中文语义检索召回的是不是那一条」。这个脚本此前
+          # 只在文档里被提到，没有任何 CI 引用，属于「有判据但没人跑」。
+          #
+          # 前提：脚本的 recall 不带 requester。准入层默认关
+          # （settings.memory_admission_enabled 默认 False，dependencies.py:301），
+          # 开了才会 fail-closed 拒空 —— 那时这个脚本需要改带 requester。
+          uv run --group dev python tests/script/eval/zh_replay_eval.py \
+            --base http://127.0.0.1:18080
           BASE_URL=http://127.0.0.1:18080 k6 run tests/load/smoke.k6.js
       - name: P0 fault injection (real stack)
         if: steps.creds.outputs.available == 'true'

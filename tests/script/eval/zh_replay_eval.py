@@ -104,7 +104,7 @@ def _append(
     index: int,
     user_text: str,
     assistant_text: str,
-) -> None:
+) -> str:
     response = client.post(
         f"{base}/v2/memory/events",
         json={
@@ -123,6 +123,13 @@ def _append(
         timeout=30,
     )
     response.raise_for_status()
+    # task_id 必须取响应里的真实值：服务端的格式是
+    # f"memory-extract:{round_id}"（service.py）。早先这里按
+    # f"memory-extract:{run}-{round_id}" 自己拼，多了 run 前缀 ——
+    # 于是轮询的永远是查不到的任务，_wait_l3 会空转满 420 秒超时，
+    # 然后在召回早已可用的情况下报「未通过」。
+    task_id = response.json()["task_id"]
+    return task_id
 
 
 def _recall(client: httpx.Client, base: str, user: str, session: str, query: str) -> dict[str, Any]:
@@ -197,9 +204,11 @@ def main() -> int:
         task_ids: list[str] = []
         for index, (user_text, assistant_text) in enumerate(scenario.rounds, start=1):
             round_id = f"s{len(SCENARIOS)}-{uuid.uuid4().hex[:6]}"
-            _append(client, base, run, user, session, round_id, index, user_text, assistant_text)
-            # append 响应里有 task_id，但为简化直接按命名约定轮询
-            task_ids.append(f"memory-extract:{run}-{round_id}")
+            task_ids.append(
+                _append(
+                    client, base, run, user, session, round_id, index, user_text, assistant_text
+                )
+            )
         _wait_l3(client, base, task_ids, user)
 
         for question in scenario.questions:

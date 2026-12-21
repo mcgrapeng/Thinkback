@@ -1,6 +1,5 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3915,
   "count": 3925,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
@@ -2818,6 +2817,8 @@
     "tests/unit/test_release_gate_contract.py::test_the_security_contract_steps_are_skipped_only_with_credentials",
     "tests/unit/test_release_gate_contract.py::test_the_smoke_test_container_can_reach_the_host_services",
     "tests/unit/test_release_gate_contract.py::test_the_smoke_test_container_gets_the_configured_model_names",
+    "tests/unit/test_release_gate_contract.py::test_the_zh_replay_eval_runs_in_the_real_stack_gate",
+    "tests/unit/test_release_gate_contract.py::test_the_zh_replay_eval_script_uses_the_task_id_from_the_response",
     "tests/unit/test_replica_guard_contract.py::test_a_config_without_the_multi_replica_flag_is_treated_as_single_replica",
     "tests/unit/test_replica_guard_contract.py::test_a_single_replica_deployment_is_not_checked",
     "tests/unit/test_replica_guard_contract.py::test_the_prerequisites_are_checked_in_a_fixed_order",
@@ -3918,6 +3919,13 @@
     "tests/unit/test_write_pre_filter.py::test_allowlist_allows_slot_match",
     "tests/unit/test_write_pre_filter.py::test_allowlist_blocks_short_unrelated_message",
     "tests/unit/test_write_pre_filter.py::test_default_passthrough_when_allowed_slots_empty",
-    "tests/unit/test_write_pre_filter.py::test_force_extract_metadata_overrides_filter"
+    "tests/unit/test_write_pre_filter.py::test_force_extract_metadata_overrides_filter",
+    "tests/unit/test_zh_replay_eval.py::test_append_returns_the_task_id_the_service_reported",
+    "tests/unit/test_zh_replay_eval.py::test_every_question_has_a_non_empty_expectation",
+    "tests/unit/test_zh_replay_eval.py::test_the_append_request_carries_the_fields_the_service_requires",
+    "tests/unit/test_zh_replay_eval.py::test_the_polled_task_id_is_the_one_the_service_issued",
+    "tests/unit/test_zh_replay_eval.py::test_the_recall_request_carries_the_fields_the_service_requires",
+    "tests/unit/test_zh_replay_eval.py::test_the_scenarios_cover_the_four_dimensions",
+    "tests/unit/test_zh_replay_eval.py::test_the_script_uses_the_task_id_from_the_response_even_when_it_breaks_the_naming_rule"
   ]
 }
