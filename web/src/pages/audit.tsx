@@ -172,11 +172,11 @@ function TimelineNode({
               {/* inline-block：max-w-[16ch] 对 inline 元素不生效（max-width
                   不适用于非替换元素的 inline 盒），所以 truncate 也不会生效 ——
                   实测 200% 根字号下 admin@thinkback.io 撑到 right=637，
-                  整页横向溢出 247px。改成 inline-block 后宽度约束才成立。 */}
-              <span
-                className="inline-block max-w-[16ch] truncate font-mono text-foreground-emphasis"
-                title={operator}
-              >
+                  整页横向溢出 247px。改成 inline-block 后宽度约束才成立。
+                  探针实测 390px 下该节点被截断（visibleW=144 / scrollW=162）
+                  且 focusable=false：完整操作者没有任何可达入口。改成
+                  break-all 换行显示 —— 完整值直接看得见，也不撑破窄列。 */}
+              <span className="break-all font-mono text-foreground-emphasis">
                 {operator}
               </span>{" "}
               执行

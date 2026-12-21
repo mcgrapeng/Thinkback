@@ -102,7 +102,18 @@ function renderValue(value: unknown): string {
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
-  return (
+  // 值可能被截断（max-w-[32ch] + truncate）。截断只影响视觉，DOM 里仍是全文
+  // （可读屏读到、可复制、可 find-in-page），但**人眼**看不到 —— 完整值必须
+  // 另有入口。旧实现只有 title，而 title 键盘与触屏都够不着：探针实测
+  // （390px）：config 页 10 个被截断的节点 focusable=false、hasTitle=false，
+  // 完整值没有任何可达入口。
+  //
+  // 这里把 Tooltip 的触发器放在**截断文本本身**上，但用可聚焦的元素承载：
+  // Radix 的 TooltipTrigger asChild 需要能接 ref 与事件的元素，<span> 不可
+  // 聚焦（仓库已有同类教训：audit.tsx 的 FieldHint 把 TooltipTrigger 从
+  // <span> 换成真 <button>）。
+  const mayClip = text.length > 32;
+  const copyButton = (
     <button
       type="button"
       // 旧实现只有 20px 高（实测），远低于 44px 触达指引。用 min-h-11 扩热区，
@@ -133,6 +144,16 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
         <span aria-hidden="true" className="shrink-0 text-foreground-soft text-xs">copy</span>
       )}
     </button>
+  );
+  if (!mayClip) return copyButton;
+  return (
+    <Tooltip>
+      {/* 触发器是按钮本体（asChild 传下去）：焦点落在按钮上时 Tooltip 打开 ——
+          键盘与触屏都够得着完整值。触发器若包 <span>，焦点永远不会落在它上面
+          （span 不可聚焦），Tooltip 就只在鼠标 hover 时出现。 */}
+      <TooltipTrigger asChild>{copyButton}</TooltipTrigger>
+      <TooltipContent className="max-w-xs break-all">{text}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -270,7 +291,8 @@ export function ConfigPage() {
                   />
                   <CardTitle className="text-base">{GROUP_LABELS[group] ?? "其他"}</CardTitle>
                 </div>
-                <CardDescription>{fields.length} 项</CardDescription>
+                {/* 数字列等宽：项数在多列卡片里上下对齐，比例数字跳动更难读。 */}
+                <CardDescription className="tabular-nums">{fields.length} 项</CardDescription>
               </CardHeader>
               <CardContent className="space-y-0">
                 <dl>
@@ -280,7 +302,14 @@ export function ConfigPage() {
                       className="flex items-center justify-between gap-3 overflow-hidden border-b border-border-muted py-2.5 last:border-0"
                     >
                       <dt className="flex min-w-0 shrink items-center gap-1.5 font-mono text-body text-foreground-muted">
-                        <span className="truncate">{field.name}</span>
+                        {/* 字段名**不截断**：截断只影响视觉，完整名仍在 DOM 里
+                            （读屏 / 复制 / find-in-page 都拿得到），但人眼看不到 ——
+                            而配置项名就是这一行要读的内容。与其加一个「点了没动作」
+                            的按钮（仓库 F14 明确反对悬停暗示可点却无动作），不如
+                            让它换行显示：break-words 允许长标识符在必要时断行，
+                            不会撑破窄列（实测 390px 下 MEMORY_P0_SLOTS 等 5 个
+                            字段名被截断）。 */}
+                        <span className="min-w-0 break-words">{field.name}</span>
                         {field.secret ? (
                           <Tooltip>
                             {/* 旧实现的 TooltipTrigger 包的是 <span>（实测 tabindex=null），
