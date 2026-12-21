@@ -146,8 +146,13 @@ test-visual:
 # 源码断言照样绿，这类测试把 bug 固化。
 #
 # 一轮约 5 分钟（489 个变异体），所以不进 make check —— 它进 nightly。
+#
+# 光跑 Stryker 不构成门禁：stryker.config.js 的 thresholds.break 是 null，
+# 意味着**分数掉到 0% 也照样退出 0**。所以第二步拿存活基线比对：
+# 出现基线之外的新增未杀死变异体就失败（新增盲区）。
 mutation-audit-ui:
 	cd web && npx stryker run
+	node scripts/check-mutation-survivors.mjs
 
 # 自包含质量评测（确定性 fakes）+ 基线门禁；真实链路评测见 tests/script/
 eval:

@@ -33,5 +33,14 @@ export default defineConfig({
       "node_modules/**",
       ".stryker-tmp/**",
     ],
+    // Stryker 的 initial test run 会**并发**起 13 个 test runner 进程，每个进程
+    // 都要新建 jsdom 环境（实测单进程 85s）。并发抢 CPU 时，jsdom 初始化 +
+    // 首帧渲染很容易超过 vitest 默认的 5s —— 实测 `EmptyState > 渲染标题与描述`
+    // 在 5000ms 处超时，Stryker 直接判「initial test run 有失败」并退出，
+    // 门禁报的是一个和变异质量无关的假红。
+    //
+    // 15s 给足余量：本地单进程跑同样的用例只要 1.8s，15s 是并发下的宽裕值，
+    // 不会让真的慢用例提前失败（真的慢会撞上 Stryker 的 timeoutMS）。
+    testTimeout: 15_000,
   },
 });

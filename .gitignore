@@ -337,3 +337,9 @@ docs/report/
 assets/screenshots/*-full.png
 assets/screenshots/07-integration-*.png
 .codegraph
+
+# 2026-12-21 前端变异审计（Stryker）运行产物：沙箱是源码的可再生副本，
+# reports/ 是每次跑出来的报告 —— 都不该进版本库。
+web/.stryker-tmp/
+web/reports/
+web/stryker-mutation/

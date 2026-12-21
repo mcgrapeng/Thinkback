@@ -475,6 +475,11 @@ jobs:
       - name: Frontend mutation audit
         working-directory: web
         run: npx stryker run
+      # 存活基线门禁：stryker.config.js 的 thresholds.break 是 null ——
+      # 意味着分数掉到 0% 也照样退出 0，光跑 Stryker 不构成门禁。
+      # 这里拿存活基线比对：出现基线之外的新增未杀死变异体就失败。
+      - name: Frontend mutation survivor baseline
+        run: node scripts/check-mutation-survivors.mjs
 
   real-stack-gate:
     name: real-stack gate (Milvus + PG + live LLM)

@@ -48,6 +48,20 @@ export default {
   // 变异审计很慢：每个变异体都要重跑一次相关测试。
   timeoutMS: 10000,
   timeoutFactor: 3,
+  // initial test run（dry run）的绝对超时，单位分钟。默认 5 分钟。
+  //
+  // 实测 5 分钟不够：dry run 要跑**全部 41 个测试文件**（不只是被变异模块的
+  // 那些 —— vitest-runner 的 perTest 覆盖分析需要一次完整基线），每个进程
+  // 都要新建 jsdom 环境。13 个 runner 进程并发抢 CPU 时，dry run 实测跑到
+  // 5分26秒被截断，报「Initial test run timed out!」，然后整个门禁退出 ——
+  // 一个和变异质量完全无关的假红。
+  //
+  // 30 分钟给足余量：CI runner 通常比本机慢，但这一段只在 nightly 跑。
+  dryRunTimeoutMinutes: 30,
+  // 并发 test runner 数：默认是 CPU 核数（本机 13）。每个 runner 都是独立
+  // 的 node 进程 + 一套 jsdom，13 个并发在 CI（2 核）上只会互相抢 CPU，
+  // 把每个用例都拖慢到超时。4 个并发在 2 核 runner 上是甜点位。
+  maxConcurrentTestRunners: 4,
   // 覆盖率太低说明测得不够，变异结果不可信 —— 直接报错而不是给一堆
   // 「没人杀」的变异体。
   coverageAnalysis: "perTest",
