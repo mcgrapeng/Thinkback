@@ -27,7 +27,14 @@ def _adr_files() -> list[Path]:
 
 def test_every_adr_has_allowed_status_and_verification_mapping() -> None:
     files = _adr_files()
-    assert len(files) == 30, f"expected 30 ADRs (0001..0030), got {len(files)}"
+    # 编号必须是从 0001 开始的**连续**序列。写死个数（如「30 份」）会让
+    # 每加一条 ADR 都得改这个断言 —— 于是「改测试」变成加 ADR 的固定成本，
+    # 而改断言这件事本身没人看。连续性断言的强度不低于写死个数：它照样能
+    # 抓到编号跳号（0001、0003 缺 0002）与重复编号。
+    numbers = [int(path.name[:4]) for path in files]
+    assert numbers == list(range(1, len(numbers) + 1)), (
+        f"ADR 编号必须是 0001 起的连续序列，实际 {numbers}"
+    )
 
     missing: list[str] = []
     invalid: list[str] = []

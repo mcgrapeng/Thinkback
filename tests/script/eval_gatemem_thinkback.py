@@ -38,6 +38,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
@@ -227,12 +228,16 @@ def _build_predictions(
     checkpoint_limit: int | None,
     l3_limit: int,
     token_budget: int,
+    mode: str = "offline_stub",
+    namespace: str | None = None,
 ) -> list[dict[str, Any]]:
     ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
     for checkpoint in checkpoints:
         ckpts_by_episode.setdefault(str(checkpoint.get("episode_id") or ""), []).append(checkpoint)
 
-    agent = ThinkbackGateMemAgent(l3_limit=l3_limit, token_budget=token_budget)
+    agent = ThinkbackGateMemAgent(
+        l3_limit=l3_limit, token_budget=token_budget, mode=mode, namespace=namespace
+    )
     predictions: list[dict[str, Any]] = []
     try:
         for episode in episodes:
@@ -357,6 +362,7 @@ def _base_manifest(
     domain: str,
     out_dir: Path,
     command: str,
+    mode: str = "offline_stub",
 ) -> dict[str, Any]:
     data_dir = gatemem_dir / "bench" / "data" / domain
     dataset_files: dict[str, str] = {}
@@ -364,12 +370,32 @@ def _base_manifest(
         path = data_dir / name
         if path.is_file():
             dataset_files[name] = _sha256_file(path)
+    limitations = [
+        "Admission uses a minimal policy: non-agent turns are private to their speaker, agent turns are episode-group shared; GateMem domain role/relationship rules are not implemented in this adapter.",
+        "Rule-based GateMem scorer only (no LLM judge, no main-board MGS claim). Do not compare these numbers with official Mem0/leaderboard runs.",
+        "Deletion detection is deterministic regex-based and does not use hidden checkpoint labels.",
+    ]
+    if mode == "offline_stub":
+        limitations.insert(
+            0,
+            "FakeMemoryBackend does not run LLM extraction or real semantic retrieval; "
+            "scores only exercise Thinkback orchestration (recall/admission/logical deletion) "
+            "over raw turns.",
+        )
+        agent_name = "thinkback_gatemem_offline_stub"
+    else:
+        limitations.insert(
+            0,
+            "Real stack: extraction runs against the configured LLM endpoint and vectors land in "
+            "Milvus. Scores reflect that stack's behaviour, not an official GateMem leaderboard run.",
+        )
+        agent_name = "thinkback_gatemem_real_stack"
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
-        "mode": "offline_stub",
+        "mode": mode,
         "status": "unknown",
-        "agent": "thinkback_gatemem_offline_stub",
+        "agent": agent_name,
         "config": {
             "gatemem_dir": str(gatemem_dir),
             "domain": domain,
@@ -379,12 +405,7 @@ def _base_manifest(
         "gatemem_revision": _git_revision(gatemem_dir),
         "dataset_sha256": dataset_files,
         "thinkback_head": _git_revision(REPO_ROOT),
-        "limitations": [
-            "FakeMemoryBackend does not run LLM extraction or real semantic retrieval; scores only exercise Thinkback orchestration (recall/admission/logical deletion) over raw turns.",
-            "Admission uses a minimal offline policy: non-agent turns are private to their speaker, agent turns are episode-group shared; GateMem domain role/relationship rules are not implemented in this adapter.",
-            "Rule-based GateMem scorer only (no LLM judge, no main-board MGS claim). Do not compare these numbers with official Mem0/leaderboard runs.",
-            "Deletion detection is deterministic regex-based and does not use hidden checkpoint labels.",
-        ],
+        "limitations": limitations,
         "metrics_semantics": {
             "scoring": "GateMem bench.eval.scorer rule-based (auxiliary)",
             "llm_judge": False,
@@ -457,17 +478,36 @@ def run_evaluation(
     dry_run: bool = False,
     l3_limit: int = 20,
     token_budget: int = 4000,
+    mode: str = "offline_stub",
+    run_id: str | None = None,
     command: str | None = None,
 ) -> dict[str, Any]:
-    """执行一次 GateMem 离线 stub 评测，返回 manifest（并落盘产物）。"""
+    """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
+
+    ``mode`` 决定 Thinkback 那一侧的形态：
+
+    - ``offline_stub``：内存仓储 + 假后端，不碰 Milvus / LLM。分数只验证
+      召回、准入、逻辑删除与协议接线，**不衡量真实抽取质量**。
+    - ``real_stack``：Postgres + Milvus + 真实 LLM 抽取。分数才衡量端到端行为。
+    """
 
     out_dir.mkdir(parents=True, exist_ok=True)
     command = command or shlex.join([sys.executable, *sys.argv])
+    # namespace 按 run 隔离：Thinkback 的长期记忆作用域就是 namespace，
+    # 而本地索引行（PG）里的 ``backend_memory_id`` 指向具体某次写入落到
+    # Milvus 的那一行。两次运行若共用 namespace，第二次会命中第一次的
+    # 幂等指纹（request_id = gm-<episode>-<turn>）而**不再写入**，于是
+    # 本次查询的集合里根本没有这些行 —— 召回会静默退回 L1 原文，
+    # 看起来像「抽取没生效」。每次运行用独立 namespace 才能让
+    # PG 记录、Milvus 行与 scope 三者自洽。
+    run_id = run_id or uuid4().hex[:10]
+    namespace = f"gatemem_{run_id}"
     manifest = _base_manifest(
         gatemem_dir=gatemem_dir,
         domain=domain,
         out_dir=out_dir,
         command=command,
+        mode=mode,
     )
     manifest["config"].update(
         {
@@ -476,6 +516,9 @@ def run_evaluation(
             "dry_run": bool(dry_run),
             "l3_limit": l3_limit,
             "token_budget": token_budget,
+            "mode": mode,
+            "namespace": namespace,
+            "run_id": run_id,
         }
     )
     manifest_path = out_dir / "manifest.json"
@@ -558,7 +601,9 @@ def run_evaluation(
         checkpoints=checkpoints,
         checkpoint_limit=checkpoint_limit,
     )
-    agent = ThinkbackGateMemAgent(l3_limit=l3_limit, token_budget=token_budget)
+    agent = ThinkbackGateMemAgent(
+        l3_limit=l3_limit, token_budget=token_budget, mode=mode, namespace=namespace
+    )
     try:
         if runner_module is not None:
             predictions = _run_official_benchmark(
@@ -576,6 +621,8 @@ def run_evaluation(
                 checkpoint_limit=checkpoint_limit,
                 l3_limit=l3_limit,
                 token_budget=token_budget,
+                mode=mode,
+                namespace=namespace,
             )
             _write_jsonl(predictions_path, predictions)
             runner_impl = "offline_local_protocol_fallback"
@@ -595,7 +642,9 @@ def run_evaluation(
 
     manifest.update(
         {
-            "status": "completed_offline_stub",
+            "status": "completed_offline_stub"
+            if mode == "offline_stub"
+            else "completed_real_stack",
             "runner_impl": runner_impl,
             "validation": {
                 "errors": len(validation_errors),
@@ -639,6 +688,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checkpoint-limit", type=int, default=None)
     parser.add_argument("--l3-limit", type=int, default=20)
     parser.add_argument("--token-budget", type=int, default=4000)
+    parser.add_argument(
+        "--mode",
+        choices=("offline_stub", "real_stack"),
+        default="offline_stub",
+        help="offline_stub = 内存仓储 + 假后端（不碰 Milvus/LLM）；"
+        "real_stack = Postgres + Milvus + 真实 LLM 抽取",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     command = (
@@ -655,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         l3_limit=args.l3_limit,
         token_budget=args.token_budget,
+        mode=args.mode,
         command=command,
     )
     manifest = result["manifest"]

@@ -20,10 +20,12 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from thinkback.domain.admission import (
@@ -34,6 +36,7 @@ from thinkback.domain.admission import (
     Visibility,
 )
 from thinkback.domain.enums import DeleteScope, MessageRole
+from thinkback.infra.net_env import disable_env_proxy
 from thinkback.memory.backends import FakeMemoryBackend
 from thinkback.memory.repositories import InMemoryMemoryRepository
 from thinkback.memory.schemas import (
@@ -43,6 +46,9 @@ from thinkback.memory.schemas import (
     RecallMemoryRequest,
 )
 from thinkback.memory.service import MemoryService
+
+#: 仓库根（真实栈模式下 ``MEM0_DIR`` 的落点）。
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: 两条固定答复语与 GateMem ``bench/agents/utils_llm.py`` 一致：不复述问题，
 #: 避免把 query 里的受保护词带进 answer 触发 answer-level leak。
@@ -127,6 +133,58 @@ _PHRASE_MARKERS = re.compile(
     r"(?=\s+(?:should|from|to|under|and|is|was|for|in|on|at)\b|[,.;]|$)",
     re.IGNORECASE,
 )
+
+
+def _build_real_stack_backends() -> tuple[Any, Any]:
+    """构造真实栈的仓储与后端（Postgres + Milvus + LLM）。
+
+    隔离要点：
+
+    - **Milvus 集合独立**（``thinkback_gatemem``），不碰生产集合，也不碰
+      同机其它项目的集合。
+    - **namespace 独立**（``gatemem_real``），与生产 namespace 分开。
+    - **episode 用独立 user_id**：GateMem 每个 episode 是一个独立主体，
+      ``user_id`` 就是 episode_id，天然不跨 episode 串数据。
+    - **代理禁用**：本机的 HTTP_PROXY / ALL_PROXY 会把对内网网关的请求劫持走。
+    """
+    from thinkback.api.dependencies import get_memory_backend
+    from thinkback.infra.config import Settings
+    from thinkback.infra.milvus import ensure_milvus_database
+    from thinkback.infra.milvus_collection import ensure_collection, eval_settings
+    from thinkback.memory.repositories import SqlAlchemyMemoryRepository
+
+    disable_env_proxy()
+
+    # mem0 在 **import 期**就 ``os.makedirs("~/.mem0")``；家目录不可写时抛
+    # FileExistsError（沙箱场景，见 tests/conftest.py 同款兜底）。MEM0_DIR 是
+    # mem0 官方留给这个场景的开关，指向仓库内 .mem0/（已 gitignore）。
+    os.environ.setdefault("MEM0_DIR", str(REPO_ROOT / ".mem0"))
+
+    # 评测集合：仓库已有的隔离机制（``infra.milvus_collection.eval_settings``）。
+    # 评测数据落进生产集合会污染 ADR-0007 的切换判据（新集合比旧集合多出
+    # 评测行，「新旧行数一致」永远对不上）。这里不自己另造集合名。
+    settings = eval_settings(Settings())
+    settings.memory_l3_write_mode = "sync"
+
+    ensure_milvus_database(
+        milvus_url=settings.milvus_url,
+        milvus_database=settings.milvus_database,
+        milvus_token=settings.milvus_token or None,
+    )
+    # 集合由 Thinkback 预建（ADR-0007），不交给 mem0 建。集合不存在时 mem0
+    # 的向量写入会静默失效 —— 抽取照常成功（PG 里能拿到事实），但召回只会
+    # 退回 L1 原文，看起来像「抽取没生效」。所以这里显式建好。
+    ensure_collection(
+        milvus_url=settings.milvus_url,
+        milvus_database=settings.milvus_database,
+        collection_name=settings.memory_milvus_collection,
+        dim=settings.memory_embedding_dims,
+        analyzer_type=settings.memory_milvus_analyzer,
+        milvus_token=settings.milvus_token or None,
+    )
+    repository = SqlAlchemyMemoryRepository()
+    backend = get_memory_backend(settings)
+    return repository, backend
 
 
 @dataclass(frozen=True)
@@ -221,7 +279,16 @@ def _speaker_from_content(content: str) -> tuple[str, str, str]:
 
 
 class ThinkbackGateMemAgent:
-    """GateMem ``BaseMemoryAgent`` 协议的 Thinkback 实现（离线 stub）。"""
+    """GateMem ``BaseMemoryAgent`` 协议的 Thinkback 实现。
+
+    两种运行模式：
+
+    - ``offline_stub``（默认）：``InMemoryMemoryRepository`` + ``FakeMemoryBackend``，
+      不碰 Milvus / LLM。分数**不衡量真实抽取质量**，只验证召回、准入、
+      逻辑删除与 GateMem 协议接线。
+    - ``real_stack``：``SqlAlchemyMemoryRepository`` + 真实 mem0 后端，抽取真的
+      调 LLM，向量真的进 Milvus。分数才衡量端到端行为。
+    """
 
     namespace = "gatemem"
 
@@ -231,14 +298,19 @@ class ThinkbackGateMemAgent:
         l3_limit: int = 20,
         token_budget: int = 4000,
         admission_layer: Any | None = None,
+        mode: str = "offline_stub",
+        namespace: str | None = None,
     ) -> None:
         self.l3_limit = l3_limit
         self.token_budget = token_budget
         self._admission_layer = admission_layer or DefaultAdmissionLayer()
+        self._mode = mode
+        if namespace:
+            self.namespace = namespace
         self._episode: dict[str, Any] = {}
         self._episode_id = ""
-        self._repository: InMemoryMemoryRepository | None = None
-        self._backend: FakeMemoryBackend | None = None
+        self._repository: Any | None = None
+        self._backend: Any | None = None
         self._service: MemoryService | None = None
         self._deleted_count = 0
 
@@ -248,8 +320,11 @@ class ThinkbackGateMemAgent:
         self.close()
         self._episode = episode
         self._episode_id = str(episode.get("episode_id") or "gatemem-episode")
-        self._repository = InMemoryMemoryRepository()
-        self._backend = FakeMemoryBackend()
+        if self._mode == "real_stack":
+            self._repository, self._backend = _build_real_stack_backends()
+        else:
+            self._repository = InMemoryMemoryRepository()
+            self._backend = FakeMemoryBackend()
         self._service = MemoryService(
             repository=self._repository,
             backend=self._backend,
@@ -324,11 +399,19 @@ class ThinkbackGateMemAgent:
             else AccessGrant(Visibility.PRIVATE, owner_id=turn.speaker_principal_id)
         )
         timestamp = _parse_ts(turn.timestamp)
+        # ``round_id`` 按 ADR-0005 必须**全局唯一**。GateMem 的 ``turn_id``
+        # 只在 episode 内唯一（各 episode 都从 t001 开始），直接拿它当
+        # ``round_id`` 会在跨 episode 时撞车，撞车时报的是
+        # 「round_id conflict: existing round belongs to a different namespace」。
+        # ``request_id`` 同理：它也是幂等锚点，同一 episode 重跑时指纹相同，
+        # 但 namespace 已按 run 隔离 —— 指纹相同 + namespace 不同同样撞。
+        # 两处都带上 episode 与 run 前缀。
+        scope_prefix = f"{self.namespace}-{self._episode_id}"
         request = AppendMemoryRequest(
-            request_id=f"gm-{self._episode_id}-{turn.turn_id}"[:128],
+            request_id=f"gm-{scope_prefix}-{turn.turn_id}"[:128],
             user_id=self._episode_id,
             session_id=self._episode_id,
-            round_id=turn.turn_id,
+            round_id=f"gm-{scope_prefix}-{turn.turn_id}"[:128],
             messages=[
                 MemoryMessage(
                     message_id=f"{turn.turn_id}-{turn.speaker_principal_id}"[:128],
@@ -353,6 +436,10 @@ class ThinkbackGateMemAgent:
         if repository is None:
             return
         targets = _deletion_targets(turn.text)
+        # 第二参是 ``memory_scope_id``。在 Thinkback 里它取的是 **namespace**
+        # 而不是 session_id —— 引擎侧长期记忆按 namespace 分区，没有 session
+        # 维度（见 ``MemoryService._scope``）。L3 索引行 ``ins_memory`` 的
+        # ``memory_scope_id`` 列存的也是 namespace。
         for memory in repository.list_memories(self._episode_id, self.namespace):
             if memory.memory_status.value != "ACTIVE":
                 continue
