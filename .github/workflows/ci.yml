@@ -138,12 +138,25 @@ jobs:
         # 真实栈门禁的检查项与地板必须与入库契约一致。
         #
         # 门禁少一项检查、地板被调低，**都不会让门禁变红** —— 它照样全绿，
-        # 只是守护的东西变少了。而真实栈门禁平时只在 nightly / 手动触发时跑，
-        # 所以「它一直绿」几乎不能说明「它还在检查该检查的东西」。
+        # 只是守护的东西变少了。而真实栈门禁平时只在 nightly / 手动触发时
+        # 跑，所以「它一直绿」几乎不能说明「它还在检查该检查的东西」。
         #
         # 这道检查走静态分析（AST 读 gate_real.py 里的 record() 调用），
         # 不需要真实栈、不需要凭据，因此能放在每个 PR 的阻断路径上。
         run: uv run --group dev python tests/eval/check_gate_contract.py
+      - name: Production readiness harness (33 PRD cases)
+        # 生产就绪评测：33 条 PRD 用例，通过率必须 100%（否则脚本非零退出）。
+        #
+        # 为什么它必须在**阻断路径**上而不是只挂在 make check 里：
+        # make check 只在 nightly-full 跑（schedule / workflow_dispatch），
+        # 于是这道门禁每天只在夜里验一次 —— PR 合并前它形同虚设。
+        # 而它此前正是这么烂掉的：两条用例断言着已被 ADR-0008 放宽的旧契约
+        # （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
+        #
+        # 成本几乎为零：全程走 InMemoryMemoryRepository + FakeMemoryBackend，
+        # 不触 Mem0 / Milvus / LLM，本地实测 33/33 通过、耗时 1.05 秒。
+        # 报告落在 docs/memory/report/（已 gitignore）。
+        run: uv run --group dev python tests/script/run_production_readiness_evaluation.py
 
   supply-chain-audit:
     name: pip-audit (CVE gate)

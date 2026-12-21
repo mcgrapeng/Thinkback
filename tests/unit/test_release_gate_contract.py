@@ -743,3 +743,46 @@ def test_the_readiness_harness_runs_in_make_check() -> None:
 
     target = makefile.split("\nreadiness:", 1)[1].split("\n\n", 1)[0]
     assert "run_production_readiness_evaluation.py" in target
+
+
+def test_the_readiness_harness_runs_on_the_blocking_path() -> None:
+    """生产就绪评测必须在**阻断路径**上跑，不能只挂在 make check 里。
+
+    make check 只在 nightly-full 跑（schedule / workflow_dispatch）——
+    只挂在那儿的话，PR 合并前这道门禁形同虚设，每天只在夜里验一次。
+
+    这正是它此前烂掉的方式：两条用例断言着已被 ADR-0008 放宽的旧契约
+    （「恰好 user→assistant 两条消息」），通过率停在 93.9% 没人知道 ——
+    「有断言、但没人跑」是门禁最容易烂掉的地方。
+
+    成本让它可以进阻断路径：全程 InMemoryMemoryRepository + FakeMemoryBackend，
+    不触 Mem0 / Milvus / LLM，本地实测 33/33 通过、耗时 1.05 秒。
+    """
+    workflow = _ci_workflow()
+    jobs = workflow["jobs"]
+
+    # 只在夜间/手动触发的 job 不算阻断路径。
+    blocking_jobs = {
+        name: job
+        for name, job in jobs.items()
+        if not str(job.get("if", "")).startswith("github.event_name == 'schedule'")
+    }
+    commands = [
+        str(step.get("run", "")) for job in blocking_jobs.values() for step in job.get("steps", [])
+    ]
+    assert any("run_production_readiness_evaluation.py" in cmd for cmd in commands), (
+        "生产就绪评测没有跑在阻断路径上 —— 只挂 make check 的话，PR 合并前不会验"
+    )
+
+    # 且必须真的用「通过率 100% 才退出 0」的语义跑，不能是 --exit-zero。
+    readiness_cmds = [cmd for cmd in commands if "run_production_readiness_evaluation.py" in cmd]
+    assert readiness_cmds, "生产就绪评测的调用步骤缺失"
+    for cmd in readiness_cmds:
+        assert "--exit-zero" not in cmd, "生产就绪评测用 --exit-zero 跑 —— 那道门禁不会因失败而红"
+
+    # 阻断路径上的那份必须是 unit-tests（PR 每次 push 都跑的那个 job），
+    # 而不是某个只在特定条件下执行的 job。
+    unit_steps = [str(step.get("run", "")) for step in jobs["unit-tests"].get("steps", [])]
+    assert any("run_production_readiness_evaluation.py" in cmd for cmd in unit_steps), (
+        "生产就绪评测不在 unit-tests job 里 —— PR 阻断路径上每次 push 都会跑它"
+    )

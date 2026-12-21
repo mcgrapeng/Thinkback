@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3914,
+  "count": 3915,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -2806,6 +2806,7 @@
     "tests/unit/test_release_gate_contract.py::test_the_nightly_summary_depends_on_the_real_stack_gate",
     "tests/unit/test_release_gate_contract.py::test_the_prompt_ab_evaluation_runs_in_ci",
     "tests/unit/test_release_gate_contract.py::test_the_readiness_harness_runs_in_make_check",
+    "tests/unit/test_release_gate_contract.py::test_the_readiness_harness_runs_on_the_blocking_path",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_checks_match_their_contract",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_contract_covers_every_check",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_proves_it_actually_ran",
