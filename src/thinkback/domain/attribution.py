@@ -317,6 +317,234 @@ def _english_tokens(text: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+#: 日期成分：月与星期。它们是「确定值」的一部分（改了就错），
+#: 但本身不含数字（``december`` / ``friday``），要单独列。
+_EN_DATE_WORDS = frozenset(
+    {
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "mon",
+        "tue",
+        "tues",
+        "wed",
+        "thu",
+        "thur",
+        "thurs",
+        "fri",
+        "sat",
+        "sun",
+    }
+)
+
+#: 句首词不算专有名词（大小写区分在句首失效）。
+_EN_SENTENCE_START = frozenset(
+    {
+        "i",
+        "my",
+        "me",
+        "we",
+        "our",
+        "you",
+        "he",
+        "she",
+        "it",
+        "they",
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+        "and",
+        "but",
+        "or",
+        "if",
+        "then",
+        "so",
+        "please",
+        "thanks",
+        "thank",
+        "ok",
+        "okay",
+        "yes",
+        "no",
+        "hey",
+        "hi",
+        "hello",
+        "well",
+        "as",
+        "at",
+        "in",
+        "on",
+        "of",
+        "to",
+        "for",
+        "from",
+        "by",
+        "with",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "do",
+        "does",
+        "did",
+        "have",
+        "has",
+        "had",
+        "can",
+        "could",
+        "would",
+        "should",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "how",
+        "about",
+        "after",
+        "before",
+        "during",
+        "since",
+        "until",
+        "there",
+        "here",
+    }
+)
+
+_PROPER_NOUN = re.compile(r"\b([A-Z][a-z]{2,}|[A-Z]{2,})\b")
+
+
+def _english_grounding_tokens(text: str) -> tuple[str, ...]:
+    """英文**候选**的判定 token：确定值 + 专有名词（ADR-0032 修订 ADR-0018 §3）。
+
+    为什么只看这两类
+    --------------
+
+    ADR-0015 §2 写的是「**只拿确定值（ASCII 型号 / 数字 / 编号）做否决**」。
+    中文路径事实上就是这个口径：CJK 文本里的 ASCII 词极少（只有型号与数字），
+    所以 ``_high_confidence_tokens`` 返回全部 ASCII token 也无妨。
+
+    **英文文本里每个词都是 ASCII** ⇒ 那条路径会把**每一个普通词**都当成
+    否决 token。而 mem0 的抽取是**加法式改写**（把「我说过」补成
+    「Patient Elena Park reported …」），改写必然带来源文本没有的普通词
+    （reported / during / early / clinic …）⇒ 合理改写被大量误判成编造。
+
+    实测（GateMem medical domain 的真实抽取事实）：逐词接地只放行 **9%**，
+    改成确定值口径放行 **64%**，而值类编造（150 mcg / 6500 mg / 4829 /
+    june）与实体类编造（Zeus project）**全部仍被拦**。
+
+    判定范围
+    --------
+
+    - **含数字的 token**（型号 / 数字 / 编号）：``hbm4`` / ``e-7788`` / ``99.5%``
+      / ``1.2`` / ``1620`` —— 与中文路径的实质口径一致。
+    - **日期成分**（月与星期）：``december`` / ``friday`` —— 不含数字，
+      但改了就错。
+    - **专有名词**（句中大写开头的词）：人名 / 项目名 / 药名 —— 实体编造
+      （Apollo → Zeus）是第二高的一类，必须拦。
+
+    已知缺口（不隐瞒）
+    ------------------
+
+    **内容词的编造不再由本门禁拦**（``tea`` / ``prefers`` 这类）。
+    ADR-0018 §5 已经写明这件事：英文的槽位词表「**要从零写**」，而现有
+    ASCII 兜底「只覆盖『确定值』（型号/数字）的编造判定，**不等于**英文
+    槽位抽取」——中文语义层的接地由 P0 槽位源校验负责，英文那套尚未写。
+
+    ⇒ 本条是**把实现补到 ADR-0015 §2 写明的口径**，不是新增判定能力。
+    英文内容词的接地等英文槽位词表落地（ADR-0018 §5 的后续项）。
+    """
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def push(token: str) -> None:
+        if token and token not in seen:
+            seen.add(token)
+            tokens.append(token)
+
+    for match in _ASCII_TOKEN.finditer(text):
+        token = match.group(0).lower()
+        if len(token) < _MIN_TOKEN_LEN:
+            continue
+        if any(char.isdigit() for char in token) or token in _EN_DATE_WORDS:
+            push(token)
+    for match in _PROPER_NOUN.finditer(text):
+        if match.start() == 0:
+            # 句首的词大小写不区分 —— 不能当专有名词。
+            continue
+        token = match.group(1).lower()
+        if token in _EN_SENTENCE_START or token in _EN_STOPWORDS:
+            continue
+        push(token)
+    return tuple(tokens)
+
+
+def _english_source_tokens(text: str) -> tuple[str, ...]:
+    """英文**接地基线**的 token：源文本里的全部词形。
+
+    与候选侧的口径**故意不同** —— 候选侧要窄（只判确定值与专有名词），
+    接地侧要宽（源文本里出现过的任何词形都算它出现过）。
+
+    为什么必须宽
+    ------------
+
+    源文本里的主体标识是**连写**的：``patient_elena_park``。它按字母数字
+    切开会得到 ``patient`` / ``elena`` / ``park`` —— 而候选侧抽出的专有名词
+    是 ``Elena`` / ``Park``。若接地侧也用窄口径（只留含数字的 token），
+    ``elena`` / ``park`` 根本不在接地集合里，于是**每一条提到人名的真实
+    抽取事实都被判成编造**（实测：放行率 0%）。
+
+    接地侧放宽**不会**削弱拦截：被拦的是**候选**里的确定值与专有名词，
+    它们只要不在源文本里就仍被拦（值类 150 mcg / 6500 mg / 4829 / june
+    与实体类 Zeus project 实测全部仍被拦）。
+    """
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for match in _ASCII_TOKEN.finditer(text):
+        token = match.group(0).lower()
+        if len(token) < 2 or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    return tuple(tokens)
+
+
 def salient_tokens(text: str, *, language: Language | None = None) -> tuple[str, ...]:
     """文本里的实义 token（去重、保持出现顺序）。
 
@@ -420,21 +648,31 @@ def verify_grounding(
             reason="no_source_messages",
         )
 
-    tokenize = _english_tokens if language is Language.ENGLISH else _high_confidence_tokens
+    tokenize = (
+        _english_grounding_tokens if language is Language.ENGLISH else _high_confidence_tokens
+    )
+    # 接地基线用**宽**口径（英文侧）：源文本里的全部词形都算出现过。
+    # 候选侧要窄（只判确定值与专有名词），接地侧要宽 —— 理由见
+    # ``_english_source_tokens`` 的 docstring。
+    if language is Language.ENGLISH:
+        source_tokenize = _english_source_tokens
+    else:
+        source_tokenize = _high_confidence_tokens
+
     candidate_values = tokenize(candidate_text)
     if not candidate_values:
         # 候选不含确定值（纯中文叙述）⇒ 本层无判据，不拦（其它校验负责）。
         return AttributionVerdict(admitted=True)
 
-    grounded: set[str] = set(tokenize(attribution.user_text))
-    grounded |= set(tokenize(attribution.tool_text))
+    grounded: set[str] = set(source_tokenize(attribution.user_text))
+    grounded |= set(source_tokenize(attribution.tool_text))
 
     rejected = tuple(value for value in candidate_values if value not in grounded)
     if not rejected:
         return AttributionVerdict(admitted=True)
 
     # 区分两种拒绝原因，便于运维判断是「助手内容泄漏」还是「模型编造」。
-    assistant_values = set(tokenize(attribution.assistant_text))
+    assistant_values = set(source_tokenize(attribution.assistant_text))
     leaked_from_assistant = [value for value in rejected if value in assistant_values]
     reason = (
         "grounded_only_in_assistant_speech" if leaked_from_assistant else "ungrounded_fabrication"

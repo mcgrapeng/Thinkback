@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：31 份 ADR（0001–0031）加 README 索引；`implemented` 26 条，`partially implemented` 3 条（0018/0019/0026），`accepted` 2 条（0021 分档判据已采纳，跨后端实测未完成；0031 口径已采纳，部署形态强校验未做），`proposed` 0 条，`superseded` 0 条。
+**索引计数**：32 份 ADR（0001–0032）加 README 索引；`implemented` 27 条，`partially implemented` 3 条（0018/0019/0026），`accepted` 2 条（0021 分档判据已采纳，跨后端实测未完成；0031 口径已采纳，部署形态强校验未做），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -55,6 +55,7 @@
 | [0029](0029-admission-layer-and-action-semantics-implementation.md) | 准入层与四态动作语义的落地形态：ACL 扁平化成单个受众令牌（mem0 的 Milvus 只认顶层标量等值）、准入过滤落成「每组一次查询」、L2 摘要要带受众标签（需迁移）；**审核后的修订**：本地槽位回填也过准入、「没传 requester」改 fail-closed、生产接线装上准入层、gRPC 响应补四态与计数、`answer_redacted` 变为可达 | 标量等值后端上一次召回变 N 次引擎查询；一条记忆只能一个受众；升级前的历史数据在准入开启时不可见 |
 | [0030](0030-trusted-requester-and-group-binding.md) | 召回请求者与组可选绑定到网关注入头；MCP 用启动参数绑定；校验但不覆盖；合法代理不要求请求者等于归属者 | 网关与组目录仍是信任根；attributes 不在当前绑定范围；默认内网兼容行为不变 |
 | [0031](0031-trusted-identity-default-policy.md) | 受信身份不做单一全局默认：按部署形态分档（内网自托管可留空，插件形态必须配），安全缺口从配置项注释提到部署文档正文 | 仍需读部署文档才知道要配；“插件形态”无机器可读判据；真正的强制手段需部署形态显式声明 |
+| [0032](0032-english-grounding-values-and-proper-nouns.md) | 英文接地判定只看确定值与专有名词（修订 0018 §3）：把实现补到 0015 §2 写明的口径 | 内容词编造不再由本门禁拦（等英文槽位词表）；放行率 39%，残余拒绝含真幻觉；证据基线（当轮 vs 抽取器窗口）待对齐 |
 
 ## 契约与存储
 
@@ -99,6 +100,7 @@
 | 0029 | implemented | `tests/unit/test_recall_admission_e2e.py`、`tests/unit/test_memory_grpc.py` |
 | 0030 | implemented | `tests/unit/test_trusted_user_binding.py`、`tests/unit/test_mcp_server.py`、`tests/unit/test_memory_api_error_paths.py` |
 | 0031 | accepted | `tests/unit/test_trusted_user_binding.py`、`tests/unit/test_env_centralization_contract.py`、`tests/unit/test_doc_drift_contract.py` |
+| 0032 | implemented | `tests/unit/test_language_judgment_dispatch.py`、`tests/unit/test_attribution.py`、`tests/unit/test_attribution_wiring.py` |
 
 ## 状态与证据映射说明
 

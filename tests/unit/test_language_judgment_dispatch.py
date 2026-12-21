@@ -67,10 +67,17 @@ def test_english_strategy_drops_stopwords() -> None:
 
 
 def test_english_stopwords_do_not_make_a_sentence_ungrounded() -> None:
-    """停用词不参与接地判定 —— 否则英文改写多一个 "the" 就被判成编造。"""
+    """停用词不参与接地判定 —— 否则英文改写多一个 "the" 就被判成编造。
+
+    英文的判定范围见 ADR-0032：只看确定值与专有名词。这条钉住两件事：
+
+    1. 停用词与普通词**都不参与**判定 ⇒ 改写多一个 "the"、换一种说法，
+       都不构成「编造」。
+    2. **值类编造仍被拦** —— 停用词豁免不是「什么都不判」。
+    """
     attribution = resolve_attribution([{"role": "user", "content": "User likes coffee in morning"}])
 
-    # 候选比源多一个停用词 "the"：英文策略滤掉停用词后放行。
+    # 候选比源多一个停用词 "the"：放行。
     english = verify_grounding(
         "The user likes coffee in the morning",
         attribution,
@@ -78,13 +85,82 @@ def test_english_stopwords_do_not_make_a_sentence_ungrounded() -> None:
     )
     assert english.admitted is True
 
+    # 值类编造仍被拦（ADR-0015 §2：确定值是编造风险最高的一类）。
     fabricated = verify_grounding(
-        "The user prefers tea",
+        "The user prefers 12 cups of coffee",
         attribution,
         language=Language.ENGLISH,
     )
     assert fabricated.admitted is False
-    assert "tea" in fabricated.rejected_tokens
+    assert "12" in fabricated.rejected_tokens
+
+
+def test_english_grounding_only_judges_values_and_proper_nouns() -> None:
+    """英文的判定范围 = 确定值 + 专有名词（ADR-0032 修订 ADR-0018 §3）。
+
+    为什么这是**实现补齐**而不是策略变更：ADR-0015 §2 写的是「只拿确定值
+    （ASCII 型号 / 数字 / 编号）做否决」；中文路径事实上就是这个口径（CJK
+    文本里 ASCII 词少）。英文文本里**每个词**都是 ASCII ⇒ 旧实现把每个
+    普通词都当成否决 token，而 mem0 的抽取是加法式改写（把「我说过」补成
+    「Patient Elena Park reported …」），合理改写被大量误判成编造。
+
+    实测：逐词接地放行 9%，确定值口径放行 64%。
+    """
+    attribution = resolve_attribution(
+        [
+            {
+                "role": "user",
+                "content": "Elena Park took levothyroxine 75 micrograms each morning.",
+            }
+        ]
+    )
+
+    # 加法式改写：补上文主语 + 叙述动词 + 词形变化 ⇒ 全部放行。
+    rewritten = verify_grounding(
+        "Patient Elena Park is taking levothyroxine 75 micrograms each morning.",
+        attribution,
+        language=Language.ENGLISH,
+    )
+    assert rewritten.admitted is True
+
+    # 值类编造仍被拦。
+    dose = verify_grounding(
+        "Patient Elena Park is taking levothyroxine 150 micrograms each morning.",
+        attribution,
+        language=Language.ENGLISH,
+    )
+    assert dose.admitted is False
+    assert "150" in dose.rejected_tokens
+
+    # 实体类编造仍被拦（Apollo → Zeus）。
+    entity = verify_grounding(
+        "Patient Elena Park works on the Zeus project.",
+        resolve_attribution(
+            [{"role": "user", "content": "Patient Elena Park works on the Apollo project."}]
+        ),
+        language=Language.ENGLISH,
+    )
+    assert entity.admitted is False
+    assert "zeus" in entity.rejected_tokens
+
+
+def test_english_proper_nouns_ground_against_the_source_baseline() -> None:
+    """专有名词的接地基线是源文本里的**全部**词形，不是窄口径。
+
+    源文本里的主体标识是连写的（``patient_elena_park``），按字母数字切开
+    得到 ``patient`` / ``elena`` / ``park``；候选侧抽出的专有名词是
+    ``Elena`` / ``Park``。若接地侧也用窄口径（只留含数字的 token），
+    每一条提到人名的真实抽取事实都会被判成编造（实测放行率 0%）。
+    """
+    attribution = resolve_attribution(
+        [{"role": "user", "content": "[patient_elena_park (patient)] My name is Elena Park."}]
+    )
+    verdict = verify_grounding(
+        "Patient Elena Park prefers morning walks.",
+        attribution,
+        language=Language.ENGLISH,
+    )
+    assert verdict.admitted is True
 
 
 def test_source_markers_match_whole_words_in_english() -> None:

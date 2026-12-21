@@ -582,7 +582,7 @@ Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双�
 | 内网自托管 | 能连上服务的调用方都是你控制的 | `TRUSTED_USER_HEADER` 可以留空 —— 网络边界就是信任边界 |
 | 插件形态（他人的助手接入） | 你控制不了的调用方能连上服务 | `TRUSTED_USER_HEADER` **必须**配置，加上 ADR-0030 的两个请求者头 |
 
-判据不是「部署在不在内网」，而是「能不能连上服务的调用方是否都在你控制之下」。见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#部署形态内网自托管-vs-插件形态) 与 [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md)。
+判据不是「部署在不在内网」，而是「能不能连上服务的调用方是否都在你控制之下」。见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deployment-shapes-internal-vs-plugin) 与 [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md)。
 
 </details>
 
