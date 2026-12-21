@@ -20,7 +20,6 @@ import {
   Sun,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { AppLink } from "@/components/app-link";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -35,6 +34,8 @@ import { OnboardingDialog, openOnboarding } from "@/components/onboarding-dialog
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { OfflineBanner } from "@/components/offline-banner";
 import { useModalScrollLock } from "@/lib/use-modal-scroll-lock";
+import { LayoutGroup } from "motion/react";
+import { NavLink } from "@/components/nav-link";
 
 const NAV_GROUPS = [
   {
@@ -148,113 +149,48 @@ function BrandMark({ collapsed = false }: { collapsed?: boolean }) {
   );
 }
 
-function NavLink({
-  to,
-  label,
-  icon: Icon,
-  active,
-  collapsed,
-  onNavigate,
-}: {
-  // 路由白名单而不是 string：<Link to> 的类型是字面量联合，宽化成 string 会报错。
-  // 好处是侧栏里写错路径在编译期就红。
-  to: (typeof NAV_GROUPS)[number]["items"][number]["to"];
-  label: string;
-  icon: typeof Activity;
-  active: boolean;
-  /** 收起时只渲染图标（文字由 tooltip 承担），链接仍占满 48px 宽保 44px 触达。 */
-  collapsed?: boolean;
-  onNavigate?: () => void;
-}) {
-  const link = (
-    <AppLink
-      to={to}
-      transition={false}
-      aria-current={active ? "page" : undefined}
-      // 收起时文字不渲染，可访问名靠 aria-label（否则读屏只读到一个空链接）。
-      aria-label={collapsed ? label : undefined}
-      onClick={onNavigate}
-      className={cn(
-        // 激活态不改 padding（旧实现 pl-4 → pl-3，实测图标与文字跳 4px），也不叠
-        // bg-background-muted（那是 hover 态，叠上后激活与悬停长得一样）。
-        // 激活信号只留两件：左边 3px 指示条 + 字重/前景色。
-        "relative flex h-10 min-h-11 items-center gap-2.5 rounded-lg text-sm font-medium text-foreground-muted transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
-        collapsed ? "justify-center px-0" : "pl-2 pr-3",
-        active && "text-foreground-intense font-semibold",
-      )}
-    >
-      {active ? (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-primary"
-        />
-      ) : null}
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
-      {collapsed ? null : label}
-    </AppLink>
-  );
-
-  // 收起时图标旁没有文字，用 tooltip 补上（TooltipProvider 在 main.tsx 根部）。
-  if (!collapsed) return link;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 /** 全局控件（主题 / 产品引导 / 侧栏收放）。长在侧栏尾部，不占主区的一行。
  *
  * 旧实现把这三个 44px 图标按钮放在主区右上角的一条独立工具栏里 —— 那一行只为
  * 它们而存在（占掉 52px 高），而「侧栏」开关离开被它控制的东西跑到了主区，视觉上
- * 找不到归属。现在收回侧栏尾部竖直排列：展开态是整行「图标 + 文字」（控件自己有
- * 名字，不靠 tooltip 猜），收起态退回 44px 图标 + tooltip，与导航项同一套语言。
+ * 找不到归属。
  *
- * 展开态文字限 4 字以内：152px 侧栏的内容区只有 128px，4 字 + 图标 + 间距 = 98px。 */
+ * 现在收回侧栏尾部，但**不再是整行带文字的导航项**：那跟上面的导航同形同重，看着
+ * 就是多了三个菜单项（主流的做法也不是这样 —— shadcn/ui 的 SidebarFooter 是紧凑
+ * 图标 / 单个菜单触发器，VS Code 的 activity bar 底部也只有图标）。
+ * 改成图标按钮 + tooltip：展开态横排一行（三个），收起态竖着一列，与导航
+ * 区分得开；名字靠 tooltip，不占行宽。 */
 function SidebarControl({
   icon: Icon,
   label,
-  collapsed,
   onClick,
   pressed,
   expanded,
 }: {
   icon: typeof Sun;
   label: string;
-  collapsed: boolean;
   onClick: () => void;
   /** 开关型控件（主题）的按下态。 */
   pressed?: boolean;
   /** 伸缩型控件（侧栏收放）的展开态。 */
   expanded?: boolean;
 }) {
-  const button = (
-    <Button
-      variant="ghost"
-      size={collapsed ? "icon" : "default"}
-      className={cn(
-        "text-foreground-muted hover:text-foreground-intense",
-        // 展开态与 NavLink 同一套内边距，图标左缘才能与导航图标对齐。
-        collapsed ? "size-11" : "w-full justify-start gap-2.5 pl-2 pr-3",
-      )}
-      onClick={onClick}
-      // 展开态文字就是可访问名，不再叠 aria-label（与 NavLink 同一处理）。
-      aria-label={collapsed ? label : undefined}
-      aria-pressed={pressed}
-      aria-expanded={expanded}
-    >
-      <Icon aria-hidden="true" />
-      {collapsed ? null : label}
-    </Button>
-  );
-
-  // 收起态图标旁没有文字，用 tooltip 补上（TooltipProvider 在 main.tsx 根部）。
-  if (!collapsed) return button;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-11 text-foreground-muted hover:text-foreground-intense"
+          onClick={onClick}
+          aria-label={label}
+          aria-pressed={pressed}
+          aria-expanded={expanded}
+        >
+          <Icon aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -262,18 +198,14 @@ function SidebarControl({
 function ThemeButton({
   dark,
   toggle,
-  collapsed = true,
 }: {
   dark: boolean;
   toggle: () => void;
-  /** 移动端只有图标位置，桌面侧栏展开时给文字。 */
-  collapsed?: boolean;
 }) {
   return (
     <SidebarControl
-      collapsed={collapsed}
       icon={dark ? Sun : Moon}
-      label="主题"
+      label={dark ? "切到浅色" : "切到暗色"}
       pressed={dark}
       onClick={toggle}
     />
@@ -325,8 +257,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
     to === "/" ? location.pathname === "/" : location.pathname.startsWith(to);
 
   // 移动端 Sheet 里始终展开（抽屉是临时层，不值得再做一套图标态）。
-  const navList = (onNavigate?: () => void, isCollapsed = false) => (
-    <>
+  // scope：桌面侧栏与移动抽屉是两棵同时存在的树（移动端侧栏只是 CSS hidden），
+  // layoutId 必须按 scope 隔离，否则两处的激活指示条会抢同一个共享布局。
+  const navList = (onNavigate?: () => void, isCollapsed = false, scope = "nav") => (
+    <LayoutGroup id={`nav-${scope}`}>
       {NAV_GROUPS.map((group) => (
         <div key={group.label} className="flex flex-col gap-1">
           {/* 分组标题是中文（「监控」/「治理」/「集成」）：不加 tracking-wider。
@@ -346,11 +280,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
               active={active(to)}
               collapsed={isCollapsed}
               onNavigate={onNavigate}
+              scope={scope}
             />
           ))}
         </div>
       ))}
-    </>
+    </LayoutGroup>
   );
 
   return (
@@ -358,7 +293,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     // 收起 64px / 展开 152px，写在壳上（inline style）供两处共用。
     <div
       className="min-h-[100dvh] bg-background"
-      style={{ "--sidebar-w": collapsed ? "64px" : "152px" } as React.CSSProperties}
+      style={{ "--sidebar-w": collapsed ? "64px" : "168px" } as React.CSSProperties}
     >
       {/* 网络状态：离线时明确告知「数据是旧的」（旧实现完全无感知）。 */}
       <OfflineBanner />
@@ -412,43 +347,42 @@ export function Layout({ children }: { children: React.ReactNode }) {
           // 用 100dvh 而非 h-screen：iOS Safari 地址栏伸缩时 vh 不变，sticky 侧栏
           // 高度与实际可见高度不符，底部主题按钮被推出屏幕。
           //
-          // 宽度：收起 64px（图标栏）/ 展开 152px。固定 256px 时 7 个导航项只占到
+          // 宽度：收起 64px（图标栏）/ 展开 168px。固定 256px 时 7 个导航项只占到
           // y=530，下面整片是死的（实测）——窄屏下主区多回 192px。
-          // 152px 按内容量出来：导航项要 pl-2(8) + 图标(16) + gap(10) + 最宽标签
+          // 168px 按内容量出来：导航项要 pl-2(8) + 图标(16) + gap(10) + 最宽标签
           // 「记忆浏览器」(70) + pr-3(12) = 116px；品牌行要标记(28) + gap(10) +
-          // 构造字标 w-18(72) = 110px。208px 里多出的是死区。
+          // 构造字标 w-18(72) = 110px；底部一排三个 44px 图标按钮 + 两个 gap =
+          // 140px（内容区 168 - 24 = 144px）。152px 装不下这一排（140 > 128），
+          // 底部控件会横向溢出。
           // 宽度读 --sidebar-w（由 Layout 按 collapsed 状态写在壳上）：
           // 记忆页底部选中条读同一个变量，避免两处宽度各写一份而错位
           // （旧实现选中条写死 md:left-64=256px，侧栏却是 64/208px）。
           className={cn(
             "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto md:w-[var(--sidebar-w)]",
-            // 展开态 px-3（不是 px-4）：152px 扣掉两侧 24px 后内容区 128px，
-            // 导航项 116px 与字标行 110.3px 都装得下；px-4 会把内容区压到 120px，
-            // 而品牌行自带 px-2，再扣 16px 字标只剩 104px 就装不下了。
+            // 展开态 px-3（不是 px-4）：168px 扣掉两侧 24px 后内容区 144px，
+            // 导航项 116px、字标行 110.3px、底部三个 44px 按钮（140px）都装得下。
             collapsed ? "px-2" : "px-3",
           )}
         >
           <div className={cn("pb-1 pt-1", collapsed ? "flex justify-center" : "px-2")}>
             <BrandMark collapsed={collapsed} />
           </div>
-          {navList(undefined, collapsed)}
+          {navList(undefined, collapsed, "desktop")}
           <div
             className={cn(
-              "mt-auto flex flex-col gap-1 border-t border-border pt-3",
-              collapsed && "items-center",
+              "mt-auto flex gap-1 border-t border-border pt-3",
+              collapsed ? "flex-col items-center" : "items-center justify-between",
             )}
           >
-            <ThemeButton dark={dark} toggle={toggle} collapsed={collapsed} />
+            <ThemeButton dark={dark} toggle={toggle} />
             <SidebarControl
               icon={HelpCircle}
               label="产品引导"
-              collapsed={collapsed}
               onClick={openOnboarding}
             />
             <SidebarControl
               icon={collapsed ? PanelLeftOpen : PanelLeftClose}
               label={collapsed ? "展开侧栏" : "收起侧栏"}
-              collapsed={collapsed}
               expanded={!collapsed}
               onClick={toggleSidebar}
             />
@@ -464,16 +398,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <BrandMark />
             </SheetHeader>
             <nav aria-label="移动导航" className="flex flex-col gap-4 overflow-y-auto p-3">
-              {navList(() => setNavOpen(false))}
+              {navList(() => setNavOpen(false), false, "mobile")}
             </nav>
-            <div className="mt-auto flex flex-col gap-1 border-t border-border px-3 py-2">
-              {/* 抽屉里的导航是展开态（带文字），底部控件也跟展开态一套，
-                  不再退回只有图标的形态（图标形态会额外弹 tooltip 气泡）。 */}
-              <ThemeButton dark={dark} toggle={toggle} collapsed={false} />
+            <div className="mt-auto flex items-center justify-between gap-1 border-t border-border px-3 py-2">
+              {/* 抽屉里也只用图标：与桌面侧栏底部保持同一形态（带文字的行看着像
+                  多了三个导航项，正是这次改掉的）。 */}
+              <ThemeButton dark={dark} toggle={toggle} />
               <SidebarControl
                 icon={HelpCircle}
                 label="产品引导"
-                collapsed={false}
                 onClick={openOnboarding}
               />
             </div>

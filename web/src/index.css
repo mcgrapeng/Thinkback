@@ -6,6 +6,11 @@
 @import "@fontsource/fraunces/latin-500.css";
 @import "@fontsource/fraunces/latin-600.css";
 @import "tailwindcss";
+/* 扫描 @appica/ui-react 的组件类名（v4 默认忽略 node_modules；漏了这行组件会裸奔）。
+   只扫 dist、不引入它的 styles.css：那份文件会重定义全站 token 与 base 层
+   （body 背景 / 焦点环），会把本项目的暖白纸面与暗色 token 体系盖掉。
+   这里只搬运行时需要的动效原语（见文件末尾），颜色全部走本项目 token。 */
+@source "../node_modules/@appica/ui-react/dist";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -37,7 +42,7 @@
      顶栏（bottom=57px）下 33px（实测）。桌面没有顶栏，用 md:scroll-mt-6。 */
   --header-h: 57px;
   /* ── 侧栏宽度（唯一真源）────────────────────────────────
-     收起 64px（图标栏）/ 展开 152px（由 Layout 按 collapsed 状态写在壳上的
+     收起 64px（图标栏）/ 展开 168px（由 Layout 按 collapsed 状态写在壳上的
      inline style 覆盖这个值）。侧栏本体与记忆页底部选中条都读这个变量：
      旧实现选中条写死 `md:left-64`（256px），而侧栏实际是 64px / 208px ——
      收起时选中条左缘比主区左缘右移 192px（中间一块空洞），展开时又反向
@@ -949,4 +954,281 @@
     --border: var(--hc-border-dark);
     --border-strong: var(--hc-border-strong-dark);
   }
+}
+
+/* ── Appica UI 1.6.0（MIT）动效原语 ─────────────────────────────────────
+   @appica/ui-react 的 BorderBeam / GradientGlow 依赖下面两组 CSS 原语：
+   @property 角度寄存器 + keyframes + @utility。从 appica 的 styles.css 搬入
+   （未整份引入，原因见文件头 @source 注释）。
+
+   颜色由组件默认值 var(--primary) 或调用方传入的 token 决定；关键帧只驱动
+   角度/位移。时长走 CSS 变量（--border-beam-duration / --gradient-glow-duration），
+   由组件 props 的 speed 写入；reduced-motion 由本文件的全局兜底块压到 0.01ms，
+   appica 组件自身也带 motion-safe / motion-reduce 守卫。 */
+@property --gradient-glow-rotation {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@utility animate-gradient-glow {
+  animation-name: gradient-glow;
+  animation-duration: var(--gradient-glow-duration, 4s);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@utility animate-gradient-glow-aura {
+  animation-name: gradient-glow, gradient-glow-pulse;
+  animation-duration: var(--gradient-glow-duration, 4s);
+  animation-timing-function: linear, ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+@keyframes gradient-glow {
+  to {
+    --gradient-glow-rotation: 360deg;
+  }
+}
+
+@keyframes gradient-glow-pulse {
+  0%,
+  100% {
+    transform: scale(0.94);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+@property --border-beam-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@utility animate-border-beam {
+  animation-name: border-beam;
+  animation-duration: var(--border-beam-duration, 5s);
+  animation-delay: var(--border-beam-delay, 0s);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes border-beam {
+  to {
+    --border-beam-angle: 360deg;
+  }
+}
+
+/* Sparkline 描线入场：折线从起点画到末端（pathLength=1 归一化长度）。
+   时长与缓动走动效 token；reduced-motion 下全局兜底把它们压成终态。 */
+@keyframes sparkline-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@utility sparkline-trace {
+  stroke-dasharray: 1;
+  animation: sparkline-trace var(--duration-editorial) var(--ease-out) both;
+}
+
+@keyframes sparkline-fill {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility sparkline-fill-in {
+  animation: sparkline-fill var(--duration-editorial) var(--ease-out) both;
+}
+
+/* ── 热力图格的入场与悬停环 ───────────────────────────────────────
+   逐格错峰（animationDelay 由组件写，封顶 400ms）淡入 + 微缩放。
+   悬停环由组件画成网格上的独立覆盖层（格子的强度 opacity 会把环一起压暗）。 */
+@keyframes cell-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+@utility cell-in {
+  animation: cell-in var(--duration-slow) var(--ease-out) both;
+}
+/* ── 指针跟随高光（SpotlightCard）──────────────────────────────────
+   指针在卡面移动时，卡内缘亮起一圈极淡的品牌色光环（::after 走 XOR mask，
+   只留在 1px 边框上）+ 卡面一层微弱的径向高光（::before）。
+   只在真悬停 + 精确指针上生效（触屏没有「指针跟随」）；装饰层不改文字对比度
+   （卡面层最高 14% 透明度，压在正文下仍远高于 AA）。
+   颜色走 --brand，读写全部是 CSS 变量（--spot-x / --spot-y 由组件写入）。 */
+.spotlight-card {
+  position: relative;
+  isolation: isolate;
+}
+.spotlight-card::before,
+.spotlight-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.spotlight-card::before {
+  background: radial-gradient(
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    color-mix(in oklab, var(--brand) 14%, transparent),
+    transparent 70%
+  );
+}
+/* 边框环：XOR 蒙版把径向渐变裁剪到 1px 边框上（与 appica 的 BorderBeam 同手法）。
+   蒙版用 black 关键字而不是 hex —— token 块之外禁止裸 hex（index.css.test.ts）。 */
+.spotlight-card::after {
+  padding: 1px;
+  background: radial-gradient(
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    color-mix(in oklab, var(--brand) 60%, transparent),
+    transparent 70%
+  );
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spotlight-card:hover::before,
+  .spotlight-card:hover::after {
+    opacity: 1;
+  }
+}
+
+/* ── 极光底的景深：细颗粒 + 底部渐隐 ───────────────────────────────
+   hero 的 WebGL 极光（AuroraBackdrop）上面盖两层：细颗粒（打破纯渐变的塑料感）+ 
+   底部向背景色的渐隐（内容区与极光平顺交接，不留硬边）。两层都是纯装饰。 */
+.aurora-mask {
+  /* 极光只出现在右半边：左侧是文字区，保持纸面干净（蒙版从右往左渐隐）。 */
+  -webkit-mask-image: linear-gradient(to left, black 0%, black 58%, transparent 98%);
+  mask-image: linear-gradient(to left, black 0%, black 58%, transparent 98%);
+}
+/* 仪表格栅：48px 细线网格，径向蒙版只在右舱附近显形。
+   给极光一个「量测面」—— 没有格栅，纯渐变更像壁纸而不是仪表。 */
+.hero-grid {
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in oklab, var(--foreground-intense) 7%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--foreground-intense) 7%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
+  mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
+}
+.aurora-grain {
+  background-image: radial-gradient(rgb(0 0 0 / 0.5) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+  opacity: 0.1;
+  mix-blend-mode: overlay;
+}
+.aurora-scrim {
+  /* 两头压暗、中间露出极光：左侧是主数字/正文区，右侧是趋势读数区，
+     两处都需要近黑底才过 AA；极光作为「中景」从 46% 到 84% 透出来。 */
+  background: linear-gradient(
+    to right,
+    var(--background) 0%,
+    var(--background) 44%,
+    color-mix(in oklab, var(--background) 70%, transparent) 55%,
+    transparent 64%,
+    transparent 70%,
+    color-mix(in oklab, var(--background) 58%, transparent) 78%,
+    color-mix(in oklab, var(--background) 82%, transparent) 86%,
+    var(--background) 93%,
+    var(--background) 100%
+  );
+}
+/* 窄屏是单列纵向布局：极光改为只在中段露一条（上下都压暗），
+   否则文字会直接压在亮色极光上（灰字压浅蓝，对比度掉到 2:1 以下）。 */
+@media (max-width: 767px) {
+  .aurora-scrim {
+    background: linear-gradient(
+      to bottom,
+      var(--background) 0%,
+      var(--background) 22%,
+      color-mix(in oklab, var(--background) 70%, transparent) 32%,
+      color-mix(in oklab, var(--background) 55%, transparent) 44%,
+      var(--background) 62%,
+      var(--background) 100%
+    );
+  }
+}
+
+/* ── 分布条生长 ────────────────────────────────────────────────────
+   挂载时从 0 长到目标宽度（transform: scaleX，不触发布局），行间错开。
+   时长与缓动走动效 token；reduced-motion 下全局兜底压成终态。 */
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@utility bar-grow {
+  transform-origin: left center;
+  animation: bar-grow var(--duration-slow) var(--ease-out) both;
+}
+
+/* ── 系统脉搏瓦片 ─────────────────────────────────────────────────
+   四块并排的仪表瓦片：不用阴影（静态内容不该有悬浮感），只用圆角 + 1px 边框
+   + 左上角一抹渐亮，让数字看起来「刻在面板上」。 */
+.pulse-tile {
+  position: relative;
+  border: 1px solid var(--border-muted);
+  border-radius: 1rem;
+  padding: 1.25rem;
+  background:
+    radial-gradient(
+      120% 140% at 0% 0%,
+      color-mix(in oklab, var(--brand) 5%, transparent) 0%,
+      transparent 62%
+    ),
+    var(--card);
+  overflow: hidden;
+}
+.pulse-tile::after {
+  /* 顶部一抹极淡的亮线：让瓦片上沿「被灯打到」，不用阴影也不悬浮。 */
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--brand) 22%, transparent),
+    transparent 72%
+  );
+}
+
+/* ── 吸顶细光带：当前页 h1 顶部的一条 1px 渐变亮线 ───────────────── */
+.editorial-hairline {
+  background: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in oklab, var(--brand) 55%, transparent),
+    transparent
+  );
 }

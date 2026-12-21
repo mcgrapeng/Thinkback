@@ -1,8 +1,10 @@
 /** 通用空/错状态组件：大图标 + 标题 + 描述 + 可选操作。
  * 取代各页面的 "暂无" 灰白文本。 */
 
+import type { CSSProperties } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle, Inbox, XCircle } from "lucide-react";
+import { BackgroundPattern } from "@appica/ui-react/background-pattern";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -45,9 +47,15 @@ export function EmptyState({
   const config = VARIANT_CONFIG[variant];
   const Icon = icon ?? (variant === "error" ? XCircle : config.icon);
   return (
-    <div
+    // 点阵底纹 + 随指针移动的高光（appica BackgroundPattern）：空态不再是
+    // 一块死白，鼠标划过时有一圈微光扫过点阵；纯装饰层 aria-hidden，reduced-motion
+    // 下高光常驻不跟随。--pattern-color 用暖色边框档，点阵只做纹理、不抢内容。
+    <BackgroundPattern
+      variant="dots"
+      spotlight={{ size: 180 }}
+      style={{ "--pattern-color": "var(--border-strong)" } as CSSProperties}
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border px-6 py-16 text-center",
+        "relative isolate flex flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border border-dashed border-border px-6 py-16 text-center",
         className,
       )}
     >
@@ -73,6 +81,6 @@ export function EmptyState({
           {action.label}
         </Button>
       ) : null}
-    </div>
+    </BackgroundPattern>
   );
 }

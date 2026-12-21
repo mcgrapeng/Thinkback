@@ -15,6 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { motion } from "motion/react";
 import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText, Cable } from "lucide-react";
 import {
   Dialog,
@@ -184,10 +185,19 @@ export function CommandPalette() {
                   //
                   // 不再加 hover:bg-*：onMouseEnter 已同步 activeIndex，悬停与选中
                   // 是同一个状态。两个来源会同时点亮两项（鼠标停一项、键盘移到另一项）。
-                  className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm aria-selected:bg-background-muted aria-selected:text-foreground-intense focus-visible:outline-none"
+                  className="relative flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm aria-selected:bg-background-muted aria-selected:text-foreground-intense focus-visible:outline-none"
                   onMouseEnter={() => setActiveIndex(i)}
                   onClick={() => go(item)}
                 >
+                  {i === activeIndex ? (
+                    // 选中指示条：↑↓ 移动时在选项之间滑动（共享 layoutId）。
+                    <motion.span
+                      layoutId="command-palette-active"
+                      aria-hidden="true"
+                      className="absolute left-1 top-[calc(50%-0.625rem)] h-5 w-[3px] rounded-full bg-primary"
+                      transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
+                    />
+                  ) : null}
                   <item.icon aria-hidden="true" className="size-4 text-foreground-muted" />
                   <span className="flex-1 truncate text-sm text-foreground-emphasis">
                     {item.label}

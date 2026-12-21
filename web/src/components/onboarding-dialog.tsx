@@ -3,6 +3,7 @@
  * 首次访问（localStorage 无标记）自动弹出；点击任意按钮后关闭并记住。
  * 也可通过 sidebar 的 ? 按钮重新打开。 */
 
+import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -14,8 +15,12 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
+import { BackgroundPattern } from "@appica/ui-react/background-pattern";
+import { BorderBeam } from "@appica/ui-react/border-beam";
+import { TextAnimate } from "@appica/ui-react/text-animate";
 import { Button } from "@/components/ui/button";
 import { SHORTCUTS } from "@/components/shortcuts-dialog";
+import { motionTokens } from "@/lib/motion-tokens";
 
 const STORAGE_KEY = "thinkback-onboarding-done";
 
@@ -168,35 +173,56 @@ export function OnboardingDialog() {
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
       onClick={close}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-title"
-        aria-describedby="onboarding-desc"
-        tabIndex={-1}
-        className="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-border bg-background shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-        onClick={(e) => e.stopPropagation()}
+      <BorderBeam
+        color="var(--brand)"
+        length={10}
+        thickness={1}
+        speed={9}
+        className="w-full max-w-2xl rounded-3xl"
       >
-        <button
-          type="button"
-          onClick={close}
-          aria-label="关闭引导"
-          // 旧实现只有 28×28px（p-1.5 + 16px 图标），远低于 44px 触达指引。
-          className="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-full text-foreground-muted hover:bg-background-muted transition-colors"
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="onboarding-title"
+          aria-describedby="onboarding-desc"
+          tabIndex={-1}
+          className="relative max-h-[85vh] w-full overflow-y-auto rounded-3xl border border-border bg-background shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          onClick={(e) => e.stopPropagation()}
         >
-          <X className="size-4" />
-        </button>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="关闭引导"
+            // 旧实现只有 28×28px（p-1.5 + 16px 图标），远低于 44px 触达指引。
+            className="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-full text-foreground-muted hover:bg-background-muted transition-colors"
+          >
+            <X className="size-4" />
+          </button>
 
-        <div className="p-8 pb-4">
-          <p className="section-label label-latin">WELCOME TO THINKBACK</p>
-          <h2 id="onboarding-title" className="mt-2 text-3xl font-semibold">
-            记忆治理台 · 快速上手
-          </h2>
-          <p id="onboarding-desc" className="mt-2 text-sm text-foreground-muted leading-relaxed">
-            Thinkback 帮你管理 AI 从对话中自动抽取的「记忆」。以下是 6 个核心页面和你需要知道的概念。
-          </p>
-        </div>
+          {/* 头部：点阵底纹 + 指针高光（appica BackgroundPattern），标题逐字升起。 */}
+          <BackgroundPattern
+            variant="dots"
+            cellSize={16}
+            spotlight={{ size: 200 }}
+            style={{ "--pattern-color": "var(--border-strong)" } as CSSProperties}
+            className="relative isolate overflow-hidden rounded-t-3xl px-8 pb-4 pt-8"
+          >
+            <p className="section-label label-latin">WELCOME TO THINKBACK</p>
+            <h2 id="onboarding-title" className="mt-2 text-3xl font-semibold">
+              <TextAnimate
+                effect="rise"
+                by="char"
+                duration={motionTokens().editorial}
+                stagger={0.4}
+              >
+                记忆治理台 · 快速上手
+              </TextAnimate>
+            </h2>
+            <p id="onboarding-desc" className="mt-2 text-sm text-foreground-muted leading-relaxed">
+              Thinkback 帮你管理 AI 从对话中自动抽取的「记忆」。以下是 6 个核心页面和你需要知道的概念。
+            </p>
+          </BackgroundPattern>
 
         {/* 步骤 0：页面导览 */}
         {step === 0 ? (
@@ -297,7 +323,8 @@ export function OnboardingDialog() {
             )}
           </div>
         </div>
-      </div>
+        </div>
+      </BorderBeam>
     </div>
   );
 }

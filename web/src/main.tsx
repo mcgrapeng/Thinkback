@@ -10,6 +10,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { Toaster } from "sonner";
+import { MotionConfig } from "motion/react";
 import { Layout } from "@/components/layout";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { RouteError } from "@/lib/route-error";
@@ -305,8 +306,12 @@ createRoot(document.getElementById("root")!).render(
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={200}>
-          <RouterProvider router={router} />
-          <Toaster richColors position="top-center" />
+          {/* reducedMotion="user"：系统开了「减弱动态效果」时，Motion 只保留透明度变化、
+              关闭位移 / 布局 / 弹簧动画 —— 与 index.css 的 reduced-motion 兜底同一直觉。 */}
+          <MotionConfig reducedMotion="user">
+            <RouterProvider router={router} />
+            <Toaster richColors position="top-center" />
+          </MotionConfig>
         </TooltipProvider>
       </QueryClientProvider>
     </ErrorBoundary>

@@ -50,12 +50,16 @@ export function DistributionBars({
   rows,
   counts,
   className,
+  variant = "default",
 }: {
   title: string;
   description: string;
   rows: readonly { key: string; label: string; bar: string }[];
   counts: Record<string, number>;
   className?: string;
+  /** hero：占满整行的那张（记忆状态）。排版换成「一根堆叠条 + 图例」，
+   *  不再和并排的其他三张长得一样 —— 它本来就是总览里权重最大的分布。 */
+  variant?: "default" | "hero";
 }) {
   const known = rows.reduce((sum, row) => sum + (counts[row.key] ?? 0), 0);
   const unknown = Object.entries(counts).reduce(
@@ -64,6 +68,73 @@ export function DistributionBars({
   );
   const total = known + unknown;
   const max = Math.max(1, ...rows.map((row) => counts[row.key] ?? 0), unknown);
+
+  if (variant === "hero") {
+    const segments = [
+      ...rows.map((row) => ({
+        key: row.key,
+        label: row.label,
+        bar: row.bar,
+        value: counts[row.key] ?? 0,
+      })),
+      ...(unknown > 0 ? [{ key: "__unknown", label: "其他", bar: "bg-neutral", value: unknown }] : []),
+    ].filter((segment) => segment.value > 0);
+    return (
+      <Card variant="elevated" className={className}>
+        <CardHeader className="border-b border-border-muted pb-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <div>
+              <CardTitle className="text-base">{title}</CardTitle>
+              <CardDescription className="text-body">{description}</CardDescription>
+            </div>
+            {/* hero 的总数用展示字号：这是整页最大的分布，数字应该撑得起那块宽度。 */}
+            <p className="text-display-md text-foreground-intense leading-none">
+              {total.toLocaleString()}
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {/* 一根堆叠条：按占比分配 flex-grow（不用 % 宽度 —— gap 会把总量撑过 100%）。 */}
+          <div
+            aria-hidden="true"
+            className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-background-strong"
+          >
+            {segments.map((segment, index) => (
+              <span
+                key={segment.key}
+                className={cn("bar-grow block h-full first:rounded-l-full last:rounded-r-full", segment.bar)}
+                style={{
+                  flexGrow: segment.value,
+                  flexBasis: 0,
+                  animationDelay: `${index * 70}ms`,
+                }}
+              />
+            ))}
+          </div>
+          <ul className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+            {rows.map((row) => {
+              const value = counts[row.key] ?? 0;
+              const pct = total > 0 ? Math.round((value / total) * 100) : 0;
+              return (
+                <li key={row.key} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span
+                    aria-hidden="true"
+                    className={cn("block size-2 shrink-0 rounded-full", row.bar)}
+                  />
+                  <span className="text-body text-foreground-muted">{row.label}</span>
+                  <span className="ml-auto min-w-[9ch] text-right font-mono text-xs tabular-nums text-foreground-emphasis">
+                    {value.toLocaleString()}{" "}
+                    <span className="text-foreground-muted">({pct}%)</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card className={className}>
       <CardHeader className="pb-2">
@@ -79,11 +150,16 @@ export function DistributionBars({
       </CardHeader>
       <CardContent>
         <ul className="space-y-2.5">
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             const value = counts[row.key] ?? 0;
             const pct = total > 0 ? Math.round((value / total) * 100) : 0;
             return (
-              <li key={row.key} className="flex flex-wrap items-center gap-3">
+              <li
+                key={row.key}
+                className="flex flex-wrap items-center gap-3"
+                // 行间错开 60ms 生长（挂载时从 0 长到目标宽度）。
+                style={{ animationDelay: `${index * 60}ms` }}
+              >
                 {/* 行标签是主体信息（15px）；括号里的百分比是辅助，保留 12px。 */}
                 <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">
                   {row.label}
@@ -96,7 +172,7 @@ export function DistributionBars({
                       18 条里 9 条宽度 < 4px（最极端 0.4px）—— 条形小到看不见，信息实际
                       由右对齐数字承担。0 值仍不渲染（width: 0），不谎报比例。 */}
                   <span
-                    className={cn("block h-full rounded-full", row.bar)}
+                    className={cn("bar-grow block h-full rounded-full", row.bar)}
                     style={{ width: `${(value / max) * 100}%`, minWidth: value > 0 ? "4px" : undefined }}
                   />
                 </span>
@@ -114,8 +190,12 @@ export function DistributionBars({
                 className="h-1 min-w-[2rem] flex-1 overflow-hidden rounded-full bg-background-strong"
               >
                 <span
-                  className="block h-full rounded-full bg-neutral"
-                  style={{ width: `${(unknown / max) * 100}%`, minWidth: unknown > 0 ? "4px" : undefined }}
+                  className="bar-grow block h-full rounded-full bg-neutral"
+                  style={{
+                    width: `${(unknown / max) * 100}%`,
+                    minWidth: unknown > 0 ? "4px" : undefined,
+                    animationDelay: `${rows.length * 60}ms`,
+                  }}
                 />
               </span>
               <span className="min-w-[9ch] text-right font-mono text-xs tabular-nums text-foreground-emphasis">

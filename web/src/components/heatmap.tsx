@@ -58,15 +58,18 @@ export function Heatmap({
     .join(" ");
   return (
     <div className={cn("space-y-1.5", className)}>
-      <div
-        role="img"
-        aria-label={ariaLabel}
-        // 数值摘要挂在 aria-describedby 上，读屏在报完标签后能读到具体数值。
-        aria-describedby={summaryId}
-        className="grid gap-1"
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-        onMouseLeave={() => setHover(null)}
-      >
+      {/* 悬停环是网格上的一个独立覆盖层，而不是加在格子身上：
+          格子的 opacity 编码（0.4–1）会把加在它身上的环一起压暗，
+          低值格几乎看不见环。环按索引算位置，跟着指针移动。 */}
+      <div className="relative" onMouseLeave={() => setHover(null)}>
+        <div
+          role="img"
+          aria-label={ariaLabel}
+          // 数值摘要挂在 aria-describedby 上，读屏在报完标签后能读到具体数值。
+          aria-describedby={summaryId}
+          className="grid gap-1"
+          style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+        >
         {Array.from({ length: rows * cols }).map((_, i) => {
           const v = flat[i] ?? 0;
           const intensity = v / max;
@@ -74,21 +77,44 @@ export function Heatmap({
             <div
               key={i}
               onMouseEnter={() => setHover(i)}
+              // 零值格固定灰底；非零格才吃 cellClassName（回落 bg-info）。
+              // 旧实现把 cellClassName 无条件拼在后面，twMerge 判定它胜出，
+              // 零值格的灰底被删掉 → 「0 次」与「1 次」同色，数据可视化失效。
+              //
+              // 只有非零格参与入场错峰（从左到右每格 12ms，封顶 400ms）：
+              // 灰底是画布，有数据的格才是「亮起来的部分」。零值格的 style 保持
+              // 为空（A6 的断言要求零值格没有任何 inline style）。
               className={cn(
-                "aspect-square rounded transition-colors",
-                // 零值格固定灰底；非零格才吃 cellClassName（回落 bg-info）。
-                // 旧实现把 cellClassName 无条件拼在后面，twMerge 判定它胜出，
-                // 零值格的灰底被删掉 → 「0 次」与「1 次」同色，数据可视化失效。
+                "aspect-square rounded",
+                v > 0 && "cell-in",
                 v === 0 ? "bg-background-muted" : (cellClassName ?? "bg-info"),
               )}
               style={
                 v > 0
-                  ? { opacity: INTENSITY_FLOOR + intensity * (1 - INTENSITY_FLOOR) }
+                  ? {
+                      opacity: INTENSITY_FLOOR + intensity * (1 - INTENSITY_FLOOR),
+                      animationDelay: `${Math.min(i * 12, 400)}ms`,
+                    }
                   : undefined
               }
             />
           );
         })}
+        </div>
+        {hover !== null && flat[hover] !== undefined ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute rounded ring-1 ring-foreground-intense transition-[left,top] duration-150 ease-out"
+            style={{
+              // 第 k 格左缘 = k × (100% + gap) / cols：百分比按容器宽算，
+              // 除以列数后与 gap 的补偿一起落在同一个表达式里。
+              left: `calc(${hover % cols} * (100% + 4px) / ${cols})`,
+              top: `calc(${Math.floor(hover / cols)} * (100% + 4px) / ${rows})`,
+              width: `calc((100% - ${(cols - 1) * 4}px) / ${cols})`,
+              height: `calc((100% - ${(rows - 1) * 4}px) / ${rows})`,
+            }}
+          />
+        ) : null}
       </div>
       {/* 数值摘要（读屏可读；键 / 触屏拿不到 hover 的数值）。 */}
       <p id={summaryId} className="sr-only">

@@ -9,6 +9,25 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }
 
+// jsdom 不实现 matchMedia：@appica/ui-react 的 useReducedMotion / useMediaQuery
+// 用 useSyncExternalStore 订阅 matchMedia(query).addEventListener。空壳同样返回
+// matches=false（即默认动效开启），组件在 jsdom 里按「无偏好」渲染。
+if (!window.matchMedia) {
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    }) as MediaQueryList;
+}
+
 afterEach(() => {
   cleanup();
 });

@@ -78,7 +78,7 @@ export function Sparkline({
               <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
             </linearGradient>
           </defs>
-          <path d={fillPath} fill={`url(#${gradId})`} />
+          <path d={fillPath} fill={`url(#${gradId})`} className="sparkline-fill-in" />
         </>
       ) : null}
       <path
@@ -87,7 +87,8 @@ export function Sparkline({
         strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className={strokeClass}
+        pathLength={1}
+        className={cn(strokeClass, "sparkline-trace")}
       />
       {showEnd ? (
         <circle

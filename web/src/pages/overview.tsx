@@ -36,8 +36,9 @@ import {
   TASK_STATUS_ORDER,
 } from "@/components/distribution-bars";
 import { formatUptime, Mini, Row, truncateMiddle } from "@/components/overview-parts";
-import { useCountUp } from "@/lib/use-count-up";
 import { deltaTone, deltaToneClass, type DeltaPolarity } from "@/lib/delta-tone";
+import { OverviewHero } from "@/components/overview-hero";
+import { BorderBeam } from "@appica/ui-react/border-beam";
 import { useDocumentTitle } from "@/lib/document-title";
 
 type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
@@ -74,9 +75,7 @@ export function OverviewPage() {
     // characterData 变更）。独立组件把重渲染范围限制在那个数字上。
   }, [dataUpdatedAt]);
 
-  // Hero KPI count-up：data 不可达时用 0 占位，加载完后从 0 缓动到真实值
   const activeMemories = data?.memories.ACTIVE ?? 0;
-  const animatedActive = useCountUp(activeMemories);
 
   // 错误分两种：从来没有数据（整页错误态）与「有旧数据但本次刷新失败」。
   // 旧实现只要 isError 就整页换成错误态：实测 30s 轮询里一次失败就把 hero 数字、
@@ -251,87 +250,30 @@ export function OverviewPage() {
         }
       />
 
-      {/* HERO: 单一 96px 数字作为"今天的头条事实" + 24h sparkline 趋势 */}
-      <section className="animate-editorial-fade-up pt-2">
-        <p className="section-label mb-3">ACTIVE MEMORIES · 实时索引</p>
-        <div className="flex items-end gap-6 flex-wrap">
-          <span className="text-display-xl text-foreground-intense leading-none">
-            {animatedActive.toLocaleString()}
-          </span>
-          {/* 趋势区：真实后端的 overview_stats() 不产出 trends（只有 mock 有）。
-              旧实现在缺趋势时只留一个「过去 24h —」，像坏掉了。改为明说「后端未提供」。 */}
-          {data.trends?.active_memories_24h?.length ? (
-            <div className="flex-1 min-w-[180px] max-w-[280px] pb-2">
-              <Sparkline
-                data={data.trends.active_memories_24h}
-                width={260}
-                height={48}
-                fill
-                smooth
-                strokeClass="stroke-foreground-intense"
-                endClass="fill-foreground-intense"
-                ariaLabel="过去 24 小时有效记忆数趋势"
-              />
-              <p className="mt-1 flex items-center justify-between text-xs text-foreground-muted">
-                <span>过去 24h</span>
-                <span>起 {data.trends.active_memories_24h[0]!.toLocaleString()}</span>
-              </p>
-            </div>
-          ) : (
-            <p className="pb-2 text-sm text-foreground-muted">
-              后端未提供 24h 趋势数据
-              <span className="block text-body text-foreground-soft">
-                下方为当前快照值，30s 刷新一次
-              </span>
-            </p>
-          )}
-          <div className="flex flex-col gap-1 pb-2">
-            {activeDelta !== 0 ? (
-              <span
-                className={cn(
-                  "flex items-center gap-1 text-base font-medium tabular-nums",
-                  // 有效记忆变多是好事 → higher-better（旧实现这里染成红色）
-                  deltaToneClass(deltaTone(activeDelta, "higher-better")),
-                )}
-                aria-label={activeDelta > 0 ? `增加 ${activeDelta}` : `减少 ${-activeDelta}`}
-              >
-                {activeDelta > 0 ? (
-                  <ArrowUp aria-hidden="true" className="size-4" />
-                ) : (
-                  <ArrowDown aria-hidden="true" className="size-4" />
-                )}
-                {Math.abs(activeDelta)}
-              </span>
-            ) : (
-              <span className="text-base text-foreground-muted">持平</span>
-            )}
-            <span className="text-sm text-foreground-muted">
-              下次刷新 ·{" "}
-              <RefreshCountdown
-                startedAt={dataUpdatedAt || Date.now()}
-                intervalSeconds={REFETCH_SECONDS}
-                className="inline"
-              />{" "}
-              秒
-            </span>
-            <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
-          </div>
-        </div>
-        <p className="mt-5 max-w-2xl text-base text-foreground-muted leading-relaxed">
-          当前已索引 {activeMemories.toLocaleString()} 条有效记忆，覆盖{" "}
-          {data.by_classification.normal?.toLocaleString() ?? 0} 条普通记忆与{" "}
-          {data.by_classification.personal?.toLocaleString() ?? 0} 条个人偏好。
-        </p>
-      </section>
+      {/* HERO: 单一 96px 数字作为「今天的头条事实」+ 24h sparkline 趋势 */}
+      <OverviewHero
+        activeMemories={activeMemories}
+        trend={data.trends?.active_memories_24h}
+        activeDelta={activeDelta}
+        dataUpdatedAt={dataUpdatedAt}
+        refetchSeconds={REFETCH_SECONDS}
+        normalCount={data.by_classification.normal ?? 0}
+        personalCount={data.by_classification.personal ?? 0}
+      />
 
       <div className="editorial-rule my-10" />
 
-      {/* SYSTEM PULSE: 4 个 48px 副 KPI */}
+      {/* SYSTEM PULSE: 4 个 48px 副 KPI，各自一张仪表瓦片（不用卡片阴影，只用细边框
+          + 左上角的微渐变，让数字像刻在面板上）。 */}
       <section className="animate-editorial-fade-up" style={{ animationDelay: "60ms" }}>
         <p className="section-label mb-5">SYSTEM PULSE · 系统脉搏</p>
-        <div className="grid grid-cols-2 gap-8 lg:grid-cols-4">
-          {pulses.map((pulse) => (
-            <div key={pulse.label} className="space-y-3">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {pulses.map((pulse, index) => (
+            <div
+              key={pulse.label}
+              className="pulse-tile animate-editorial-fade-up space-y-3"
+              style={{ animationDelay: `${120 + index * 60}ms` }}
+            >
               <p className="section-label label-latin">{pulse.label}</p>
               <p
                 className={cn(
@@ -379,12 +321,18 @@ export function OverviewPage() {
         </div>
       </section>
 
-      {/* NEEDS ATTENTION: 纵向 editorial 列表 */}
+      {/* NEEDS ATTENTION: 纵向 editorial 列表。外沿一圈错误色 BorderBeam（9s 一圈，
+          1px）—— 只在确实有失败/死信任务时渲染，光带本身就是「有事发生」的信号。 */}
       {hasFailedTasks || failed > 0 ? (
-        <section
-          className="animate-editorial-fade-up rounded-r-xl border-l-[3px] border-error bg-error-soft/15 py-4 pl-5 pr-4"
+        <BorderBeam
+          color="var(--error)"
+          length={8}
+          thickness={1}
+          speed={9}
+          className="animate-editorial-fade-up rounded-2xl"
           style={{ animationDelay: "120ms" }}
         >
+          <section className="rounded-[inherit] border border-error/30 border-l-[3px] border-l-error bg-error-soft/15 py-4 pl-5 pr-4">
           <div className="mb-4 flex items-baseline justify-between">
             <p className="section-label text-error">NEEDS ATTENTION · 需关注</p>
             <AppLink
@@ -443,7 +391,8 @@ export function OverviewPage() {
               </li>
             ))}
           </ul>
-        </section>
+          </section>
+        </BorderBeam>
       ) : null}
 
       {/* 服务身份 */}
@@ -530,10 +479,10 @@ export function OverviewPage() {
 
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
         {[
-          { title: "任务状态", description: "实时快照", rows: TASK_STATUS_ORDER, counts: data.tasks, className: undefined as string | undefined },
-          { title: "数据分类", description: "合规审计", rows: CLASSIFICATION_ORDER, counts: data.by_classification, className: undefined },
-          { title: "记忆来源", description: "人工干预量", rows: SOURCE_TYPE_ORDER, counts: data.by_source_type, className: undefined },
-          { title: "记忆状态", description: "本地索引 · 长期趋势观察对象", rows: MEMORY_STATUS_ORDER, counts: data.memories, className: "sm:col-span-2 xl:col-span-3" },
+          { title: "任务状态", description: "实时快照", rows: TASK_STATUS_ORDER, counts: data.tasks, className: undefined as string | undefined, variant: "default" as const },
+          { title: "数据分类", description: "合规审计", rows: CLASSIFICATION_ORDER, counts: data.by_classification, className: undefined, variant: "default" as const },
+          { title: "记忆来源", description: "人工干预量", rows: SOURCE_TYPE_ORDER, counts: data.by_source_type, className: undefined, variant: "default" as const },
+          { title: "记忆状态", description: "本地索引 · 长期趋势观察对象", rows: MEMORY_STATUS_ORDER, counts: data.memories, className: "sm:col-span-2 xl:col-span-3", variant: "hero" as const },
         ].map(({ className, ...cfg }) => (
           /* col-span 必须挂在 grid item 上。旧实现把 className 传给 DistributionBars
              → 它落在内层 <Card> 上，而这个 wrapper 才是 grid item（实测

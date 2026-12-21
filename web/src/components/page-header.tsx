@@ -8,7 +8,9 @@
  * （实测 -1.8px）。若将来真有纯拉丁标题，负字距只加在那个标题上。
  */
 
+import { TextAnimate } from "@appica/ui-react/text-animate";
 import { cn } from "@/lib/utils";
+import { motionTokens } from "@/lib/motion-tokens";
 
 export function PageHeader({
   title,
@@ -24,8 +26,18 @@ export function PageHeader({
   return (
     <div className={cn("flex flex-wrap items-end justify-between gap-4 pb-6", className)}>
       <div className="min-w-0 space-y-2">
+        {/* 标题按字符逐个升起（appica TextAnimate）：h1 里保留 sr-only 完整标题，
+            视觉层 aria-hidden —— 读屏与复制粘贴拿到的仍是一整句。时长读
+            --duration-editorial，reduced-motion 下直接落终态。 */}
         <h1 className="text-3xl font-semibold text-foreground-intense sm:text-4xl">
-          {title}
+          <TextAnimate
+            effect="rise"
+            by="char"
+            duration={motionTokens().editorial}
+            stagger={0.45}
+          >
+            {title}
+          </TextAnimate>
         </h1>
         {description ? (
           <p className="max-w-2xl text-base text-foreground-muted leading-relaxed">
