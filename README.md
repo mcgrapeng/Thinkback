@@ -23,6 +23,8 @@
 filters before retrieval, an erase that tells you where the text still is, and one honest
 `degraded` flag.
 
+Two anchors define what that means. [OWASP's Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/) names the risks — LLM04 data and model poisoning, LLM08 vector and embedding weaknesses, whose mitigation reads "implement fine-grained access controls and permission-aware vector and embedding stores". [GateMem](https://github.com/rzhub/GateMem) supplies the measurement — `MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetting Failure Rate)`, the score for memory governance in multi-principal shared-memory agents, where its own leaderboard says no method yet achieves strong utility, robust access control *and* reliable active forgetting at once.
+
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
 ```
@@ -103,6 +105,16 @@ you spent three rounds getting right.
 Adding a memory store fixes the forgetting. It creates four new problems that a plain
 memory store does not answer — and those four are what Thinkback is built around.
 
+They are not invented problems. OWASP's LLM applications list names two of them outright:
+LLM04 covers data and model poisoning through embeddings, LLM08 covers vector and
+embedding weaknesses, with the risk that "in multi-tenant environments where multiple
+classes of users or applications share the same vector database, there is a risk of
+context leakage between users" and the mitigation "implement fine-grained access
+controls and permission-aware vector and embedding stores". GateMem turned the same
+concern into a score: its `MGS` multiplies utility by one minus the access-control
+violation rate by one minus the active-forgetting failure rate, so a memory system that
+leaks another user's fact does not lose points — it scores zero.
+
 <table>
 <tr>
 <th width="25%" align="left">Problem</th>
@@ -141,6 +153,13 @@ never dressed up as a complete one.</td>
 </table>
 
 ### The parts that are hard to find elsewhere
+
+Thinkback does not claim to top GateMem's leaderboard — it has not run the benchmark's
+LLM-judge scoring, and the strongest baseline there (long-context, which stuffs all
+history into the prompt) scores 49.0 MGS against Mem0's 18.0, with most of that gap in
+utility. What Thinkback does is make those three dimensions measurable in its own code:
+utility that can be attributed to a policy version, access control enforced in the
+retrieval query, and erasure that reports where the text still lives.
 
 | Capability | What makes it different |
 | --- | --- |
