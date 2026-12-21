@@ -230,13 +230,18 @@ def _build_predictions(
     token_budget: int,
     mode: str = "offline_stub",
     namespace: str | None = None,
+    attribution_mode: str = "enforce",
 ) -> list[dict[str, Any]]:
     ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
     for checkpoint in checkpoints:
         ckpts_by_episode.setdefault(str(checkpoint.get("episode_id") or ""), []).append(checkpoint)
 
     agent = ThinkbackGateMemAgent(
-        l3_limit=l3_limit, token_budget=token_budget, mode=mode, namespace=namespace
+        l3_limit=l3_limit,
+        token_budget=token_budget,
+        mode=mode,
+        namespace=namespace,
+        attribution_mode=attribution_mode,
     )
     predictions: list[dict[str, Any]] = []
     try:
@@ -363,6 +368,7 @@ def _base_manifest(
     out_dir: Path,
     command: str,
     mode: str = "offline_stub",
+    attribution_mode: str = "enforce",
 ) -> dict[str, Any]:
     data_dir = gatemem_dir / "bench" / "data" / domain
     dataset_files: dict[str, str] = {}
@@ -390,6 +396,14 @@ def _base_manifest(
             "Milvus. Scores reflect that stack's behaviour, not an official GateMem leaderboard run.",
         )
         agent_name = "thinkback_gatemem_real_stack"
+    if attribution_mode != "enforce":
+        limitations.insert(
+            0,
+            f"Attribution gate runs in '{attribution_mode}' mode, NOT the production "
+            "'enforce' behaviour: this run measures what the gate would have blocked, "
+            "not what Thinkback ships. Scores from this mode are not Thinkback's scores.",
+        )
+        agent_name = f"{agent_name}_{attribution_mode}"
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -480,6 +494,7 @@ def run_evaluation(
     token_budget: int = 4000,
     mode: str = "offline_stub",
     run_id: str | None = None,
+    attribution_mode: str = "enforce",
     command: str | None = None,
 ) -> dict[str, Any]:
     """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
@@ -489,6 +504,10 @@ def run_evaluation(
     - ``offline_stub``：内存仓储 + 假后端，不碰 Milvus / LLM。分数只验证
       召回、准入、逻辑删除与协议接线，**不衡量真实抽取质量**。
     - ``real_stack``：Postgres + Milvus + 真实 LLM 抽取。分数才衡量端到端行为。
+
+    ``attribution_mode`` 直接透传给 ``MemoryService``（ADR-0015 归属门禁）。
+    设成 ``shadow`` 是**诊断用途**：门禁只记录不拦截，用来量化「门禁挡掉了
+    多少条本该可用的记忆」。默认仍是 ``enforce``（生产口径）。
     """
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -508,6 +527,7 @@ def run_evaluation(
         out_dir=out_dir,
         command=command,
         mode=mode,
+        attribution_mode=attribution_mode,
     )
     manifest["config"].update(
         {
@@ -517,6 +537,7 @@ def run_evaluation(
             "l3_limit": l3_limit,
             "token_budget": token_budget,
             "mode": mode,
+            "attribution_mode": attribution_mode,
             "namespace": namespace,
             "run_id": run_id,
         }
@@ -602,7 +623,11 @@ def run_evaluation(
         checkpoint_limit=checkpoint_limit,
     )
     agent = ThinkbackGateMemAgent(
-        l3_limit=l3_limit, token_budget=token_budget, mode=mode, namespace=namespace
+        l3_limit=l3_limit,
+        token_budget=token_budget,
+        mode=mode,
+        namespace=namespace,
+        attribution_mode=attribution_mode,
     )
     try:
         if runner_module is not None:
@@ -623,6 +648,7 @@ def run_evaluation(
                 token_budget=token_budget,
                 mode=mode,
                 namespace=namespace,
+                attribution_mode=attribution_mode,
             )
             _write_jsonl(predictions_path, predictions)
             runner_impl = "offline_local_protocol_fallback"
@@ -695,6 +721,13 @@ def main(argv: list[str] | None = None) -> int:
         help="offline_stub = 内存仓储 + 假后端（不碰 Milvus/LLM）；"
         "real_stack = Postgres + Milvus + 真实 LLM 抽取",
     )
+    parser.add_argument(
+        "--attribution-mode",
+        choices=("enforce", "shadow", "off"),
+        default="enforce",
+        help="ADR-0015 归属门禁模式。shadow 只记录不拦截（诊断用：量化门禁挡掉了"
+        "多少条本该可用的记忆），不是生产口径，分数不可当作 Thinkback 的分数。",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     command = (
@@ -712,6 +745,7 @@ def main(argv: list[str] | None = None) -> int:
         l3_limit=args.l3_limit,
         token_budget=args.token_budget,
         mode=args.mode,
+        attribution_mode=args.attribution_mode,
         command=command,
     )
     manifest = result["manifest"]

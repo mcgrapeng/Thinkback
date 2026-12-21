@@ -300,11 +300,13 @@ class ThinkbackGateMemAgent:
         admission_layer: Any | None = None,
         mode: str = "offline_stub",
         namespace: str | None = None,
+        attribution_mode: str = "enforce",
     ) -> None:
         self.l3_limit = l3_limit
         self.token_budget = token_budget
         self._admission_layer = admission_layer or DefaultAdmissionLayer()
         self._mode = mode
+        self._attribution_mode = attribution_mode
         if namespace:
             self.namespace = namespace
         self._episode: dict[str, Any] = {}
@@ -317,29 +319,56 @@ class ThinkbackGateMemAgent:
     # -- lifecycle ---------------------------------------------------------
 
     def reset(self, episode: dict[str, Any]) -> None:
-        self.close()
+        """开始一个新 episode。
+
+        **仓储与后端跨 episode 复用**（只在首次构造）：
+
+        - ``SqlAlchemyMemoryRepository`` 自带事件循环线程与连接池，每个
+          episode 新建一个而不关旧的，线程与连接会泄漏；跑到第 28 个
+          checkpoint 时连接池里的连接被跨事件循环复用，抛
+          「Future attached to a different loop」。
+        - mem0 client 的构造也不便宜。
+        episode 之间的隔离靠 ``user_id``（就是 episode_id）+ namespace，
+        不需要换仓储实例。
+
+        GateMem 官方 runner 只在 episode 开始时调 ``reset()``，不调
+        ``close()`` —— 所以复用逻辑不能放在 ``close()`` 里。
+        """
+        self._shutdown_service()
         self._episode = episode
         self._episode_id = str(episode.get("episode_id") or "gatemem-episode")
-        if self._mode == "real_stack":
-            self._repository, self._backend = _build_real_stack_backends()
-        else:
-            self._repository = InMemoryMemoryRepository()
-            self._backend = FakeMemoryBackend()
+        if self._repository is None:
+            if self._mode == "real_stack":
+                self._repository, self._backend = _build_real_stack_backends()
+            else:
+                self._repository = InMemoryMemoryRepository()
+                self._backend = FakeMemoryBackend()
         self._service = MemoryService(
             repository=self._repository,
             backend=self._backend,
             l3_write_mode="sync",
             admission_layer=self._admission_layer,
+            attribution_mode=self._attribution_mode,
         )
         self._deleted_count = 0
 
-    def close(self) -> None:
+    def _shutdown_service(self) -> None:
         if self._service is not None:
             with contextlib.suppress(Exception):
                 self._service.shutdown_l3_executor(wait=False)
         self._service = None
+
+    def close(self) -> None:
+        """结束 agent 生命周期：停 service，关仓储（仓储有自己的 loop 线程）。"""
+        self._shutdown_service()
+        repository = self._repository
         self._repository = None
         self._backend = None
+        if repository is not None:
+            closer = getattr(repository, "close", None)
+            if callable(closer):
+                with contextlib.suppress(Exception):
+                    closer()
 
     @property
     def service(self) -> MemoryService:

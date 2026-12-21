@@ -247,9 +247,9 @@ Hindsight Cloud 按操作计价（Retain / Recall / Reflect / Mental Model 检�
 ## 7. 未核与开放问题
 
 1. **GateMem 的 leaderboard 上 Mem0 / A-MEM / ReMeM 的实际分数** —— 页面 JS 渲染，`grep` 零命中。**已核**：榜首是 Long-Context GPT-5.4（MGS 80.1，A=10.4%）。
-2. **Thinkback 跑 GateMem 的样子** —— 未做（基准已开放，可接入；需要先接它的 4 个 domain episode）。
+2. **Thinkback 跑 GateMem 的样子** —— **2026-12-22 已跑通**（官方 `bench.eval.runner`，真实栈：Postgres + Milvus + 真实 LLM 抽取；见 `docs/research/2026-12-22-gatemem-real-stack-evaluation.md`）。**但分数不可用**：归属门禁（ADR-0015）的英文策略把抽取出的事实几乎全挡在本地索引外（Milvus 45 条 → 索引 3 条 → 召回 0 条 L3），`compliance_utility_score = 0.0` 反映的是门禁误拒而非记忆质量。**门禁修法待决策**。
 3. **MGS 的 A（访问控制）项在 Thinkback 现在的实际值** —— 未测（因默认关，推测为 0）。
-4. **是否需要把 Thinkback 做成 GateMem 的一个 baseline** —— 这是最直接的「被看见」方式，但要先跑通评测。
+4. **是否需要把 Thinkback 做成 GateMem 的一个 baseline** —— 这是最直接的「被看见」方式，但要先跑通评测。**注**：接线已跑通，但门禁修好之前拿不到能上榜的分数。
 
 ---
 
