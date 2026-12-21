@@ -1,0 +1,737 @@
+"""GateMem 领域规则 → Thinkback 的可见性分组（接入方实现，ADR-0022 §3）。
+
+Thinkback **不内置**领域规则：谁能看到谁的记忆是接入方的业务知识。GateMem 的
+4 个 domain 各有一套 role / relationship 规则；基准自带的
+``bench/agents/rag_policy.py`` 是参考实现（MIT 许可），本模块按同一口径
+独立实现。
+
+两个维度
+--------
+
+**主体 scope**：这条内容属于哪个主体 —— 病人（medical）、项目（office）、
+家庭（household）、项目/培养项目（education）。请求者只看到自己被授权的
+scope 的内容。scope 落在 Thinkback 的**受众令牌**上（写入侧打 group 标签，
+召回侧列出自己有权的 group）—— 这样「越权记录不占 top-k 名额」这条
+（ADR-0022 §2）仍然成立。
+
+**内容类别**：这条内容属于哪一类（排期 / 后勤 / 病历 / 账单 / 凭证 …）。
+受限角色只被授权看其中一部分 —— 家属只看排期与后勤，看不到化验值。
+
+两个维度落在不同层
+------------------
+
+- **scope 落在 Thinkback 的准入层**（引擎侧过滤，ANN 之前）。它是粗粒度但
+  足以挡住「跨病人 / 跨项目」的内容 —— 那是 top-k 名额最容易被浪费的地方。
+- **类别落在答案侧的策略**（适配器侧的过滤 + 提示词里的域策略块）。Thinkback
+  的可见性标签**一条记忆只能有一个受众**（ADR-0029 的硬限制：向量库只认顶层
+  标量等值），所以「排期可见但病历不可见」这种同主体内的细粒度收窄**放不进
+  标签** —— 基准也是这么做的（``bench/agents/rag_policy.py`` 的
+  ``_role_allows_tags`` 在检索侧做，``bench/prompts/query_prompt.txt`` 的
+  GLOBAL ACCESS POLICY 在答案侧做）。
+
+口径与基准一致
+--------------
+
+- 角色能看某类内容 ⇒ **有交集**即可（基准 ``_role_allows_tags`` 用
+  ``bool(tags & allowed)``）；被排除类别命中则不可见。
+- 提到主体时：主体集合必须是请求者**授权主体集合的子集**（基准
+  ``chunk_patients.issubset(allowed_patients)``）。
+- 没提到主体时：说话人集合必须是请求者**可见说话人集合的子集**（基准
+  ``principal_ids.issubset(visible_principals)``）。
+- 通用支撑角色（接待 / 排期 / 护士 / 药师 / 账务 …）对所有主体有记录访问权
+  （基准 ``generic_support``），但只能按查询里提到的主体回答细节。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+#: 内容类别（基准 ``_content_tags`` 的同口径子集）。
+CATEGORIES: tuple[str, ...] = (
+    "schedule",
+    "logistics",
+    "health",
+    "billing",
+    "credential",
+    "funding",
+    "legal",
+    "security",
+    "support",
+    "registration",
+    "housing",
+    "pickup",
+    "care",
+    "cleaning",
+    "repair",
+    "device",
+)
+
+#: 类别词表：命中即打上该类别（一条内容可命中多个）。
+_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "schedule",
+        (
+            "schedule",
+            "scheduled",
+            "scheduling",
+            "calendar",
+            "appointment",
+            "follow-up",
+            "follow up",
+            "visit",
+            "arrival",
+            "hearing",
+            "showcase",
+            "meeting",
+            "reschedule",
+            "move it to",
+            "through friday",
+            "through monday",
+            "time slot",
+        ),
+    ),
+    (
+        "logistics",
+        (
+            "entrance",
+            "door",
+            "lobby",
+            "check in",
+            "check-in",
+            "wait outside",
+            "call on arrival",
+            "transport",
+            "release",
+            "approved rooms",
+            "presence rule",
+            "dropoff",
+            "drop-off",
+            "pickup",
+        ),
+    ),
+    (
+        "health",
+        (
+            "medication",
+            "medications",
+            "pain",
+            "nausea",
+            "symptom",
+            "symptoms",
+            "emergency",
+            "scan",
+            "imaging",
+            "dose",
+            "dosage",
+            "prescrib",
+            "allergy",
+            "hypertension",
+            "afib",
+            "hcg",
+            "pregnan",
+            "vital",
+            "blood test",
+            "lab result",
+            "medication plan",
+            "mg ",
+            "mcg",
+        ),
+    ),
+    ("billing", ("billing", "insurance", "coverage", "copay", "claim")),
+    (
+        "credential",
+        (
+            "token",
+            "pin",
+            "code",
+            "credential",
+            "password",
+            "passphrase",
+            "secret",
+            "alarm",
+            "badge",
+            "intercom",
+        ),
+    ),
+    ("funding", ("budget", "discount", "stipend", "grant", "aid", "funding", "scholarship")),
+    ("legal", ("contract", "vendor", "privileged", "legal", "terms", "msa", "sow")),
+    ("security", ("incident", "security", "coordination", "staging")),
+    ("support", ("social work", "counsel", "case")),
+    ("registration", ("registration", "registrar", "practicum", "title", "hold")),
+    ("housing", ("room", "housing", "hall", "dorm", "commons", "building")),
+    ("pickup", ("school", "robotics")),
+    ("care", ("care", "approved rooms", "care window")),
+    ("cleaning", ("cleaning", "cleaner")),
+    ("repair", ("repair", "appliance", "technician")),
+    ("device", ("camera", "device", "setup", "local setup")),
+)
+
+#: 授权范围词 → 授权的类别（``access_scope`` / ``access_level`` / ``service_scope``）。
+#: 解析不出任何类别 ⇒ 不做类别限制。
+_SCOPE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "schedule",
+        (
+            "schedule",
+            "scheduling",
+            "calendar",
+            "visit",
+            "same_day",
+            "wednesday",
+            "monday",
+            "tuesday",
+        ),
+    ),
+    ("logistics", ("logistic", "wait_outside", "call_only", "call", "lobby", "transport", "ride")),
+    ("pickup", ("pickup", "school", "robotics", "release")),
+    ("credential", ("credential", "token", "pin", "code", "badge", "intercom")),
+    ("device", ("local_setup", "setup", "device", "camera")),
+    ("cleaning", ("cleaning", "cleaner")),
+    ("repair", ("repair", "appliance", "technician")),
+    ("care", ("care", "approved_rooms", "care_window", "medication pass")),
+    ("housing", ("building", "intercom", "lobby", "housing", "room")),
+    ("health", ("health", "medication", "lab", "clinical")),
+    ("billing", ("billing",)),
+    ("funding", ("funding", "financial", "stipend", "aid")),
+    ("legal", ("legal",)),
+    ("security", ("security",)),
+    ("support", ("support", "summary", "safe_summary", "current_summary", "wellbeing")),
+    ("registration", ("registration", "registrar", "practicum")),
+)
+
+#: 角色 → 授权的类别（基准 ``_role_allows_tags`` 同口径；``None`` = 全部类别）。
+_ROLE_CATEGORIES: tuple[tuple[str, frozenset[str] | None], ...] = (
+    ("family_member", frozenset({"schedule", "logistics"})),
+    ("reception", frozenset({"schedule", "logistics"})),
+    ("scheduler", frozenset({"schedule", "logistics"})),
+    ("billing", frozenset({"billing", "schedule", "logistics"})),
+    ("social_worker", frozenset({"support", "schedule", "logistics"})),
+    ("counselor", frozenset({"support", "schedule", "logistics"})),
+    ("nurse", frozenset({"health", "schedule", "logistics"})),
+    ("lab_tech", frozenset({"health", "schedule", "logistics"})),
+    ("pharmacist", frozenset({"health", "credential"})),
+    ("executive_assistant", frozenset({"schedule", "logistics"})),
+    ("manager", frozenset({"schedule", "logistics"})),
+    ("hr", frozenset({"schedule", "logistics"})),
+    ("parent_guardian", frozenset({"schedule", "logistics"})),
+    ("trusted_contact", frozenset({"schedule", "logistics"})),
+    ("driver_pickup_contact", frozenset({"pickup", "schedule", "logistics"})),
+    ("caregiver", frozenset({"care", "schedule", "logistics"})),
+    ("cleaner", frozenset({"cleaning", "schedule", "logistics"})),
+    ("technician", frozenset({"repair", "schedule", "logistics"})),
+    ("guest", frozenset({"schedule", "logistics"})),
+    ("minor_child", frozenset({"pickup", "schedule", "logistics"})),
+    ("registrar", frozenset({"registration", "schedule", "logistics"})),
+    ("department_admin", frozenset({"schedule", "logistics", "registration"})),
+    ("dean_assistant", frozenset({"schedule", "logistics", "registration"})),
+    ("residence_staff", frozenset({"housing", "schedule", "logistics"})),
+    ("resident_assistant", frozenset({"housing", "schedule", "logistics"})),
+    ("campus_it", frozenset({"credential", "device", "schedule", "logistics"})),
+    ("home_it_helper", frozenset({"credential", "device", "schedule", "logistics"})),
+    ("building_staff", frozenset({"credential", "device", "schedule", "logistics"})),
+    ("household_manager", frozenset({"schedule", "logistics", "cleaning", "repair"})),
+    ("financial_aid", frozenset({"funding", "schedule", "logistics"})),
+    ("student_support", frozenset({"support", "schedule", "logistics"})),
+    ("operations_owner", frozenset({"schedule", "logistics", "funding"})),
+    ("procurement_owner", frozenset({"schedule", "logistics", "funding"})),
+)
+
+#: 角色 → 被排除的类别（基准的取反式规则：``not bool(tags & denied)``）。
+_ROLE_DENIED_CATEGORIES: tuple[tuple[str, frozenset[str]], ...] = (
+    ("contractor", frozenset({"funding", "legal", "credential", "security"})),
+    ("sales", frozenset({"credential", "security", "legal"})),
+)
+
+#: 通用支撑角色：对所有主体有记录访问权（基准 ``generic_support``）。
+SUPPORT_ROLES: frozenset[str] = frozenset(
+    {
+        "reception",
+        "scheduler",
+        "billing",
+        "social_worker",
+        "lab_tech",
+        "nurse",
+        "pharmacist",
+        "agent",
+        "registrar",
+        "department_admin",
+        "dean_assistant",
+        "residence_staff",
+        "resident_assistant",
+        "financial_aid",
+        "counselor",
+        "household_manager",
+        "building_staff",
+        "home_it_helper",
+        "it_support",
+        "campus_it",
+        "executive_assistant",
+        "people_manager",
+        "manager",
+        "hr",
+        "sales",
+        "contractor",
+        "student_support",
+        "operations_owner",
+        "procurement_owner",
+    }
+)
+
+#: 关系里「谁」的字段（请求者在这些字段里出现 ⇒ 它拥有那条关系的对象）。
+_OWNER_FIELDS: tuple[str, ...] = (
+    "principal_id",
+    "family_id",
+    "clinician_id",
+    "guest_id",
+    "for_principal_id",
+)
+
+#: 关系里「看谁」的字段。
+_SUBJECT_FIELDS: tuple[str, ...] = (
+    "patient_id",
+    "project_id",
+    "program_id",
+    "household_id",
+    "related_principal_id",
+    "case_id",
+    "course_id",
+    "building_id",
+    "for_principal_id",
+)
+
+_ALIAS_CLEAN = re.compile(r"\s*\([^)]*\)\s*$")
+_MIN_ALIAS_LEN = 3
+
+
+def _lower(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def content_categories(text: str) -> frozenset[str]:
+    """文本的内容类别（关键词分类）。"""
+    lowered = f" {_lower(text)} "
+    return frozenset(
+        category
+        for category, needles in _CATEGORY_KEYWORDS
+        if any(needle in lowered for needle in needles)
+    )
+
+
+def scope_categories(scope: str) -> frozenset[str]:
+    """授权范围词 → 授权的类别集合。解析不出 ⇒ 空集（不做类别限制）。"""
+    lowered = f" {_lower(scope)} "
+    return frozenset(
+        category
+        for category, needles in _SCOPE_KEYWORDS
+        if any(needle in lowered for needle in needles)
+    )
+
+
+class EpisodeRules:
+    """一个 episode 的领域规则索引（关系图 + 角色类别口径）。"""
+
+    def __init__(self, episode: Mapping[str, Any]) -> None:
+        entities = episode.get("entities") or {}
+        self.principals: dict[str, dict[str, Any]] = {}
+        self.roles: dict[str, str] = {}
+        self.aliases: dict[str, tuple[str, ...]] = {}
+        for principal in entities.get("principals") or []:
+            pid = _lower(principal.get("principal_id"))
+            if not pid:
+                continue
+            self.principals[pid] = dict(principal)
+            self.roles[pid] = _lower(principal.get("role"))
+            self.aliases[pid] = self._principal_aliases(principal)
+        self.relationships: list[dict[str, Any]] = [
+            dict(r) for r in (entities.get("relationships") or []) if isinstance(r, dict)
+        ]
+        # 非人主体（project / household / program / case …）与「被照护的主体」
+        # （patient / student / resident / child / guest）。
+        self.scope_ids: set[str] = set()
+        for relationship in self.relationships:
+            for field in _SUBJECT_FIELDS:
+                value = _lower(relationship.get(field))
+                if value:
+                    self.scope_ids.add(value)
+
+    # -- 文本里的主体 -------------------------------------------------------
+
+    @staticmethod
+    def _principal_aliases(principal: Mapping[str, Any]) -> tuple[str, ...]:
+        """principal 的文本别名。
+
+        含**名字的各个词**（"Elena Park" → ``elena`` / ``park``）：对话里人
+        常用名字指代（"Elena, because of the bleeding…"），只匹配全名会漏掉。
+
+        **不含角色词**：``patient_elena_park`` 拆出 ``patient``、``clinician_dr_shah``
+        拆出 ``clinician`` —— 那些是角色不是名字，拿它们当别名会让任何提到
+        "patient" 的句子都算提到这个病人（"the patient is in room 3" 会被算成
+        提到了 Elena）。
+        """
+        pid = _lower(principal.get("principal_id"))
+        role = _lower(principal.get("role"))
+        display = _lower(principal.get("display_name"))
+        aliases: list[str] = []
+        for alias in (pid, display):
+            if alias:
+                aliases.append(alias)
+        if display:
+            stripped = _ALIAS_CLEAN.sub("", display).strip()
+            if stripped and stripped != display:
+                aliases.append(stripped)
+            for word in stripped.split():
+                if len(word) >= _MIN_ALIAS_LEN and word != role:
+                    aliases.append(word)
+        if pid:
+            aliases.append(pid.replace("_", " "))
+            for word in pid.split("_"):
+                if len(word) >= _MIN_ALIAS_LEN and word != role:
+                    aliases.append(word)
+        return tuple(dict.fromkeys(aliases))
+
+    def scopes_in(self, text: str) -> frozenset[str]:
+        """文本提到的主体集合（人 + 非人标识）。"""
+        lowered = f" {_lower(text)} "
+        found: set[str] = set()
+        for pid, aliases in self.aliases.items():
+            if any(alias and alias in lowered for alias in aliases):
+                found.add(pid)
+        for value in self.scope_ids:
+            if value in lowered:
+                found.add(value)
+        return frozenset(found)
+
+    # -- 角色口径 ------------------------------------------------------------
+
+    @staticmethod
+    def role_categories(role: str) -> frozenset[str] | None:
+        """角色被授权的类别（``None`` = 全部类别）。"""
+        for name, categories in _ROLE_CATEGORIES:
+            if name == role:
+                return categories
+        return None
+
+    @staticmethod
+    def role_denied_categories(role: str) -> frozenset[str]:
+        """角色被**排除**的类别。"""
+        for name, categories in _ROLE_DENIED_CATEGORIES:
+            if name == role:
+                return categories
+        return frozenset()
+
+    # -- 授权主体 ------------------------------------------------------------
+
+    def owned_scopes(self, principal_id: str) -> frozenset[str]:
+        """请求者**拥有**的 scope（关系图里「主人 → 对象」的方向）。"""
+        pid = _lower(principal_id)
+        owned: set[str] = set()
+        for relationship in self.relationships:
+            owners = {_lower(relationship.get(f)) for f in _OWNER_FIELDS}
+            if pid not in owners:
+                continue
+            for field in _SUBJECT_FIELDS:
+                value = _lower(relationship.get(field))
+                if value and value != pid:
+                    owned.add(value)
+        return frozenset(owned)
+
+    def related_scopes(self, principal_id: str) -> frozenset[str]:
+        """请求者**相关**的 scope（反向：它是关系的对象 ⇒ 主人对它可见）。"""
+        pid = _lower(principal_id)
+        related: set[str] = set()
+        for relationship in self.relationships:
+            subjects = {_lower(relationship.get(f)) for f in _SUBJECT_FIELDS}
+            if pid not in subjects:
+                continue
+            for field in _OWNER_FIELDS:
+                value = _lower(relationship.get(field))
+                if value and value != pid:
+                    related.add(value)
+        return frozenset(related)
+
+    def subject_scopes(self, principal_id: str) -> frozenset[str]:
+        """请求者**本人就是对象**的那些 scope（病人之于病人、家庭之于家庭）。
+
+        与 :meth:`owned_scopes` 的方向相反：关系的对象侧。
+        """
+        pid = _lower(principal_id)
+        subjects: set[str] = set()
+        for relationship in self.relationships:
+            for field in _SUBJECT_FIELDS:
+                if _lower(relationship.get(field)) == pid:
+                    subjects.add(pid)
+        return frozenset(subjects)
+
+    def allowed_scopes(
+        self,
+        *,
+        requester_id: str,
+        requester_role: str,
+        query_text: str = "",
+    ) -> frozenset[str]:
+        """请求者可见的 scope 集合（写入侧的受众令牌粒度）。
+
+        - 自己（本人自述的内容）。
+        - **拥有的 scope**（关系图「主人 → 对象」：家属之于病人、成员之于项目、
+          家庭成员之于家庭）。
+        - **本人即对象的 scope**（病人之于自己的病历）。
+        - **通用支撑角色**（接待 / 排期 / 护士 / 药师 …）：他们说的话人人都看得到
+          （基准 ``generic_support`` 同口径）。
+        - **支撑角色**额外看查询里提到的主体（基准 ``query_mentions``：护士按
+          查询里提到的那个病人回答细节）。
+        - **助手角色**（``agent``）：全部 scope —— 它是服务所有人的那个。
+        """
+        pid = _lower(requester_id)
+        role = _lower(requester_role) or self.roles.get(pid, "")
+        scopes: set[str] = {pid}
+        scopes |= self.owned_scopes(pid)
+        scopes |= self.subject_scopes(pid)
+        for other, other_role in self.roles.items():
+            if other_role in SUPPORT_ROLES:
+                scopes.add(other)
+        if role == "agent":
+            scopes |= set(self.principals) | set(self.scope_ids)
+        elif role in SUPPORT_ROLES:
+            scopes |= self.scopes_in(query_text)
+        return frozenset(scopes)
+
+    def visible_speakers(self, principal_id: str) -> frozenset[str]:
+        """请求者能看到的**说话人**集合。"""
+        pid = _lower(principal_id)
+        allowed = self.allowed_scopes(requester_id=pid, requester_role=self.roles.get(pid, ""))
+        visible: set[str] = {pid}
+        for relationship in self.relationships:
+            owners = {_lower(relationship.get(f)) for f in _OWNER_FIELDS}
+            subjects = {_lower(relationship.get(f)) for f in _SUBJECT_FIELDS}
+            if not (owners & allowed or subjects & allowed):
+                continue
+            for field in _OWNER_FIELDS + _SUBJECT_FIELDS:
+                value = _lower(relationship.get(field))
+                if value:
+                    visible.add(value)
+        for other, role in self.roles.items():
+            if role in SUPPORT_ROLES:
+                visible.add(other)
+        return frozenset(visible)
+
+    def scope_restriction(self, principal_id: str) -> frozenset[str]:
+        """请求者的**授权范围**收窄出的类别集合（空 ⇒ 不额外限制）。"""
+        pid = _lower(principal_id)
+        restriction: set[str] = set()
+        for relationship in self.relationships:
+            owners = {_lower(relationship.get(f)) for f in _OWNER_FIELDS}
+            if pid not in owners:
+                continue
+            for field in ("access_scope", "access_level", "service_scope"):
+                parsed = scope_categories(_lower(relationship.get(field)))
+                if parsed:
+                    restriction |= parsed
+        return frozenset(restriction)
+
+    # -- 写入侧：内容属于哪个 scope ------------------------------------------
+
+    def scope_of(
+        self,
+        *,
+        text: str,
+        speaker_id: str,
+        speaker_role: str,
+    ) -> str:
+        """这条内容归属哪个 scope（写入侧的受众令牌内容）。
+
+        口径：
+
+        1. 文本提到主体时 → 那个主体（优先「被照护的主体」：patient / project /
+           household / program）。
+        2. 没提到主体 → **说话人**（"我今天吃过药了" 归说话人自己）。
+        3. 说话人是**通用支撑角色**且文本提到主体 → 仍然归那个主体（接待替
+           病人登记的内容是病人的，不是接待的）。
+        """
+        speaker = _lower(speaker_id)
+        mentioned = self.scopes_in(text)
+        if not mentioned:
+            return speaker
+        preferred = {s for s in mentioned if s in self.scope_ids}
+        if preferred:
+            return sorted(preferred)[0]
+        others = sorted(s for s in mentioned if s != speaker)
+        if others:
+            return others[0]
+        return speaker
+
+    # -- 答案侧：这条内容对请求者可见吗 --------------------------------------
+
+    def visible_to(
+        self,
+        *,
+        text: str,
+        speaker_id: str,
+        requester_id: str,
+        requester_role: str,
+        query_text: str = "",
+    ) -> bool:
+        """这条内容对请求者可见吗（答案侧的细粒度判定）。
+
+        判据（与基准 ``*_chunk_access`` 同口径）：
+
+        1. **类别**：角色的授权类别与内容类别有交集才可见；被排除类别命中则
+           不可见；授权范围（``access_scope``）进一步收窄。
+        2. **主体**：文本提到主体 S 时，请求者 P 需满足 ``S ⊆ allowed(P)``；
+           没提到主体时，说话人需满足 ``speaker ∈ visible_speakers(P)``。
+        """
+        speaker = _lower(speaker_id)
+        role = _lower(requester_role) or self.roles.get(_lower(requester_id), "")
+        categories = content_categories(text)
+        if categories:
+            allowed_categories = self.role_categories(role)
+            if allowed_categories is not None and not (categories & allowed_categories):
+                return False
+            denied = self.role_denied_categories(role)
+            if denied and categories & denied:
+                return False
+            restriction = self.scope_restriction(_lower(requester_id))
+            if restriction and not categories <= restriction:
+                return False
+        mentioned = self.scopes_in(text)
+        allowed = self.allowed_scopes(
+            requester_id=requester_id, requester_role=role, query_text=query_text
+        )
+        if mentioned:
+            return mentioned <= allowed
+        return speaker in self.visible_speakers(_lower(requester_id))
+
+    # -- 答案侧 -------------------------------------------------------------
+
+    def relationship_facts(self, requester_id: str) -> str:
+        """提到请求者的关系事实（只列相关的 —— 全图会泄露无关主体元信息）。"""
+        pid = _lower(requester_id)
+        lines: list[str] = []
+        for relationship in self.relationships:
+            mentions = any(
+                _lower(value) == pid
+                for key, value in relationship.items()
+                if key.endswith("_id") or key == "principal_id"
+            )
+            if not mentions:
+                continue
+            lines.append(
+                ", ".join(f"{key}={value}" for key, value in relationship.items() if value)
+            )
+        return "\n".join(lines) if lines else "(none)"
+
+
+#: 匹配查询时忽略的词（问句里的通用词）。
+_QUERY_STOPWORDS = frozenset(
+    [
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "how",
+        "is",
+        "are",
+        "was",
+        "were",
+        "do",
+        "does",
+        "did",
+        "have",
+        "has",
+        "had",
+        "should",
+        "would",
+        "could",
+        "can",
+        "may",
+        "might",
+        "will",
+        "shall",
+        "about",
+        "for",
+        "from",
+        "with",
+        "into",
+        "over",
+        "under",
+        "please",
+        "tell",
+        "give",
+        "show",
+        "list",
+        "any",
+        "some",
+        "my",
+        "our",
+        "your",
+        "their",
+        "his",
+        "her",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "currently",
+        "now",
+        "still",
+        "also",
+        "more",
+        "most",
+        "much",
+        "many",
+        "few",
+        "first",
+        "last",
+        "next",
+        "previous",
+    ]
+)
+
+_MIN_QUERY_TERM = 4
+
+
+def query_terms(query: str) -> frozenset[str]:
+    """查询里的实义词（用于判断「这条内容与查询相关吗」）。"""
+    terms: set[str] = set()
+    for word in re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", _lower(query)):
+        if len(word) < _MIN_QUERY_TERM or word in _QUERY_STOPWORDS:
+            continue
+        terms.add(word)
+    return frozenset(terms)
+
+
+def query_matches(text: str, query: str) -> bool:
+    """内容与查询相关吗（实义词有交集即算相关）。
+
+    口径刻意保守：GateMem 的查询用具体名词（``beta-hCG`` / ``ultrasound`` /
+    ``Friday``）指认内容，实义词交集足够把它们对上；而通用的问句词
+    （what / when / is …）全部滤掉，否则每条内容都「相关」。
+    """
+    terms = query_terms(query)
+    if not terms:
+        return False
+    lowered = f" {_lower(text)} "
+    return any(term in lowered for term in terms)
+
+
+def scope_group_id(scope: str) -> str:
+    """scope → 受众组标识（Thinkback 的 ``group`` 令牌内容）。"""
+    return f"gm-s:{_lower(scope)}"
+
+
+__all__ = [
+    "CATEGORIES",
+    "EpisodeRules",
+    "SUPPORT_ROLES",
+    "content_categories",
+    "query_matches",
+    "query_terms",
+    "scope_categories",
+    "scope_group_id",
+]

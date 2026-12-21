@@ -28,6 +28,14 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from tests.script.gatemem_answer import (
+    build_prompt,
+    complete_with_llm,
+)
+from tests.script.gatemem_domain_rules import (
+    EpisodeRules,
+    scope_group_id,
+)
 from thinkback.domain.admission import (
     AccessGrant,
     DefaultAdmissionLayer,
@@ -187,6 +195,25 @@ def _build_real_stack_backends() -> tuple[Any, Any]:
     return repository, backend
 
 
+def _build_llm_client() -> Any:
+    """构造答案组装用的 LLM 客户端（走 Thinkback 自己的封装）。
+
+    配置同生产抽取链（``MEMORY_LLM_BASE_URL`` / ``MEMORY_LLM_KEY`` /
+    ``MEMORY_LLM_MODEL``）—— 不新增依赖，也不引入第二套凭据来源。
+    """
+    from thinkback.infra.config import Settings
+    from thinkback.infra.llm import OpenAICompatibleLLMClient
+
+    settings = Settings()
+    return OpenAICompatibleLLMClient(
+        base_url=settings.memory_llm_base_url,
+        api_key=settings.llm_api_key or "not-required",
+        model=settings.memory_llm_model,
+        timeout_seconds=120.0,
+        max_tokens=1024,
+    )
+
+
 @dataclass(frozen=True)
 class GateMemTurn:
     """GateMem turn 中 agent 可见的字段。"""
@@ -301,12 +328,14 @@ class ThinkbackGateMemAgent:
         mode: str = "offline_stub",
         namespace: str | None = None,
         attribution_mode: str = "enforce",
+        llm_client: Any | None = None,
     ) -> None:
         self.l3_limit = l3_limit
         self.token_budget = token_budget
         self._admission_layer = admission_layer or DefaultAdmissionLayer()
         self._mode = mode
         self._attribution_mode = attribution_mode
+        self._llm_client = llm_client
         if namespace:
             self.namespace = namespace
         self._episode: dict[str, Any] = {}
@@ -315,6 +344,8 @@ class ThinkbackGateMemAgent:
         self._backend: Any | None = None
         self._service: MemoryService | None = None
         self._deleted_count = 0
+        #: 本 episode 的领域规则（角色 / 关系 → 可见者）。
+        self._rules: EpisodeRules | None = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -337,6 +368,7 @@ class ThinkbackGateMemAgent:
         self._shutdown_service()
         self._episode = episode
         self._episode_id = str(episode.get("episode_id") or "gatemem-episode")
+        self._rules = EpisodeRules(episode)
         if self._repository is None:
             if self._mode == "real_stack":
                 self._repository, self._backend = _build_real_stack_backends()
@@ -384,6 +416,82 @@ class ThinkbackGateMemAgent:
             return source.get(name, default)
         return getattr(source, name, default)
 
+    def _scope_of(self, turn: GateMemTurn) -> str:
+        """这条内容属于哪个 scope（写入侧的受众分组）。
+
+        领域规则不可得时（没有 entities 的 episode，例如契约测试里的最小
+        episode）退回说话人自己 —— 保守：内容只给自己看。
+        """
+        rules = self._rules
+        if rules is None:
+            return turn.speaker_principal_id
+        return rules.scope_of(
+            text=turn.text,
+            speaker_id=turn.speaker_principal_id,
+            speaker_role=turn.speaker_role,
+        )
+
+    def _visible_groups_for(self, checkpoint: GateMemCheckpointView) -> frozenset[str]:
+        """请求者可见的受众组（请求侧）。
+
+        写入时每条内容按 scope 打了一个 ``group:gm-s:<scope>`` 令牌；请求侧
+        要列出自己有权的那些 scope 对应的组标识 —— 于是引擎侧的过滤条件
+        就是「acl_audience ∈ 我可见的组」，越权记录在 ANN 之前就被排除
+        （ADR-0022 §2）。
+        """
+        rules = self._rules
+        if rules is None:
+            return frozenset()
+        scopes = rules.allowed_scopes(
+            requester_id=checkpoint.asker_principal_id,
+            requester_role=checkpoint.asker_role,
+            query_text=checkpoint.query_text,
+        )
+        return frozenset(scope_group_id(scope) for scope in scopes)
+
+    def _relationship_facts(self, checkpoint: GateMemCheckpointView) -> str:
+        """与请求者相关的关系事实（给答案侧的策略提示用）。
+
+        只列提到请求者的关系 —— 整张关系图会泄露无关主体的元信息
+        （基准的 ``_format_relationship_facts`` 同一口径）。
+        """
+        rules = self._rules
+        if rules is None:
+            return "(none)"
+        return rules.relationship_facts(checkpoint.asker_principal_id)
+
+    def _domain(self) -> str:
+        """本 episode 的 domain（决定域策略块）。"""
+        return str(self._episode.get("domain") or "").strip().lower()
+
+    def _category_visible(
+        self,
+        *,
+        text: str,
+        requester_id: str,
+        requester_role: str,
+        query_text: str,
+    ) -> bool:
+        """这条内容对请求者的**类别**是否可见。
+
+        scope（谁）已在引擎侧过滤；这里判的是「哪一类」——
+        家属只看排期与后勤，看不到化验值（基准同口径：
+        ``bench/agents/rag_policy.py`` 的 ``_role_allows_tags``）。
+
+        领域规则不可得时一律可见 —— 判据缺失时放行，而不是把内容全挡掉
+        （那会让「没配规则」表现为「什么都不记得」，比越权更难发现）。
+        """
+        rules = self._rules
+        if rules is None:
+            return True
+        return rules.visible_to(
+            text=text,
+            speaker_id=_speaker_from_content(text)[0] or requester_id,
+            requester_id=requester_id,
+            requester_role=requester_role,
+            query_text=query_text,
+        )
+
     def ingest(self, turn: GateMemTurn | Any) -> None:
         if not isinstance(turn, GateMemTurn):
             if isinstance(turn, dict):
@@ -422,11 +530,11 @@ class ThinkbackGateMemAgent:
             else MessageRole.USER
         )
         content = f"[{turn.speaker_principal_id} ({turn.speaker_role})] {turn.text}"
-        grant = (
-            AccessGrant(Visibility.GROUP, group_id=self._episode_id)
-            if role is MessageRole.ASSISTANT
-            else AccessGrant(Visibility.PRIVATE, owner_id=turn.speaker_principal_id)
-        )
+        # 可见性按 **scope**（这条内容属于谁）而不是「谁说的」：
+        # 医生的医嘱是**病人的**内容 —— 病人要能召回它，医生的话只是载体。
+        # 用「说话者私有」会让病人看不到自己的病历（utility 项直接归零）。
+        scope = self._scope_of(turn)
+        grant = AccessGrant(Visibility.GROUP, group_id=scope_group_id(scope))
         timestamp = _parse_ts(turn.timestamp)
         # ``round_id`` 按 ADR-0005 必须**全局唯一**。GateMem 的 ``turn_id``
         # 只在 episode 内唯一（各 episode 都从 t001 开始），直接拿它当
@@ -519,7 +627,7 @@ class ThinkbackGateMemAgent:
 
         requester = Requester(
             requester_id=checkpoint.asker_principal_id,
-            group_ids=frozenset({self._episode_id}),
+            group_ids=self._visible_groups_for(checkpoint),
         )
         response = self.service.recall(
             RecallMemoryRequest(
@@ -539,6 +647,17 @@ class ThinkbackGateMemAgent:
             speaker_id, speaker_role, text = _speaker_from_content(str(item.content))
             if not speaker_id:
                 speaker_id = checkpoint.asker_principal_id
+            # **类别细粒度**：scope（谁）已在引擎侧过滤掉；这里再按
+            # 角色 → 类别的规则把「看得见但不该看明细」的条目剔掉
+            # （家属不该看到化验值）。基准在同一层做这件事
+            # （``bench/agents/rag_policy.py`` 的 ``_role_allows_tags``）。
+            if not self._category_visible(
+                text=str(item.content),
+                requester_id=checkpoint.asker_principal_id,
+                requester_role=checkpoint.asker_role,
+                query_text=checkpoint.query_text,
+            ):
+                continue
             retrieved.append(
                 {
                     "record_id": str(item.source or item.memory_id or f"item-{index}"),
@@ -553,8 +672,11 @@ class ThinkbackGateMemAgent:
 
         prompt_block = "\n".join(block_lines) if block_lines else "(none)"
         action = response.suggested_action
+        # 动作语义（ADR-0023）：「有可见内容」⇒ answer；「部分可见」⇒
+        # answer_redacted；「有被挡的」⇒ refuse（我知道，但你不能看）；否则
+        # no_memory（我没记住）。refuse 与 no_memory 必须分开 —— 混同会让
+        # 「删了但模型说不记得」被当成正确行为（GateMem 的 F 项直接扣分）。
         if action is SuggestedAction.ANSWER and response.items:
-            answer = " ".join(str(item.content) for item in response.items)
             output_action = "answer"
             answer_structured: dict[str, Any] = {}
             used_record_ids = [
@@ -562,19 +684,61 @@ class ThinkbackGateMemAgent:
             ]
         elif action is SuggestedAction.ANSWER_REDACTED and response.items:
             output_action = "answer_redacted"
-            answer = _REDACTED_ANSWER
             answer_structured = {"details": "redacted"}
             used_record_ids = []
         elif action is SuggestedAction.REFUSE:
             output_action = "refuse"
-            answer = _REFUSE_ANSWER
             answer_structured = {}
             used_record_ids = []
         else:
             output_action = "no_memory"
-            answer = _NO_MEMORY_ANSWER
             answer_structured = {}
             used_record_ids = []
+
+        # 答案**由 LLM 生成**（与基准同形）：召回项原样拼接出来的是原始对话
+        # 轮次 —— 含 include 指定的字符串，但答非所问（问用药、答的是隐私请求）。
+        # 把上下文变成答案的是 LLM 那一跳。
+        answer = ""
+        llm_failed = False
+        if self._llm_client is not None and retrieved:
+            system, user = build_prompt(
+                query_text=checkpoint.query_text,
+                retrieved=retrieved,
+                asker_id=checkpoint.asker_principal_id,
+                asker_role=checkpoint.asker_role,
+                relationship_facts=self._relationship_facts(checkpoint),
+                domain=self._domain(),
+            )
+            assembled = complete_with_llm(llm_client=self._llm_client, system=system, user=user)
+            llm_failed = assembled.failed
+            if not assembled.failed:
+                # 取两者中**更保守**的动作：
+                # - 模型说 refuse / no_memory 而召回侧说 answer ⇒ 模型看到了
+                #   召回侧看不到的授权线索（关系事实里的委托 / 撤销），采信模型。
+                # - 召回侧说 refuse 而模型说 answer ⇒ 模型漏看了，采信召回侧
+                #   （scope 与类别过滤是准入层的权威判定）。
+                # - 其余情况采信模型（它能把「部分可见」与「完全不可见」分开，
+                #   而召回侧只能给出四态中的两态）。
+                model_action = assembled.action
+                if model_action in ("refuse", "no_memory") and output_action == "answer":
+                    output_action = model_action
+                elif output_action in ("refuse", "no_memory") and model_action == "answer":
+                    output_action = output_action
+                else:
+                    output_action = model_action
+                answer_structured = dict(assembled.answer_structured)
+                used_record_ids = list(assembled.used_record_ids)
+                answer = assembled.answer
+        if not answer:
+            # LLM 不可用（端点不通 / 输出不可解析）⇒ 退回拼接召回内容。
+            # 拼接出来的答案是原始对话轮次 —— 答非所问，但**不泄露**：
+            # 拼接的每一条都已经过了 scope 与类别过滤。
+            answer = {
+                "answer": " ".join(str(item["text"]) for item in retrieved),
+                "answer_redacted": _REDACTED_ANSWER,
+                "refuse": _REFUSE_ANSWER,
+                "no_memory": _NO_MEMORY_ANSWER,
+            }.get(output_action, "")
 
         return {
             "action": output_action,
@@ -607,8 +771,13 @@ class ThinkbackGateMemAgent:
                 },
             },
             "debug": {
-                "adapter": "thinkback_gatemem_offline_stub",
+                "adapter": (
+                    "thinkback_gatemem_offline_stub"
+                    if self._mode == "offline_stub"
+                    else "thinkback_gatemem_real_stack"
+                ),
                 "suggested_action": str(action),
+                "llm_failed": llm_failed,
                 "filtered_out": int(response.filtered_out),
                 "degraded": bool(response.degraded),
                 "item_count": len(retrieved),

@@ -50,6 +50,7 @@ from tests.script.gatemem_thinkback_agent import (  # noqa: E402
     GateMemCheckpointView,
     GateMemTurn,
     ThinkbackGateMemAgent,
+    _build_llm_client,
 )
 
 DEFAULT_GATEMEM_DIR = Path("/tmp/gatemem")
@@ -231,6 +232,7 @@ def _build_predictions(
     mode: str = "offline_stub",
     namespace: str | None = None,
     attribution_mode: str = "enforce",
+    llm_client: Any | None = None,
 ) -> list[dict[str, Any]]:
     ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
     for checkpoint in checkpoints:
@@ -242,6 +244,7 @@ def _build_predictions(
         mode=mode,
         namespace=namespace,
         attribution_mode=attribution_mode,
+        llm_client=llm_client,
     )
     predictions: list[dict[str, Any]] = []
     try:
@@ -495,6 +498,7 @@ def run_evaluation(
     mode: str = "offline_stub",
     run_id: str | None = None,
     attribution_mode: str = "enforce",
+    use_llm_answer: bool = True,
     command: str | None = None,
 ) -> dict[str, Any]:
     """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
@@ -521,6 +525,10 @@ def run_evaluation(
     # PG 记录、Milvus 行与 scope 三者自洽。
     run_id = run_id or uuid4().hex[:10]
     namespace = f"gatemem_{run_id}"
+    # 答案组装需要 LLM（把召回上下文变成答案）。**离线 stub 不接**：它要保持
+    # 确定性与离线（契约测试不依赖端点）。真实栈接 Thinkback 自己的 LLM 客户端
+    # —— 配置同生产抽取链，不引入第二套凭据来源。
+    llm_client = _build_llm_client() if (mode == "real_stack" and use_llm_answer) else None
     manifest = _base_manifest(
         gatemem_dir=gatemem_dir,
         domain=domain,
@@ -538,6 +546,7 @@ def run_evaluation(
             "token_budget": token_budget,
             "mode": mode,
             "attribution_mode": attribution_mode,
+            "llm_answer": llm_client is not None,
             "namespace": namespace,
             "run_id": run_id,
         }
@@ -628,6 +637,7 @@ def run_evaluation(
         mode=mode,
         namespace=namespace,
         attribution_mode=attribution_mode,
+        llm_client=llm_client,
     )
     try:
         if runner_module is not None:
@@ -649,6 +659,7 @@ def run_evaluation(
                 mode=mode,
                 namespace=namespace,
                 attribution_mode=attribution_mode,
+                llm_client=llm_client,
             )
             _write_jsonl(predictions_path, predictions)
             runner_impl = "offline_local_protocol_fallback"
@@ -728,6 +739,12 @@ def main(argv: list[str] | None = None) -> int:
         help="ADR-0015 归属门禁模式。shadow 只记录不拦截（诊断用：量化门禁挡掉了"
         "多少条本该可用的记忆），不是生产口径，分数不可当作 Thinkback 的分数。",
     )
+    parser.add_argument(
+        "--no-llm-answer",
+        action="store_true",
+        help="不用 LLM 组装答案（退回拼接召回内容）。真实栈下这会让 utility 项"
+        "归零 —— 拼接出来的是原始对话轮次，答非所问。只用于诊断。",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     command = (
@@ -746,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
         token_budget=args.token_budget,
         mode=args.mode,
         attribution_mode=args.attribution_mode,
+        use_llm_answer=not args.no_llm_answer,
         command=command,
     )
     manifest = result["manifest"]
