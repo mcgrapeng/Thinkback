@@ -38,13 +38,32 @@ import {
 import { formatUptime, Mini, Row, truncateMiddle } from "@/components/overview-parts";
 import { deltaTone, deltaToneClass, type DeltaPolarity } from "@/lib/delta-tone";
 import { OverviewHero } from "@/components/overview-hero";
+import { QueueMeter } from "@/components/queue-meter";
 import { BorderBeam } from "@appica/ui-react/border-beam";
 import { useDocumentTitle } from "@/lib/document-title";
 
 type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
 
-
-
+/** System Pulse 的一格仪表。
+ *
+ * meter 是可选的量表：只有「水位」类指标（队列占用）才有刻度，
+ * 其余指标（任务数、运行时长）加量表只是噪声。
+ */
+type PulseTile = {
+  label: string;
+  value: string;
+  suffix: string;
+  tone: "error" | "neutral";
+  delta: number | undefined;
+  polarity: DeltaPolarity;
+  trend: number[] | undefined;
+  meter?: {
+    /** 占用百分比（0–100）。 */
+    pct: number;
+    /** 警戒档：ok 正常 / warning 逼近上限 / error 即将溢出。 */
+    level: "ok" | "warning" | "error";
+  };
+};
 
 const REFETCH_SECONDS = 30;
 
@@ -135,7 +154,7 @@ export function OverviewPage() {
   // needs attention / all clear / % used / stable —— 实测页面上 30 处纯英文片段。
   // label 仍保留英文（RUNNING / FAILED / UPTIME 走 label-latin，是既定设计）：
   // 标签是字段名，旁白是数据。
-  const pulses = [
+  const pulses: PulseTile[] = [
     {
       label: "RUNNING",
       value: String(data.tasks.running ?? 0),
@@ -165,6 +184,12 @@ export function OverviewPage() {
       delta: undefined,
       polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.l3_queue_24h ?? [],
+      // 队列水位带一根量表：光看「47/1000」这个分数，读者不知道水位线在哪。
+      // 80% 以上转 warning 色（逼近上限），95% 以上转 error（要溢出了）。
+      meter: {
+        pct: queuePct,
+        level: queuePct >= 95 ? ("error" as const) : queuePct >= 80 ? ("warning" as const) : ("ok" as const),
+      },
     },
     {
       label: "UPTIME",
@@ -283,6 +308,9 @@ export function OverviewPage() {
               >
                 {pulse.value}
               </p>
+              {pulse.meter ? (
+                <QueueMeter pct={pulse.meter.pct} level={pulse.meter.level} />
+              ) : null}
               {pulse.trend && pulse.trend.length > 1 ? (
                 <Sparkline
                   data={pulse.trend}

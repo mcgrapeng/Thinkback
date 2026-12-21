@@ -220,3 +220,105 @@ describe("F5 分布条中性色对轨道 ≥3:1", () => {
     }
   });
 });
+
+/**
+ * F6 分类色与状态色分离（2026-12-21）。
+ *
+ * 旧实现把两个维度混在同一套颜色里：
+ *   - 记忆状态「有效」用 success（绿），分类维度「普通」也用 success（绿）
+ *     → 同一页两个语义无关的维度共用一个颜色，读者无法从颜色反推含义。
+ *   - 记忆状态 4 段里已取代 / 已删除 / 已抑制 三段全是 neutral
+ *     → 条形图里三段完全无法区分，「有效」反而是唯一有颜色的那段。
+ *
+ * 修法：引入独立的一套分类色 --cat-1..6，与状态色物理隔离；
+ * 状态色只留给真正的状态维度（任务状态、告警徽章）。
+ *
+ * 断言的是**对比度**与**语义隔离**，不是具体类名 ——
+ * 以后换配色不该被这条测试拦住，但如果又把状态色用回分类维度，它必须响。
+ */
+describe("F6 分类色与状态色分离", () => {
+  const BARS = code("src/components/distribution-bars.tsx");
+
+  /** 从源码里取出某个维度用到的条形色类名。 */
+  function barsOf(constantName: string): string[] {
+    const block = BARS.match(
+      new RegExp(`export const ${constantName} = \\[([\\s\\S]*?)\\n\\] as const;`),
+    )?.[1];
+    expect(block, `找不到 ${constantName}`).toBeTruthy();
+    return [...block!.matchAll(/bar:\s*"(bg-[\w-]+)"/g)].map((m) => m[1]!);
+  }
+
+  const CATEGORICAL_DIMENSIONS = [
+    "MEMORY_STATUS_ORDER",
+    "CLASSIFICATION_ORDER",
+    "SOURCE_TYPE_ORDER",
+  ] as const;
+
+  for (const name of CATEGORICAL_DIMENSIONS) {
+    it(`${name} 不用状态色（状态色只留给状态维度）`, () => {
+      const bars = barsOf(name);
+      expect(bars.length, `${name} 没有读到条形色`).toBeGreaterThan(1);
+      for (const bar of bars) {
+        expect(bar, `${name} 的 ${bar} 是状态色`).not.toMatch(
+          /^bg-(success|error|warning|info|neutral|violet)$/,
+        );
+      }
+    });
+  }
+
+  it("同一维度内没有两段同色（否则条形图里分不开）", () => {
+    for (const name of CATEGORICAL_DIMENSIONS) {
+      const bars = barsOf(name);
+      expect(new Set(bars).size, `${name} 有重复色`).toBe(bars.length);
+    }
+  });
+
+  it("记忆状态四段四色（旧实现是 1×success + 3×neutral）", () => {
+    const bars = barsOf("MEMORY_STATUS_ORDER");
+    expect(bars.length).toBe(4);
+    expect(new Set(bars).size).toBe(4);
+  });
+
+  it("任务状态仍用状态色（状态维度不改）", () => {
+    const bars = barsOf("TASK_STATUS_ORDER");
+    expect(bars).toContain("bg-error"); // 失败
+    expect(bars).toContain("bg-info"); // 运行中
+    expect(bars).toContain("bg-success"); // 已完成
+  });
+
+  it("分类色 token 存在且亮暗两套都定义了 6 档", () => {
+    for (const scope of [":root", ".dark"] as const) {
+      for (let i = 1; i <= 6; i++) {
+        expect(tokenValue(`--cat-${i}`, scope), `${scope} 缺 --cat-${i}`).not.toBe("");
+      }
+    }
+  });
+
+  it("分类色对卡面与轨道 ≥3:1（WCAG 1.4.11 非文字对比）", () => {
+    for (const scope of [":root", ".dark"] as const) {
+      const card = tokenValue("--card", scope);
+      const track = tokenValue("--background-strong", scope);
+      for (let i = 1; i <= 6; i++) {
+        const color = tokenValue(`--cat-${i}`, scope);
+        expect(contrast(color, card), `${scope} --cat-${i} 对卡面`).toBeGreaterThanOrEqual(3);
+        expect(contrast(color, track), `${scope} --cat-${i} 对轨道`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("分类色在亮暗两套里权重顺序一致（主题切换后分类不变）", () => {
+    // 不变量是「对各自背景的对比度排序」，不是绝对亮度 ——
+    // 亮色卡面是白（高亮度）、暗色卡面近黑（低亮度），
+    // 同一颜色在两种背景上的绝对亮度排序天然不同，比亮度没有意义。
+    // 真正要保证的是：cat-1 在亮色是最轻的一档，在暗色也得是最轻的一档，
+    // 否则主题一切换，读者会以为「普通」变成了「敏感」。
+    const rank = (scope: ":root" | ".dark") => {
+      const card = tokenValue("--card", scope);
+      return [1, 2, 3, 4, 5, 6]
+        .map((i) => ({ i, c: contrast(tokenValue(`--cat-${i}`, scope), card) }))
+        .sort((a, b) => a.c - b.c)
+        .map((x) => x.i);
+    };
+    expect(rank(".dark")).toEqual(rank(":root"));
+  });
+});

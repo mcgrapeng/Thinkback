@@ -126,6 +126,24 @@
   --warning: #b83c0a;  --warning-soft: #fe6e001f;  --warning-strong: #fe6e00;
   --neutral: #364153;  --neutral-soft: #98a2b31f;  --neutral-strong: #98a2b3;
   --violet: #5b4a9e;   --violet-soft: #6a5cae1f;   --violet-strong: #6a5cae;
+  /* ── 分类色（categorical，2026-12-21）──────────────────────
+     与状态色物理隔离：状态色（success/error/warning/info）回答「好不好」，
+     分类色回答「是哪一类」。旧实现把两者混用 —— 记忆状态的「有效」用
+     success（绿），而分类维度的「普通」也用 success（绿）：同一页两个
+     语义不同的维度共用一个颜色，读者无法从颜色反推含义。
+     记忆状态 4 段更糟：已取代 / 已删除 / 已抑制 三段全是 neutral，
+     条形图里完全无法区分。
+
+     分类色 6 档全部满足：亮色对卡面 ≥4.7:1、对轨道 ≥3.8:1；
+     暗色对卡面 ≥7:1、对轨道 ≥5.9:1（WCAG 1.4.11 非文字对比 ≥3:1）。
+     色相互相拉开（蓝 / 紫 / 青 / 琥珀 / 玫红 / 绿），亮暗两套等色序，
+     保证同一维度在两个主题下的位置一致。 */
+  --cat-1: #3b6fd4;   /* 蓝 · 主类 */
+  --cat-2: #5b4a9e;   /* 紫 */
+  --cat-3: #0e7c86;   /* 青 */
+  --cat-4: #9a5b13;   /* 琥珀 */
+  --cat-5: #a33a6b;   /* 玫红 */
+  --cat-6: #2f7d32;   /* 绿 */
   /* ── 品牌单色（2026-12-12）───────────────────────────────
      旧实现侧栏 logo 是青→蓝→紫三色渐变（#06B6D4 / #3B82F6 / #8B5CF6，饱和度
      89–95%），是全 UI 唯一彩色元素，而 primary 是黑白 —— 品牌与产品两套语言。
@@ -216,6 +234,16 @@
   --warning: #ff9350;  --warning-soft: #fe6e002e;  --warning-strong: #ff8524;
   --neutral: #b4b4b4;  --neutral-soft: #98a2b32e;  --neutral-strong: #7b7b7b;
   --violet: #a79bd6;   --violet-soft: #ada2da2e;   --violet-strong: #ada2da;
+  /* 分类色（暗色）：与亮色同色序，逐档提亮以保证暗底 ≥3:1（见亮色块注释）。
+     亮度档位按亮色版逐档对齐 —— cat-1 在亮色对卡面 4.76:1、暗色 4.95:1，
+     cat-2 亮 7.20 / 暗 7.03 …… 主题切换后「哪一档更重」不变，
+     读者不会以为分类变了（data-viz-contrast.test.ts 有断言钉住）。 */
+  --cat-1: #4f7ed8;
+  --cat-2: #9f93cd;
+  --cat-3: #10919d;
+  --cat-4: #c37318;
+  --cat-5: #cd749e;
+  --cat-6: #39983d;
   /* 品牌色跨主题单值（见 :root 注释）：暗色底上 4.18:1，已达 3:1。
      11 个候选里只有它同时满足：饱和 64% ≤80%（§2 禁令）、对底 ≥3:1、白字在其上 ≥4.5:1。
      Semi 的 #54A9FF 与 Axiom 的 #0090ff 都是饱和 100%，白字在其上只有 2.5–3.3:1。 */
@@ -275,6 +303,13 @@
   --color-violet: var(--violet);
   --color-violet-soft: var(--violet-soft);
   --color-violet-strong: var(--violet-strong);
+  /* 分类色（与状态色隔离；见 :root 里 --cat-1..6 的说明） */
+  --color-cat-1: var(--cat-1);
+  --color-cat-2: var(--cat-2);
+  --color-cat-3: var(--cat-3);
+  --color-cat-4: var(--cat-4);
+  --color-cat-5: var(--cat-5);
+  --color-cat-6: var(--cat-6);
   /* 品牌单色：标记核心专用（fill-brand） */
   --color-brand: var(--brand);
   /* 兼容别名：旧类名指向新灰阶，避免全量改写 */

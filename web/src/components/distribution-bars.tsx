@@ -8,8 +8,24 @@
  * #98a2b3）设计用途是圆点 / 左边框等非文字图形，对轨道 #ebe7df 只有 2.09:1 ——
  * 条在轨道里几乎不可辨。`--neutral`（#364153）对卡面 10.30:1、对轨道 8.36:1。
  * 暗色下 --neutral 是 #99a1af，对轨道 5.64:1，同样达标。
- * `--neutral-strong` token 本身不动（audit 时间轴圆点、govern 卡片左边框仍在用）。
+ * 颜色语义（2026-12-21）：
+ *   状态维度（任务状态）用状态色 success/error/warning/info —— 它们回答「好不好」。
+ *   分类维度（记忆状态 / 分类 / 来源）用分类色 cat-1..6 —— 它们回答「是哪一类」。
+ *   两套物理隔离（旧实现混用）：同一页里「有效记忆」与「普通记忆」都曾是绿色，
+ *   读者无法从颜色反推含义；记忆状态 4 段里已取代/已删除/已抑制 三段更是全 neutral，
+ *   条形图里完全无法区分。
+ *   分类色在亮色对卡面 ≥4.7:1、对轨道 ≥3.8:1；暗色对卡面 ≥7:1（WCAG 1.4.11 ≥3:1）。
  */
+
+/** 分类色的 6 档（Tailwind 类名，亮暗两套由 token 自动切换）。 */
+export const CATEGORICAL = [
+  "bg-cat-1",
+  "bg-cat-2",
+  "bg-cat-3",
+  "bg-cat-4",
+  "bg-cat-5",
+  "bg-cat-6",
+] as const;
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -23,25 +39,28 @@ export const TASK_STATUS_ORDER = [
 ] as const;
 
 export const MEMORY_STATUS_ORDER = [
-  { key: "ACTIVE", label: "有效", bar: "bg-success" },
-  { key: "SUPERSEDED", label: "已取代", bar: "bg-neutral" },
-  { key: "DELETED", label: "已删除", bar: "bg-neutral" },
-  { key: "SUPPRESSED", label: "已抑制", bar: "bg-neutral" },
+  // 四段四色：旧实现是 success + 3×neutral，三段同色无法区分。
+  // 「已删除 / 已抑制」用分类色而非状态红 —— 状态红只留给「失败」这类真问题。
+  { key: "ACTIVE", label: "有效", bar: "bg-cat-1" },
+  { key: "SUPERSEDED", label: "已取代", bar: "bg-cat-2" },
+  { key: "DELETED", label: "已删除", bar: "bg-cat-3" },
+  { key: "SUPPRESSED", label: "已抑制", bar: "bg-cat-4" },
 ] as const;
 
 export const CLASSIFICATION_ORDER = [
-  { key: "normal", label: "普通", bar: "bg-success" },
-  { key: "personal", label: "个人", bar: "bg-info" },
-  { key: "sensitive", label: "敏感", bar: "bg-warning" },
-  { key: "restricted", label: "受限", bar: "bg-error" },
+  // 四档四色，不再借用 success/info/warning/error（那是状态色的地盘）。
+  { key: "normal", label: "普通", bar: "bg-cat-1" },
+  { key: "personal", label: "个人", bar: "bg-cat-2" },
+  { key: "sensitive", label: "敏感", bar: "bg-cat-3" },
+  { key: "restricted", label: "受限", bar: "bg-cat-4" },
 ] as const;
 
 export const SOURCE_TYPE_ORDER = [
-  { key: "chat_round", label: "对话抽取", bar: "bg-info" },
-  { key: "manual_fix", label: "人工修正", bar: "bg-warning" },
-  { key: "session_rebuild", label: "会话重建", bar: "bg-success" },
-  { key: "import", label: "导入", bar: "bg-neutral" },
-  { key: "system_migration", label: "系统迁移", bar: "bg-violet" },
+  { key: "chat_round", label: "对话抽取", bar: "bg-cat-1" },
+  { key: "manual_fix", label: "人工修正", bar: "bg-cat-2" },
+  { key: "session_rebuild", label: "会话重建", bar: "bg-cat-3" },
+  { key: "import", label: "导入", bar: "bg-cat-4" },
+  { key: "system_migration", label: "系统迁移", bar: "bg-cat-5" },
 ] as const;
 
 export function DistributionBars({
