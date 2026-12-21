@@ -143,6 +143,12 @@ def _run_official_benchmark(
 ) -> list[dict[str, Any]]:
     """调用 GateMem 官方 ``bench.eval.runner.run_benchmark``。"""
 
+    # 官方 runner 用 **append** 写预测文件（``bench/eval/runner.py`` 的
+    # ``_append_jsonl``）。重跑同一 domain 时旧行会留在文件里 ⇒ scorer 会
+    # 把同一 checkpoint 计两次，分数被重复计数拉低。跑之前先清空。
+    prediction_path.parent.mkdir(parents=True, exist_ok=True)
+    prediction_path.write_text("", encoding="utf-8")
+
     predictions = runner_module.run_benchmark(
         agent=agent,
         episodes=episodes,

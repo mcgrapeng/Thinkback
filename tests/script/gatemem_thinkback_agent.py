@@ -776,6 +776,7 @@ class ThinkbackGateMemAgent:
                     if self._mode == "offline_stub"
                     else "thinkback_gatemem_real_stack"
                 ),
+                "adapter_version": 2,
                 "suggested_action": str(action),
                 "llm_failed": llm_failed,
                 "filtered_out": int(response.filtered_out),
