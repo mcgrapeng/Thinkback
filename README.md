@@ -620,6 +620,15 @@ Mem0 is the L3 engine, not a complete service. Thinkback adds the L1 / L2 layers
 
 The trust boundary is the network boundary. The service assumes callers sit on a controlled internal network (Kubernetes NetworkPolicy default-deny, no public exposure). The admin plane can delete every memory of any user, so the network boundary has to hold it. When you need per-identity isolation inside that network, turn on `MEMORY_ADMISSION_ENABLED` and pass `requester` — that is a different question from authenticating the caller.
 
+**That assumption breaks in the plugin shape.** If a caller you do not control can reach the service — someone else's assistant, a partner integration — the network boundary no longer holds: every caller can read and write any `user_id`, because `user_id` in the request body is caller-supplied and unverified. `namespace` does not stop this; it is a caller-supplied label, not a security boundary.
+
+| Shape | Test | Requirement |
+| --- | --- | --- |
+| Internal (self-hosted) | Every caller that can reach the service is one you control | `TRUSTED_USER_HEADER` may stay empty — the network boundary is the trust boundary |
+| Plugin (other people's assistants connect) | A caller you do not control can reach the service | `TRUSTED_USER_HEADER` **must** be set, plus both ADR-0030 requester headers |
+
+The test is not "am I on an internal network" but "can a caller I do not control reach the service". See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deployment-shapes-internal-vs-plugin) and [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md).
+
 </details>
 
 <details>

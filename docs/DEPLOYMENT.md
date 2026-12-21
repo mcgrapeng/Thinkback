@@ -191,6 +191,38 @@ Both succeeding means the CNI is not enforcing NetworkPolicy (or the label was n
 applied). Note that kubelet's own probes are exempt by design, so the deployment stays
 healthy even when the policy denies everything else.
 
+### Deployment shapes: internal vs plugin
+
+The network boundary only holds if every caller that can reach the service is one you
+control. That is true for an internal deployment and false for a plugin deployment, so
+the two shapes need different configuration. See
+[ADR-0031](adr/0031-trusted-identity-default-policy.md).
+
+| Shape | Test | Requirement |
+| --- | --- | --- |
+| Internal (self-hosted) | Every caller that can reach the service is inside your trust boundary | `TRUSTED_USER_HEADER` may stay empty — the network boundary is the trust boundary |
+| Plugin (other people's assistants connect) | A caller you do not control can reach the service | `TRUSTED_USER_HEADER` **must** be set, plus both ADR-0030 requester headers |
+
+**What happens if you skip it in the plugin shape:** every caller can read and write
+any `user_id`. The `user_id` in the request body is caller-supplied and unverified,
+so one assistant can read another user's memories, or write memories attributed to
+someone else. `namespace` does not stop this — it is a caller-supplied label, not a
+security boundary.
+
+The test is not "am I on an internal network". It is "can a caller I do not control
+reach the service".
+
+```bash
+# Plugin shape: an authenticating gateway injects the identity header.
+TRUSTED_USER_HEADER=X-User-Id
+# The gateway must strip any client-supplied copy of this header first.
+```
+
+With this set, every `/v2/memory/*` request must carry the header and its value must
+match the `user_id` in the body — a missing or mismatched header is rejected with
+`403`, never silently rewritten. Health probes and the network-protected admin plane
+are exempt. See [docs/API.md](API.md) for the requester and group headers.
+
 ## Configuration
 
 See [README](../README.md#configuration). Key environment variables:

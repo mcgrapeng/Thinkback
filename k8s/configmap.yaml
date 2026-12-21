@@ -79,6 +79,8 @@ data:
   MEMORY_TYPE_PROFILE_DIR: "/etc/thinkback/profiles,/app/profiles"
   # 受信调用方身份头（D1）：前面的网关注入时才填（例 X-User-Id），空 = 不启用。
   # 启用后 /v2/memory/* 的 user_id 必须与该头一致（docs/API.md 信任模型）。
+  # ⚠️ 插件形态（你控制不了的调用方能连上本服务）必须填，否则任何调用方都能
+  # 读写任意 user_id —— 判据与形态分档见 docs/DEPLOYMENT.md 与 ADR-0031。
   TRUSTED_USER_HEADER: ""
   # 召回请求者与组的受信来源（ADR-0030）：两项必须成对配置，空 = 不启用。
   # 网关必须剥离客户端同名头再注入；组用逗号分隔，空组显式写空字符串。

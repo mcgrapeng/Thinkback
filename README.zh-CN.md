@@ -566,6 +566,15 @@ Mem0 是 L3 引擎，不是完整服务。Thinkback 补上 L1 / L2 两层、双�
 
 信任边界是网络边界。服务假定调用方位于受控内网（K8s NetworkPolicy 默认拒绝 + 不对公网暴露）。管理面能删任意用户的全部记忆，所以必须由网络边界兜住。需要在内网里做「按身份隔离」时，打开 `MEMORY_ADMISSION_ENABLED` 并传 `requester` —— 那是授权，不是认证；**`requester` 与 `group_ids` 默认是调用方自报的**，可由 `TRUSTED_REQUESTER_HEADER` / `TRUSTED_GROUPS_HEADER` 绑定到上游认证网关注入的身份。网关必须剥离客户端同名头。
 
+**插件形态下这个前提不成立。** 如果你控制不了的调用方能连上服务（别人的助手、合作方集成），网络边界就兜不住了：任何调用方都能读写任意 `user_id`，因为请求体里的 `user_id` 是调用方自报且未核验的。`namespace` 挡不住这个 —— 它是调用方自报的标签，不是安全边界。
+
+| 形态 | 判据 | 要求 |
+| --- | --- | --- |
+| 内网自托管 | 能连上服务的调用方都是你控制的 | `TRUSTED_USER_HEADER` 可以留空 —— 网络边界就是信任边界 |
+| 插件形态（他人的助手接入） | 你控制不了的调用方能连上服务 | `TRUSTED_USER_HEADER` **必须**配置，加上 ADR-0030 的两个请求者头 |
+
+判据不是「部署在不在内网」，而是「能不能连上服务的调用方是否都在你控制之下」。见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#部署形态内网自托管-vs-插件形态) 与 [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md)。
+
 </details>
 
 <details>
