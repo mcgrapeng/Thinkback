@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3925,
+  "count": 3928,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -2797,6 +2797,8 @@
     "tests/unit/test_release_gate_contract.py::test_the_http_driven_real_stack_gates_run_in_ci",
     "tests/unit/test_release_gate_contract.py::test_the_junit_key_matches_pytest_for_the_ordinary_shapes",
     "tests/unit/test_release_gate_contract.py::test_the_junit_key_survives_param_ids_containing_double_colons",
+    "tests/unit/test_release_gate_contract.py::test_the_k6_latency_thresholds_match_their_floor_contract",
+    "tests/unit/test_release_gate_contract.py::test_the_k6_threshold_calibration_samples_are_recorded",
     "tests/unit/test_release_gate_contract.py::test_the_k8s_manifest_gate_is_on_the_blocking_path",
     "tests/unit/test_release_gate_contract.py::test_the_k8s_schemas_are_vendored_in_the_repo",
     "tests/unit/test_release_gate_contract.py::test_the_k8s_unit_tests_skip_when_the_tools_are_missing",
@@ -2808,6 +2810,7 @@
     "tests/unit/test_release_gate_contract.py::test_the_readiness_harness_covers_the_quarantine_recall_contract",
     "tests/unit/test_release_gate_contract.py::test_the_readiness_harness_runs_in_make_check",
     "tests/unit/test_release_gate_contract.py::test_the_readiness_harness_runs_on_the_blocking_path",
+    "tests/unit/test_release_gate_contract.py::test_the_readiness_step_label_matches_the_actual_case_count",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_checks_match_their_contract",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_contract_covers_every_check",
     "tests/unit/test_release_gate_contract.py::test_the_real_stack_gate_proves_it_actually_ran",

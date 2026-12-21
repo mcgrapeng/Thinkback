@@ -144,8 +144,8 @@ jobs:
         # 这道检查走静态分析（AST 读 gate_real.py 里的 record() 调用），
         # 不需要真实栈、不需要凭据，因此能放在每个 PR 的阻断路径上。
         run: uv run --group dev python tests/eval/check_gate_contract.py
-      - name: Production readiness harness (33 PRD cases)
-        # 生产就绪评测：33 条 PRD 用例，通过率必须 100%（否则脚本非零退出）。
+      - name: Production readiness harness (34 PRD cases)
+        # 生产就绪评测：34 条 PRD 用例，通过率必须 100%（否则脚本非零退出）。
         #
         # 为什么它必须在**阻断路径**上而不是只挂在 make check 里：
         # make check 只在 nightly-full 跑（schedule / workflow_dispatch），
@@ -154,7 +154,7 @@ jobs:
         # （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
         #
         # 成本几乎为零：全程走 InMemoryMemoryRepository + FakeMemoryBackend，
-        # 不触 Mem0 / Milvus / LLM，本地实测 33/33 通过、耗时 1.05 秒。
+        # 不触 Mem0 / Milvus / LLM，本地实测 34/34 通过、耗时 1.05 秒。
         # 报告落在 docs/memory/report/（已 gitignore）。
         run: uv run --group dev python tests/script/run_production_readiness_evaluation.py
 
@@ -766,17 +766,22 @@ jobs:
           uv run --group dev python tests/script/eval/check_baseline.py \
             --report-dir docs/memory/report/semiconductor \
             --baseline tests/eval/baseline_semiconductor_real.json
-      - name: HTTP-driven real-stack gates (quality, pressure, load)
+      - name: HTTP-driven real-stack gates (quality, pressure, recall)
         if: steps.creds.outputs.available == 'true'
         # 三个 HTTP 驱动脚本需要同一个运行中的服务：
         #   - real_mem0_quality_regression.py：14 轮写入/冲突纠正 + 12 次召回
         #     + 跨用户隔离 + 删除后不残留；
         #   - real_mem0_p0_short_pressure.py：P0 压测（并发召回 p95 相对门禁、
         #     并发写、删后读）；
-        #   - tests/load/smoke.k6.js（k6）：4 VU × 30s 冒烟，断言任务终态、
-        #     非降级与召回命中 —— 只看 2xx 的压测测不出「写进去却召不回来」。
+        #   - zh_replay_eval.py：中文回放评测（4 场景 7 题，判分是期望实体
+        #     是否出现在召回 L3 内容里）。
         #
-        # 服务必须用 eval 集合启动：这三个脚本的数据不该落进生产集合。
+        # k6 冒烟压测**不在这一步** —— 它单独成一步（见下）。原因：k6 判的是
+        # 延迟，而延迟会被远端 embedding 端点的偶发抖动带偏。一次尖峰就能把
+        # 整步盖红，于是功能门禁的失败信号被压测的噪声淹没：到底是「中文召回
+        # 质量掉了」还是「embedding 慢了 200ms」，看同一个红步骤是分不出来的。
+        #
+        # 服务必须用 eval 集合启动：这些脚本的数据不该落进生产集合。
         # 限流按 Makefile load-smoke 的注释调高：压测测的是服务容量，不是限流器。
         #
         # 服务与测试在同一个 shell 里：trap 收尾，步骤失败也不留孤儿进程。
@@ -839,7 +844,59 @@ jobs:
           # 开了才会 fail-closed 拒空 —— 那时这个脚本需要改带 requester。
           uv run --group dev python tests/script/eval/zh_replay_eval.py \
             --base http://127.0.0.1:18080
-          BASE_URL=http://127.0.0.1:18080 k6 run tests/load/smoke.k6.js
+      - name: k6 load smoke (real stack)
+        if: steps.creds.outputs.available == 'true'
+        # k6 冒烟压测单独成一步：4 VU × 30s，断言任务终态、非降级、召回命中，
+        # 外加请求延迟阈值。
+        #
+        # 为什么单独一步：它判的是**延迟**，而延迟会被远端 embedding 端点的
+        # 偶发抖动带偏。一次尖峰就能把整步盖红，于是功能门禁（质量回归、
+        # P0 压测、中文回放）的失败信号被压测的噪声淹没。现在压测红了，
+        # 看的就是压测这一步；功能门禁红了，看的就是功能门禁那一步。
+        #
+        # 需要自己再起一次服务：GitHub Actions 的步骤之间不共享进程。这里用
+        # 另一个端口，与功能门禁那步互不干扰。
+        #
+        # 数据隔离：k6 的 user_id 每次迭代都唯一（k6-user-<RUN_ID>-<VU>-<ITER>），
+        # 与功能门禁那批（eval-* / gate-* 前缀）不重叠。
+        run: |
+          set -euo pipefail
+          export MEMORY_MILVUS_COLLECTION=agent_semantic_memory_eval
+          export MEM0_HISTORY_DB_PATH=.mem0/ci-k6-smoke-history.db
+          export MEMORY_RATE_LIMIT_PER_MINUTE=600000
+          export MEMORY_RATE_LIMIT_BURST=10000
+          mkdir -p .mem0
+          cat > /tmp/ci_k6_smoke_api.py <<'PY'
+          from dotenv import load_dotenv
+
+          load_dotenv(".env")
+
+          import uvicorn
+
+          uvicorn.run(
+              "thinkback.api.app:app",
+              host="127.0.0.1",
+              port=18081,
+              log_level="warning",
+          )
+          PY
+          uv run --group dev python /tmp/ci_k6_smoke_api.py > /tmp/k6-smoke-api.log 2>&1 &
+          api=$!
+          trap 'pkill -P "$api" 2>/dev/null || true; kill "$api" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18081/health/ready > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo "::error::k6 冒烟用的 API 未在 120s 内就绪"
+            tail -50 /tmp/k6-smoke-api.log
+            exit 1
+          fi
+          BASE_URL=http://127.0.0.1:18081 k6 run tests/load/smoke.k6.js
       - name: P0 fault injection (real stack)
         if: steps.creds.outputs.available == 'true'
         # 三个依赖（mem0 模型端点 / milvus / postgres）各自注入不可达：

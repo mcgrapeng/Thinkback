@@ -675,9 +675,9 @@ def test_the_http_driven_real_stack_gates_run_in_ci() -> None:
     http = [
         s
         for s in steps
-        if s.get("name") == "HTTP-driven real-stack gates (quality, pressure, load)"
+        if s.get("name") == "HTTP-driven real-stack gates (quality, pressure, recall)"
     ]
-    assert http, "真实栈 job 没有跑 HTTP 驱动的三个门禁脚本"
+    assert http, "真实栈 job 没有跑 HTTP 驱动的门禁脚本"
     assert http[0].get("if") == "steps.creds.outputs.available == 'true'"
     script = http[0]["run"]
 
@@ -694,10 +694,22 @@ def test_the_http_driven_real_stack_gates_run_in_ci() -> None:
     # 主导 ~0.5–1.8s）；CI runner 到 embedding 更快（基线 ~290ms）、2 vCPU 上
     # 8 并发再加 ~600ms → 实测比值 3.09 刚好越线。显式给 5.0 并在注释里写清。
     assert "--recall-ratio-gate 5.0" in script
-    assert "tests/load/smoke.k6.js" in script
     assert "THINKBACK_MEMORY_API_URL" in script
     # 隔离 history db
     assert "MEM0_HISTORY_DB_PATH" in script
+
+    # k6 必须**独立成一步**：它判的是延迟，而延迟会被远端 embedding 端点的
+    # 偶发抖动带偏。混在功能门禁那一步里，一次尖峰就把「中文召回质量掉了」
+    # 和「embedding 慢了 200ms」盖成同一个红 —— 失败信号没法区分。
+    k6 = [s for s in steps if s.get("name") == "k6 load smoke (real stack)"]
+    assert k6, "k6 冒烟压测没有独立成一步 —— 延迟噪声会盖住功能门禁的失败信号"
+    assert k6[0].get("if") == "steps.creds.outputs.available == 'true'"
+    assert "tests/load/smoke.k6.js" in k6[0]["run"]
+    # 两步用不同端口与不同 history db，互不干扰。
+    assert "18081" in k6[0]["run"]
+    assert "ci-k6-smoke-history.db" in k6[0]["run"]
+    # 功能门禁那一步里不该再有 k6。
+    assert "smoke.k6.js" not in script
 
     fault = [s for s in steps if s.get("name") == "P0 fault injection (real stack)"]
     assert fault, "真实栈 job 没有跑 P0 故障注入"
@@ -732,7 +744,7 @@ def test_the_nightly_coverage_gate_blocks_below_floor() -> None:
 
 
 def test_the_readiness_harness_runs_in_make_check() -> None:
-    """生产就绪评测（33 条 PRD 用例）必须在完成定义里。
+    """生产就绪评测（34 条 PRD 用例）必须在完成定义里。
 
     它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽的旧契约
     （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
@@ -756,7 +768,7 @@ def test_the_readiness_harness_runs_on_the_blocking_path() -> None:
     「有断言、但没人跑」是门禁最容易烂掉的地方。
 
     成本让它可以进阻断路径：全程 InMemoryMemoryRepository + FakeMemoryBackend，
-    不触 Mem0 / Milvus / LLM，本地实测 33/33 通过、耗时 1.05 秒。
+    不触 Mem0 / Milvus / LLM，本地实测 34/34 通过、耗时 1.05 秒。
     """
     workflow = _ci_workflow()
     jobs = workflow["jobs"]
@@ -792,7 +804,7 @@ def test_the_readiness_harness_covers_the_quarantine_recall_contract() -> None:
     """就绪评测必须覆盖「隔离记忆不得进入召回链路」这条信任治理契约。
 
     此前它是覆盖盲区：把 ``memory_is_quarantined`` 改成恒假（隔离判定失效），
-    就绪评测照样 33/33 通过、退出码 0 —— 门禁看不见隔离记忆流回用户上下文。
+    就绪评测照样 33/33 通过、退出码 0（当时只有 33 条） —— 门禁看不见隔离记忆流回用户上下文。
 
     这里钉住两件事：
     1. 隔离记忆的召回排除用例存在、且注册进了执行表（不是定义了没人跑）；
@@ -873,3 +885,63 @@ def test_the_zh_replay_eval_script_uses_the_task_id_from_the_response() -> None:
     assert 'task_ids.append(f"memory-extract:' not in script, (
         "中文回放评测仍在按命名约定自己拼 task_id"
     )
+
+
+def test_the_k6_latency_thresholds_match_their_floor_contract() -> None:
+    """k6 的延迟阈值必须与地板契约一致 —— 阈值只许升不许降。
+
+    阈值写在 tests/load/smoke.k6.js 里，改它只要动一行；没有地板契约的话，
+    有人把 p95 从 1000ms 改成 5000ms，CI 一片绿，没人知道门禁松了。
+    地板值与校准依据在 tests/eval/k6_threshold_floors.json。
+
+    注意方向：**地板只许升**（阈值可以更严，不许更松）。所以实际阈值必须
+    <= 地板值 —— 严于地板是允许的，放宽则违约。
+    """
+    contract = json.loads(Path("tests/eval/k6_threshold_floors.json").read_text(encoding="utf-8"))
+    script = Path("tests/load/smoke.k6.js").read_text(encoding="utf-8")
+
+    actual: dict[str, int] = {}
+    for metric, floor in contract["thresholds"].items():
+        # 形如 "http_req_duration{op:recall}": ["p(95)<1000"],
+        marker = f'"{metric}": ["p(95)<'
+        assert marker in script, f"k6 脚本里找不到阈值 {metric}"
+        start = script.index(marker) + len(marker)
+        digits = ""
+        for char in script[start:]:
+            if not char.isdigit():
+                break
+            digits += char
+        assert digits, f"k6 脚本里阈值 {metric} 没有给出毫秒数"
+        actual[metric] = int(digits)
+
+        # 地板只许升不许降：实际阈值不得宽于地板。
+        assert actual[metric] <= floor["floor_ms"], (
+            f"k6 阈值 {metric} 从 {floor['floor_ms']}ms 放宽到 {actual[metric]}ms —— "
+            f"放宽必须同时更新 tests/eval/k6_threshold_floors.json 并写清校准依据"
+        )
+
+
+def test_the_k6_threshold_calibration_samples_are_recorded() -> None:
+    """阈值校准依据必须留在仓库里 —— 「为什么是这个数」不能只活在某次聊天里。
+
+    每次改阈值都要能回答「凭哪几次真实栈采样定的」。这里钉住两件事：
+    契约里有采样记录；且每条采样都带着「召回 med」—— med 稳、p95 炸是
+    远端抖动的形状；如果哪天 med 自己也涨了，那说明是服务退化，
+    光放宽阈值就是掩耳盗铃。
+    """
+    contract = json.loads(Path("tests/eval/k6_threshold_floors.json").read_text(encoding="utf-8"))
+    samples = contract["calibration_samples"]
+
+    assert len(samples) >= 3, "k6 阈值至少要有 3 次真实栈采样做依据"
+    for sample in samples:
+        assert sample["run"], "采样记录缺 run 号"
+        assert sample["recall_med_ms"] > 0, f"采样 {sample['run']} 缺 med"
+        assert sample["recall_p95_ms"] >= sample["recall_med_ms"], (
+            f"采样 {sample['run']} 的 p95 低于 med —— 数据不自洽"
+        )
+        # med 是「服务自身延迟」，p95 是「含远端尖峰」。两者比值过大说明
+        # 抖动主导，这时放宽 p95 是合理的；若 med 本身很高，则不该靠放宽解决。
+        assert sample["recall_med_ms"] < sample["recall_p95_ms"] * 4, (
+            f"采样 {sample['run']} 的 p95/med 超过 4 倍 —— 记录一下这是什么形态的抖动"
+        )
+

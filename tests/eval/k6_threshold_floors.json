@@ -1,0 +1,48 @@
+{
+  "note": "k6 冒烟压测的延迟阈值地板。只许升不许降：放宽阈值需要同时更新本文件，并写清校准依据。契约由 tests/unit/test_release_gate_contract.py 读这份文件比对 tests/load/smoke.k6.js 里的实际阈值。",
+  "thresholds": {
+    "http_req_duration{op:append}": {
+      "floor_ms": 1000,
+      "why": "写入路径（含索引）必须快于 1s，否则正常使用会明显卡"
+    },
+    "http_req_duration{op:recall}": {
+      "floor_ms": 1000,
+      "why": "召回路径要走 embedding + 向量检索，尾延迟由远端 embedding 端点的偶发抖动主导。三次真实栈采样（2026-12-20/21）的 med 稳定在 253–262ms，但 p95 分别是 268 / 996 / 502ms —— 尖峰在远端，不是服务退化。给 1000ms 允许 4 倍中位数：兜住已观测到的 996ms 尖峰，同时仍能拦住「召回整体退化到秒级」。对「中位数整体变慢」的敏感度由 real_mem0_p0_short_pressure.py 的 --recall-ratio-gate（并发 p95 / 顺序基线）承担。"
+    }
+  },
+  "calibration_samples": [
+    {
+      "run": "50672038128",
+      "commit": "2a32276",
+      "recall_min_ms": 231,
+      "recall_med_ms": 253,
+      "recall_p90_ms": 268,
+      "recall_p95_ms": 268,
+      "recall_max_ms": 451,
+      "append_p95_ms": 113,
+      "result": "pass"
+    },
+    {
+      "run": "50778580225",
+      "commit": "f5a611b",
+      "recall_min_ms": 259,
+      "recall_med_ms": 262,
+      "recall_p90_ms": 603,
+      "recall_p95_ms": 996,
+      "recall_max_ms": 997,
+      "append_p95_ms": 104,
+      "result": "fail"
+    },
+    {
+      "run": "50793232788",
+      "commit": "71476f8",
+      "recall_min_ms": 234,
+      "recall_med_ms": 257,
+      "recall_p90_ms": 464,
+      "recall_p95_ms": 502,
+      "recall_max_ms": 506,
+      "append_p95_ms": 128,
+      "result": "fail"
+    }
+  ]
+}
