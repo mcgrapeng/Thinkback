@@ -1,5 +1,6 @@
 import os
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +40,30 @@ hypothesis_settings.register_profile(
 hypothesis_settings.load_profile(
     "thinkback-mutation" if os.environ.get("MUTANT_UNDER_TEST") else "thinkback"
 )
+
+# mem0 在**导入时**就会 `os.makedirs("~/.mem0", exist_ok=True)`
+# （mem0/memory/setup.py:12，经 mem0.memory.telemetry 传导）。
+# 有些沙箱/容器把家目录挡在可写树之外，于是 makedirs 无法 stat 该路径 ——
+# `exist_ok=True` 只能吞掉「已存在」，吞不掉「stat 不到」，于是抛
+# FileExistsError: [Errno 17] File exists: '~/.mem0'，
+# 整批依赖 mem0 的用例在 import 期就炸掉。
+#
+# MEM0_DIR 是 mem0 官方留给这个场景的开关（mem0 自己读它来决定配置目录），
+# 指向可写目录即可完全绕开家目录。
+#
+# 为什么放在 conftest 而不是 Makefile：受影响的不是某一个目标，而是**任何**
+# 导入 mem0 的进程 —— 实测 tests/unit/test_memory_backends.py 有 32 条用例
+# 因此失败。放 conftest 才能一次覆盖 test / test-order / mutation-audit /
+# eval 等所有目标。
+#
+# 落点选仓库内的 .mem0/（已被 .gitignore 忽略）：同一台机器上多次运行共享
+# 同一份 telemetry 状态，不会每次新建目录；且与 Thinkback 自己的
+# ``mem0_history_db_path``（默认 .mem0/history.db）落在同一处，路径语义一致。
+#
+# 注意：这只改 mem0 的**telemetry 配置目录**（config.json / user id），
+# 不改 Thinkback 的 history db 路径 —— 后者由 Settings 单独决定，
+# 这里的 MEM0_HISTORY_DB_PATH 仍然是 .mem0/history.db。
+os.environ.setdefault("MEM0_DIR", str(Path(__file__).resolve().parent.parent / ".mem0"))
 
 
 @pytest.fixture(autouse=True)

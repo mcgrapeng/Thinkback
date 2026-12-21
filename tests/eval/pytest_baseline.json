@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3909,
+  "count": 3914,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -1392,6 +1392,11 @@
     "tests/unit/test_mem0_engine_adapter.py::test_retain_forwards_scope_and_instructions",
     "tests/unit/test_mem0_engine_adapter.py::test_retain_translates_mem0_events_into_neutral_kinds",
     "tests/unit/test_mem0_engine_adapter.py::test_write_event_and_recall_hit_are_immutable",
+    "tests/unit/test_mem0_home_dir_contract.py::test_importing_mem0_does_not_touch_the_home_directory",
+    "tests/unit/test_mem0_home_dir_contract.py::test_the_conftest_redirects_the_mem0_home_directory",
+    "tests/unit/test_mem0_home_dir_contract.py::test_the_fallback_does_not_change_the_history_database_path",
+    "tests/unit/test_mem0_home_dir_contract.py::test_the_fallback_does_not_override_an_explicit_setting",
+    "tests/unit/test_mem0_home_dir_contract.py::test_the_repo_local_mem0_directory_is_gitignored",
     "tests/unit/test_mem0_library_gap_coverage.py::test_a_drifted_collection_is_reported_as_a_warning",
     "tests/unit/test_mem0_library_gap_coverage.py::test_a_failed_warmup_does_not_block_startup",
     "tests/unit/test_mem0_library_gap_coverage.py::test_backend_rejects_non_positive_concurrency_budgets",
