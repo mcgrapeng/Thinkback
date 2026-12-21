@@ -144,8 +144,12 @@ jobs:
         # 这道检查走静态分析（AST 读 gate_real.py 里的 record() 调用），
         # 不需要真实栈、不需要凭据，因此能放在每个 PR 的阻断路径上。
         run: uv run --group dev python tests/eval/check_gate_contract.py
-      - name: Production readiness harness (34 PRD cases)
-        # 生产就绪评测：34 条 PRD 用例，通过率必须 100%（否则脚本非零退出）。
+      - name: Production readiness harness (PRD cases)
+        # 生产就绪评测：PRD 用例，通过率必须 100%（否则脚本非零退出）。
+        #
+        # 步骤名里**不写用例条数** —— 条数会随用例增减漂移，写进标签就得
+        # 再写一条契约测试去盯它（标签失真时人没法用它判断门禁跑了多少条）。
+        # 要看实际条数：跑一次这个脚本，报告里有。
         #
         # 为什么它必须在**阻断路径**上而不是只挂在 make check 里：
         # make check 只在 nightly-full 跑（schedule / workflow_dispatch），
@@ -154,7 +158,7 @@ jobs:
         # （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
         #
         # 成本几乎为零：全程走 InMemoryMemoryRepository + FakeMemoryBackend，
-        # 不触 Mem0 / Milvus / LLM，本地实测 34/34 通过、耗时 1.05 秒。
+        # 不触 Mem0 / Milvus / LLM，本地实测通过、耗时 1.05 秒。
         # 报告落在 docs/memory/report/（已 gitignore）。
         run: uv run --group dev python tests/script/run_production_readiness_evaluation.py
 

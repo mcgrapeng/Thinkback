@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+import importlib.util
+import inspect
 import json
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import yaml
 
@@ -16,6 +20,30 @@ from tests.eval import check_pytest_baseline as baseline
 
 def _ci_workflow() -> dict:
     return yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
+
+
+def _readiness_harness() -> ModuleType:
+    """导入就绪评测脚本本身。
+
+    用它读注册表（哪些用例真的注册并会跑），而不是 grep 源码里的函数名 ——
+    grep 源码是这类契约最容易碎的地方：函数一改名断言就红，而它守护的
+    行为一点没变。
+
+    dataclass 在 import 时要能在 sys.modules 里找到自己的模块，否则
+    ``dataclasses._is_type`` 会因为 ``cls.__module__`` 为 None 而炸。
+    """
+    path = Path("tests/script/run_production_readiness_evaluation.py")
+    name = "run_production_readiness_evaluation"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, f"无法加载就绪评测脚本：{path}"
+    module = importlib.util.module_from_spec(spec)
+    # 先注册再执行：dataclass 的类型解析要在 import 时回查 sys.modules。
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
 
 
 def test_ci_runs_the_deterministic_gate_set() -> None:
@@ -744,7 +772,7 @@ def test_the_nightly_coverage_gate_blocks_below_floor() -> None:
 
 
 def test_the_readiness_harness_runs_in_make_check() -> None:
-    """生产就绪评测（34 条 PRD 用例）必须在完成定义里。
+    """生产就绪评测（PRD 用例集）必须在完成定义里。
 
     它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽的旧契约
     （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
@@ -768,7 +796,7 @@ def test_the_readiness_harness_runs_on_the_blocking_path() -> None:
     「有断言、但没人跑」是门禁最容易烂掉的地方。
 
     成本让它可以进阻断路径：全程 InMemoryMemoryRepository + FakeMemoryBackend，
-    不触 Mem0 / Milvus / LLM，本地实测 34/34 通过、耗时 1.05 秒。
+    不触 Mem0 / Milvus / LLM，本地实测全通过、耗时 1.05 秒。
     """
     workflow = _ci_workflow()
     jobs = workflow["jobs"]
@@ -804,35 +832,31 @@ def test_the_readiness_harness_covers_the_quarantine_recall_contract() -> None:
     """就绪评测必须覆盖「隔离记忆不得进入召回链路」这条信任治理契约。
 
     此前它是覆盖盲区：把 ``memory_is_quarantined`` 改成恒假（隔离判定失效），
-    就绪评测照样 33/33 通过、退出码 0（当时只有 33 条） —— 门禁看不见隔离记忆流回用户上下文。
+    就绪评测照样全通过、退出码 0 —— 门禁看不见隔离记忆流回用户上下文。
 
     这里钉住两件事：
-    1. 隔离记忆的召回排除用例存在、且注册进了执行表（不是定义了没人跑）；
+    1. 隔离记忆的召回排除用例**注册进了执行表**（定义了但没人跑 = 白写）；
     2. 它断言的是**可观测行为**（召回输入集合不含隔离记忆），而不是直接调谓词
        —— 直接调谓词的话，谓词恒假时断言会跟着一起假，门禁照样抓不到。
-    """
-    harness = Path("tests/script/run_production_readiness_evaluation.py").read_text(
-        encoding="utf-8"
-    )
 
-    assert "case_quarantined_memory_excluded_from_recall_inputs" in harness, (
+    判据怎么表达：用**导入脚本读它的注册表**，而不是 grep 源码里的函数名。
+    grep 源码是这类门禁最容易碎的地方 —— 函数一改名断言就红，而它守护的
+    东西（隔离记忆不进召回链路）其实一点没变。
+    """
+    harness = _readiness_harness()
+
+    registered = {case.name for case in harness._build_registry()}
+    assert "case_quarantined_memory_excluded_from_recall_inputs" in registered, (
         "就绪评测缺少「隔离记忆不得进入召回链路」的用例 —— "
         "把 memory_is_quarantined 改成恒假时门禁照样绿"
     )
 
-    # 必须真的注册进了执行表（定义了但没登记 = 没人跑）。
-    registry = harness.split("def _build_registry(", 1)[1]
-    assert "case_quarantined_memory_excluded_from_recall_inputs," in registry, (
-        "隔离记忆的召回排除用例没有注册进执行表 —— 定义了但没人跑"
-    )
-
     # 断言要落在可观测行为上：召回输入集合（active_memories）不含隔离记忆。
-    assert (
-        "active_memories"
-        in harness.split("def case_quarantined_memory_excluded_from_recall_inputs", 1)[1].split(
-            "\ndef ", 1
-        )[0]
-    ), "隔离记忆用例没有断言召回输入集合 —— 只断言谓词的话，谓词坏了断言也跟着坏"
+    # 谓词恒真/恒假时，行为断言仍能抓住退化 —— 直接调谓词的断言会跟着一起坏。
+    source = inspect.getsource(harness.case_quarantined_memory_excluded_from_recall_inputs)
+    assert "active_memories" in source, (
+        "隔离记忆用例没有断言召回输入集合 —— 只断言谓词的话，谓词坏了断言也跟着坏"
+    )
 
 
 def test_the_zh_replay_eval_runs_in_the_real_stack_gate() -> None:

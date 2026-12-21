@@ -366,9 +366,10 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 
 #### 生产就绪评测（readiness，进 make check）
 
-`make readiness` 跑 `tests/script/run_production_readiness_evaluation.py` —— 34 条
+`make readiness` 跑 `tests/script/run_production_readiness_evaluation.py` —— 一批
 PRD 用例（功能覆盖 / 状态机 / 故障注入 / 并发 / 边界 / 安全 / 性能 / 幂等），
-用确定性 fakes，秒级，必须 100% 通过。
+用确定性 fakes，秒级，必须 100% 通过。实际条数看脚本注册表（`_build_registry`），
+不要写进 CI 步骤名 —— 写进去就会漂，漂了就得再写一条测试去盯它。
 
 它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽的旧契约
 （「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。

@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 3928,
+  "count": 3927,
   "tests": [
     "tests/unit/test_admin_api.py::test_a_listing_scoped_to_one_user_is_audited_too",
     "tests/unit/test_admin_api.py::test_admin_audit_invalid_action_returns_400",
@@ -2519,7 +2519,6 @@
     "tests/unit/test_readiness.py::test_l3_dependencies_skipped_when_memory_llm_key_missing",
     "tests/unit/test_readiness.py::test_production_readiness_fails_when_memory_llm_key_missing",
     "tests/unit/test_readiness.py::test_readiness_engine_is_isolated_from_business_pool",
-    "tests/unit/test_readiness_case_count_contract.py::test_the_readiness_step_label_matches_the_actual_case_count",
     "tests/unit/test_readiness_failure_paths.py::test_check_mem0_library_reports_not_ready_when_the_llm_probe_raises",
     "tests/unit/test_readiness_failure_paths.py::test_check_milvus_closes_the_client_when_the_probe_raises",
     "tests/unit/test_readiness_failure_paths.py::test_check_milvus_reports_not_ready_when_pymilvus_is_not_installed",
