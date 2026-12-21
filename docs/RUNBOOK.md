@@ -366,7 +366,7 @@ uv run --group dev python tests/eval/check_gate_contract.py \
 
 #### 生产就绪评测（readiness，进 make check）
 
-`make readiness` 跑 `tests/script/run_production_readiness_evaluation.py` —— 33 条
+`make readiness` 跑 `tests/script/run_production_readiness_evaluation.py` —— 34 条
 PRD 用例（功能覆盖 / 状态机 / 故障注入 / 并发 / 边界 / 安全 / 性能 / 幂等），
 用确定性 fakes，秒级，必须 100% 通过。
 

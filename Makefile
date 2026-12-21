@@ -163,7 +163,7 @@ eval:
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
 
-# 生产就绪评测（PRD harness，确定性 fakes、秒级）。33 条用例必须 100% 通过。
+# 生产就绪评测（PRD harness，确定性 fakes、秒级）。34 条用例必须 100% 通过。
 #
 # 为什么进 check：它此前不在任何门禁里 —— 两条用例断言着已被 ADR-0008 放宽
 # 的旧契约（「恰好 user→assistant 两条消息」），通过率一直停在 93.9% 没人知道。
