@@ -786,3 +786,90 @@ def test_the_readiness_harness_runs_on_the_blocking_path() -> None:
     assert any("run_production_readiness_evaluation.py" in cmd for cmd in unit_steps), (
         "生产就绪评测不在 unit-tests job 里 —— PR 阻断路径上每次 push 都会跑它"
     )
+
+
+def test_the_readiness_harness_covers_the_quarantine_recall_contract() -> None:
+    """就绪评测必须覆盖「隔离记忆不得进入召回链路」这条信任治理契约。
+
+    此前它是覆盖盲区：把 ``memory_is_quarantined`` 改成恒假（隔离判定失效），
+    就绪评测照样 33/33 通过、退出码 0 —— 门禁看不见隔离记忆流回用户上下文。
+
+    这里钉住两件事：
+    1. 隔离记忆的召回排除用例存在、且注册进了执行表（不是定义了没人跑）；
+    2. 它断言的是**可观测行为**（召回输入集合不含隔离记忆），而不是直接调谓词
+       —— 直接调谓词的话，谓词恒假时断言会跟着一起假，门禁照样抓不到。
+    """
+    harness = Path("tests/script/run_production_readiness_evaluation.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "case_quarantined_memory_excluded_from_recall_inputs" in harness, (
+        "就绪评测缺少「隔离记忆不得进入召回链路」的用例 —— "
+        "把 memory_is_quarantined 改成恒假时门禁照样绿"
+    )
+
+    # 必须真的注册进了执行表（定义了但没登记 = 没人跑）。
+    registry = harness.split("def _build_registry(", 1)[1]
+    assert "case_quarantined_memory_excluded_from_recall_inputs," in registry, (
+        "隔离记忆的召回排除用例没有注册进执行表 —— 定义了但没人跑"
+    )
+
+    # 断言要落在可观测行为上：召回输入集合（active_memories）不含隔离记忆。
+    assert (
+        "active_memories"
+        in harness.split("def case_quarantined_memory_excluded_from_recall_inputs", 1)[1].split(
+            "\ndef ", 1
+        )[0]
+    ), "隔离记忆用例没有断言召回输入集合 —— 只断言谓词的话，谓词坏了断言也跟着坏"
+
+
+def test_the_zh_replay_eval_runs_in_the_real_stack_gate() -> None:
+    """中文回放评测必须接在真实栈 HTTP 门禁里。
+
+    这个脚本测的是**真实栈上的中文召回质量**：4 场景 7 题，判分是
+    「期望实体必须出现在召回 L3 内容里」（substring 保守口径）。
+    自包含评测用 fake backend，永远测不到「中文语义检索召回的到底是不是
+    那一条」—— 那正是它此前只在文档里被提到、没有任何 CI 引用的原因。
+
+    它有真判据（退出码：任何一题没命中就退 1），所以接进去是真门禁，
+    不是「跑一下留个日志」。
+    """
+    workflow = _ci_workflow()
+    jobs = workflow["jobs"]
+
+    # 真实栈门禁 job：只在夜间/手动触发（它要真实 Milvus + PG + LLM）。
+    real_stack = jobs["real-stack-gate"]
+    commands = [str(step.get("run", "")) for step in real_stack.get("steps", [])]
+
+    replay_cmds = [cmd for cmd in commands if "zh_replay_eval.py" in cmd]
+    assert replay_cmds, "中文回放评测没有接进真实栈门禁 —— 中文召回质量没人验"
+
+    for cmd in replay_cmds:
+        # 退出码必须参与门禁：脚本用 return 1 表示「有题没命中」，
+        # 但退出语义若被改掉，这道门禁就永远绿。
+        assert "--exit-zero" not in cmd, (
+            "中文回放评测的退出码被改掉了 —— 那一项没命中时不会让 job 红"
+        )
+        # 必须显式指向真实栈服务端口。脚本默认是 8000，而 CI 的真实栈跑在
+        # 18080 —— 忘了带 --base 就会去连一个不存在的服务。
+        assert "--base" in cmd, (
+            "中文回放评测没有指定 --base —— 脚本默认连 8000，而 CI 真实栈在 18080"
+        )
+
+
+def test_the_zh_replay_eval_script_uses_the_task_id_from_the_response() -> None:
+    """脚本必须用响应里的 task_id，不能按命名约定自己拼。
+
+    拼错的后果不是报错，而是**轮询一个永远查不到的任务**：空转到
+    420 秒超时后报「召回质量不达标」。那个错误信息会把排查方向指向
+    L3/embedding/召回质量，而真正的原因是脚本发了一个查不到的任务 ID。
+    """
+    script = Path("tests/script/eval/zh_replay_eval.py").read_text(encoding="utf-8")
+
+    assert 'response.json()["task_id"]' in script, (
+        "中文回放评测没有从响应里取 task_id —— 按命名约定拼的 ID 一旦与服务端"
+        "派生规则不一致，就会安静地空转到超时后报成召回质量问题"
+    )
+    assert 'task_ids.append(f"memory-extract:' not in script, (
+        "中文回放评测仍在按命名约定自己拼 task_id"
+    )

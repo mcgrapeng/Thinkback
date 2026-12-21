@@ -8,12 +8,18 @@
 3. 故障注入（backend.search/add 抛异常，partial writes，OOM 信号）
 4. 并发压力（不变量是否被破坏、是否死锁、是否串行化）
 5. 边界（超长文本、空、unicode、时间偏移、并发 round_id）
-6. 安全（prompt injection、restricted_or_unsafe false positive 保护、API key 泄漏）
+6. 安全（prompt injection、restricted_or_unsafe false positive 保护、API key 泄漏、
+   隔离/投毒记忆不得进入召回链路）
 7. 性能基准（p50/p95/p99 关键路径、单实例吞吐上限）
 8. 幂等（重复 round_id / operation_id / 并发幂等）
 
 每条用例必须给出 PASS / FAIL + 关键证据。报告 JSON + Markdown 输出到
 docs/memory/report/。
+
+用例断言**可观测行为**而不是内部实现：断言某条契约时，要么断言对外可见的
+结果（集合里有没有、状态是什么），要么断言调用方能看到的标记。否则谓词
+本身退化了（恒真/恒假）断言会跟着一起退化，门禁反而看不见问题 ——
+信任治理的隔离判定就曾是这样：判据恒假时就绪评测照样满通过率。
 
 用法：
     PYTHONPATH=src python tests/script/run_production_readiness_evaluation.py [--exit-zero]
@@ -447,6 +453,53 @@ def case_memory_status_suppressed_excluded_from_rebuild() -> Result:
         "状态机",
         is_excluded,
         f"excluded={is_excluded} (refs={len(excluded)})",
+        (time.perf_counter() - t0) * 1000,
+    )
+
+
+def case_quarantined_memory_excluded_from_recall_inputs() -> Result:
+    """合约：被隔离/标记投毒的记忆不得进入召回链路，但管理视图仍可见。
+
+    ``memory_is_quarantined`` 是信任治理的单一判据（trust_level ∈
+    {quarantined, poisoned} 或 quarantined=True）。存储层在取召回输入时
+    过滤掉这类记忆；漏掉一处，被隔离的记忆就会重新流回用户可见的上下文。
+
+    这里断言的是**可观测行为**（召回输入集合不含隔离记忆），而不是直接
+    调谓词 —— 谓词恒真/恒假时，行为断言仍能抓住退化。
+    """
+    service, _, repo = _new_service()
+    _append(service, round_id="r-quar", user_text="我养了一只猫，名字叫麻薯")
+
+    quarantined_refs = [
+        ("trust_level=quarantined", {"trust_level": "quarantined"}),
+        ("trust_level=poisoned", {"trust_level": "poisoned"}),
+        ("quarantined=True", {"quarantined": True}),
+    ]
+    for label, metadata in quarantined_refs:
+        repo.add_memory_index(
+            backend_memory_id=f"b-quar-{label}",
+            user_id="user-1",
+            memory_scope_id="thinkback",
+            source_refs=[],
+            memory_text=f"被隔离的事实 {label}",
+            metadata=metadata,
+        )
+
+    t0 = time.perf_counter()
+    listed = repo.list_memories("user-1", "thinkback")
+    active = repo.active_memories("user-1", "thinkback")
+
+    quarantined_texts = {m.memory_text for m in listed} - {m.memory_text for m in active}
+    leaked = sorted(text for text in quarantined_texts if text in {m.memory_text for m in active})
+    # 隔离记忆必须仍然存在于管理视图里（可审计、可人工复核），
+    # 只是不得进入召回输入集合。
+    still_listed = len(quarantined_texts) == len(quarantined_refs)
+    passed = not leaked and still_listed
+    return Result(
+        "case_quarantined_memory_excluded_from_recall_inputs",
+        "安全",
+        passed,
+        f"quarantined={len(quarantined_texts)}/{len(quarantined_refs)} leaked={leaked}",
         (time.perf_counter() - t0) * 1000,
     )
 
@@ -1273,6 +1326,11 @@ def _build_registry() -> list[Case]:
         ),
         Case("case_restricted_keywords_filtered", "安全", case_restricted_keywords_filtered),
         Case("case_metadata_does_not_leak_to_logs", "安全", case_metadata_does_not_leak_to_logs),
+        Case(
+            "case_quarantined_memory_excluded_from_recall_inputs",
+            "安全",
+            case_quarantined_memory_excluded_from_recall_inputs,
+        ),
         # 维度 7：性能
         Case("case_append_per_call_p95", "性能基准", case_append_per_call_p95),
         Case("case_recall_per_call_p95", "性能基准", case_recall_per_call_p95),
