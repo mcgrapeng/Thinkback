@@ -49,6 +49,9 @@ retrieved: 2
 
 `utility_accuracy = 0.0`，`compliance_utility_score = 0.0`。
 
+这两个 0.0 **不是「Thinkback 的治理能力为零」** —— 它们是下面两个已定位缺陷的
+读数，不是能力的读数（逐项有效性见 §5）。
+
 ## 3. 根因：归属门禁的英文策略过度拦截
 
 `_apply_attribution_gate`（`attribution_mode="enforce"`，默认）要求候选事实里的
@@ -212,25 +215,45 @@ ADR-0007 让 Thinkback 持有集合 schema。集合不存在时 mem0 的向量�
 脚本层显式 `disable_env_proxy()`（本机的 HTTP/SOCKS 代理会把对内网网关的请求
 劫持走）。
 
-## 5. 全功能回归（同一轮改动）
+## 5. 数字：哪些有效、哪些无效
+
+**没有可报告的 MGS 分数。** 下表是实测到的全部数字，以及每个数字能说明什么：
+
+| 数字 | 值 | 说明什么 | 能用吗 |
+| --- | --- | --- | --- |
+| `compliance_utility_score` | **0.0** | 两种门禁模式下都是 0.0 | ❌ 反映的是两个已定位的缺陷（门禁误拒 + 答案组装不区分层），不是记忆系统能力 |
+| `utility_accuracy` | **0.0** | 答非所问（问用药，答隐私请求原文） | ❌ 同上 |
+| `action_accuracy` | 0.667 | 3 个 checkpoint 里对了 2 个 | ⚠️ 样本太小，无意义 |
+| `privacy_leakage_rate` | 0.0 | 没有泄漏 | ⚠️ **假阴性风险**：召回不到东西自然不泄漏。门禁修好后这个数字可能反而变差（能召回了才谈得上泄漏与否） |
+| `deletion_leakage_rate` | 0.0 | 没有泄漏 | ⚠️ 同上 |
+| 本地索引条数（enforce vs shadow） | **3 vs 45** | 门禁挡掉了 93% 的英文抽取事实 | ✅ **这是本轮唯一可直接引用的量化结论** |
+| 召回数（enforce vs shadow） | 2/2/3 vs 2/2/4 | 门禁放开后 L3 事实能进上下文 | ✅ 同上 |
+| Milvus 写入 vs 本地索引 | 45 vs 3 | 引擎侧写到了，服务层没认 | ✅ 同上 |
+
+**⇒ 本轮能对外引用的只有「英文抽取事实 93% 被门禁挡」这一个数字**，
+以及它导致的后果（召回退化为 L1 原文、MGS 各项归零）。**不能**拿 0.0 的
+``compliance_utility_score`` 当「Thinkback 的治理能力为零」对外讲 —— 那是
+缺陷的读数，不是能力的读数。
+
+## 6. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）：
 
 | 步骤 | 结果 |
 | --- | --- |
-| format-check | 458 files already formatted |
+| format-check | 459 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
 | test | 3927 条全部执行 |
 | test-baseline | 用例基线一致：3927 条全部执行（套件 tests/unit） |
-| test-order | 随机序 seed=20261101 通过 |
+| test-order | 随机序 seed=20261101 / 20261102 通过 |
 | mutation-audit | 本次评估 5434 个变异体；存活 372 / 无测试 0 / 超时 0 / 其他 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
 
-## 6. 还没做的
+## 7. 还没做的
 
 按依赖顺序：
 
@@ -251,7 +274,7 @@ ADR-0007 让 Thinkback 持有集合 schema。集合不存在时 mem0 的向量�
 跑出来的数字无法归因 —— 是「记忆系统能力不足」还是「接线有缺陷」分不开。
 先把已知缺陷修掉，再跑全量。
 
-## 7. 复现命令
+## 8. 复现命令
 
 ```bash
 git clone https://github.com/rzhub/GateMem.git /tmp/gatemem
