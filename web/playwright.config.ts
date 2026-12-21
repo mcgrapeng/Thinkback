@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+/** dev server 端口。CI 固定 7099；本地并行跑多个会话时用 PW_PORT 换个端口。 */
+const PORT = process.env.PW_PORT ?? "7099";
+
 /**
  * 渲染层回归测试配置。
  *
@@ -9,7 +12,7 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * 这类测试的一个致命后果：它们会**把 bug 固化**。
  * 例如 touch-targets.test.ts 曾要求源码里必须出现 `-m-4`（用负 margin 扩大
- * 热区）—— 而这正是热区侵占邻居的根因。测试是绿的，交互是坏的。
+ * 热区）—— 而那正是热区侵占邻居的根因。测试是绿的，交互是坏的。
  *
  * 这一层用真实浏览器验证行为，覆盖审计中确认过的 12 个 P0/P1：
  *   焦点行选择、选中条命中区、同 tick 仅 1 个 POST、唯一 operation ID、
@@ -22,6 +25,16 @@ import { defineConfig, devices } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "./tests/behaviour",
+  // 截图基线的命名规则。
+  //
+  // 默认规则会把平台名（darwin/linux/win32）塞进文件名，于是 mac 上生成的
+  // 基线在 CI（linux）上永远匹配不上 —— 每个平台的字体栅格化和抗锯齿不同，
+  // 这本该是「平台差异」，但对门禁来说只意味着「基线用不了」。
+  //
+  // 这里把平台从文件名里去掉，并约定**基线以 linux 为准**（CI runner 就是
+  // linux）：{projectName} 区分 desktop/mobile，{arg} 是用例自己给的名字。
+  // 换平台要重新生成基线：npm run test-behaviour:visual -- --update-snapshots
+  snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{arg}.png",
   // 渲染层测试比单元测试慢（要起 dev server + 浏览器），超时放宽。
   timeout: 30_000,
   expect: { timeout: 5_000 },
@@ -31,7 +44,7 @@ export default defineConfig({
   workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : [["list"]],
   use: {
-    baseURL: "http://localhost:7099",
+    baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     locale: "zh-CN",
@@ -48,8 +61,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "VITE_USE_MOCK=1 FRONTEND_PORT=7099 npx vite --port 7099 --strictPort",
-    url: "http://localhost:7099",
+    // 端口可覆盖：本地并行跑多个会话时，固定 7099 会互相抢端口
+    // （vite --strictPort 撞了就直接失败）。CI 里固定 7099。
+    command: `VITE_USE_MOCK=1 FRONTEND_PORT=${PORT} npx vite --port ${PORT} --strictPort`,
+    url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
     stdout: "ignore",

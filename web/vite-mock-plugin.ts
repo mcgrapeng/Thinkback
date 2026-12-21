@@ -6,15 +6,48 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const NOW = Date.now();
+/**
+ * mock 数据的「当前时刻」—— 固定成一个绝对时刻，不取真实的 Date.now()。
+ *
+ * 为什么：Date.now() 会让每次启动 vite 的时刻不同，于是审计页渲染出的
+ * HH:MM:SS 每次都不一样，截图基线永远对不上（实测两次跑同一页，
+ * 1440×913 的图里 33 行 / 537 像素不同，全部集中在时间戳那一列）。
+ *
+ * 固定时刻的代价是「这些审计记录看起来发生在 2026-09-28」，不再随
+ * 「现在」漂移 —— 对 mock 数据来说这反而更对：mock 就是要可复现。
+ * 要看相对现在的效果，改这一个常量即可。
+ */
+const NOW = Date.parse("2026-09-28T14:30:45Z");
+
+/**
+ * 确定性伪随机：同一个种子永远出同一串数。
+ *
+ * 为什么不用 Math.random()：mock 数据要可复现 —— 截图基线、行为测试都
+ * 依赖「同一份输入每次渲染出同一画面」。用 Math.random() 的话趋势图每次
+ * 刷新都在动，基线永远对不上。
+ *
+ * 用的算法是 mulberry32：32 位状态、周期足够长、实现只有几行。够用即可
+ * —— 这里要的是「看起来随机但可复现」，不是密码学强度。
+ */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** 生成一条伪趋势:基础值 + 周期扰动 + 末端贴近 target,24 个点(过去 24h) */
 function trend(base: number, target: number, variance: number, n = 24): number[] {
+  const rand = seededRandom(base * 1000 + target);
   const arr: number[] = [];
   for (let i = 0; i < n; i++) {
     const cycle = Math.sin((i / n) * Math.PI * 2) * variance;
     const linear = base + (target - base) * (i / (n - 1));
-    const noise = (Math.random() - 0.5) * variance * 0.4;
+    const noise = (rand() - 0.5) * variance * 0.4;
     arr.push(Math.max(0, Math.round(linear + cycle + noise)));
   }
   return arr;
@@ -29,8 +62,10 @@ function json(res: ServerResponse, status: number, body: unknown) {
 function makeTasks() {
   const ops = ["memory.append", "memory.recall", "memory.update", "memory.delete"] as const;
   const statuses = ["running", "completed", "pending", "failed", "dead_letter"] as const;
+  const rand = seededRandom(20260928);
   return Array.from({ length: 12 }, (_, i) => ({
-    task_id: `task_${i.toString().padStart(3, "0")}_${Math.random().toString(36).slice(2, 14)}`,
+    // 固定后缀而不是随机：任务列表会渲染 task_id，随机值让每次刷新都不一样
+    task_id: `task_${i.toString().padStart(3, "0")}_${rand().toString(36).slice(2, 14).padEnd(12, "0")}`,
     request_id: `req_${i}`,
     op_type: ops[i % 4],
     status: statuses[i % 5],
@@ -265,16 +300,16 @@ function route(req: IncomingMessage, res: ServerResponse, next: () => void) {
   if (url.startsWith("/admin/api/integration/keys") && req.method === "POST")
     return json(res, 200, {
       key: {
-        key_id: Math.random().toString(16).slice(2, 10),
+        key_id: "k_mock_new01",
         tenant_id: "tenant_new",
         scopes: ["memory:append", "memory:recall", "memory:read"],
         plan: "free",
         rate_limit_per_minute: 60,
         rate_limit_burst: 10,
         is_active: true,
-        created_at: new Date().toISOString(),
+        created_at: new Date(NOW).toISOString(),
       },
-      plaintext: `tbk_live_${Math.random().toString(16).slice(2, 10)}_${Math.random().toString(16).slice(2, 34)}`,
+      plaintext: "tbk_live_mock0000_mock0000_mock0000_mock0000",
     });
   if (url.startsWith("/admin/api/mem0/configs"))
     return json(res, 200, [

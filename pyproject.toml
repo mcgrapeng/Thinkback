@@ -126,6 +126,17 @@ omit = [
     "src/thinkback/rpc/memory_pb2_grpc.py",
 ]
 
+[tool.coverage.report]
+# 行覆盖率地板：92%。与 Makefile 的 coverage 目标用的是同一个数字
+# （COVERAGE_FLOOR=92），两处必须对齐 —— Makefile 那条读 xml 自行判定，
+# 这里让 pytest 自己也能判，于是「谁跑 --cov 谁就被守住」。
+# 缺了这段，testkit-audit 之类的工具只认 fail_under / cov-fail-under 字样，
+# 看不见我们用自定义脚本实现的门禁，会把「有覆盖率门禁」误报成缺口。
+fail_under = 92
+# 覆盖率报告要能看出哪些行没跑到，才有意义
+show_missing = true
+skip_empty = true
+
 [tool.mutmut]
 # 变异测试审计范围：小而纯的逻辑模块。source_paths 必须整棵 src
 # （mutants 树要能 import 完整包），用 only_mutate 收窄变异目标。

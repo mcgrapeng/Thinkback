@@ -5,7 +5,7 @@ IMAGE ?= thinkback
 VERSION ?= 0.1.0
 # K8S_DIR：Kustomize 部署目录，环境 overlay 可覆盖为其他目录。
 K8S_DIR ?= k8s
-.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-e2e test-fuzz eval readiness audit load-smoke mutation-audit gate-real gate-contract k8s-validate hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
+.PHONY: fmt format-check lint typecheck test test-fast test-baseline coverage check test-ui test-behaviour test-visual mutation-audit-ui test-e2e test-fuzz eval readiness audit load-smoke mutation-audit gate-real gate-contract k8s-validate hooks-install hooks-run dev dev-up dev-down image-build k8s-render k8s-apply k8s-delete proto-gen migration-up migration-downgrade-1 migration-status migration-history migration-revision
 
 proto-gen:
 	# 固定生成器版本：不固定时 grpcio-tools 升级会产出大量无关 diff。
@@ -54,15 +54,23 @@ test-fast:
 # 变异体全被判成「被杀」，结论是假的
 # （docs/report/2026-11-01-thinkback-round10-testing-sweep.md §2.4）。
 #
-# 不新增插件文件：先收集用例 id，按种子打乱，再逐条跑。
+# 打乱由 pytest-random-order 在**同一个 pytest 进程内**完成。
+#
+# 为什么不再用「收集 id → 打乱 → xargs 逐条跑」：GNU xargs 的默认命令行上限
+# 是 128 KiB，整份单测的 id 列表远超这个量，于是每条用例被拆成**多次 pytest
+# 调用**（CI nightly 实测：seed 20261101 拆 3 次、20261102 拆 4 次）。后果：
+#   1) 跨块边界的相邻关系根本没被测到 —— 顺序依赖恰恰出现在「谁紧挨着谁」；
+#   2) 每次调用都是独立进程，模块级/全局状态的污染在块边界被重置；
+#   3) addopts 的 -q 叠加命令行的 -q 变成 -qq，pytest 的汇总行被吞掉，
+#      日志里看不到「跑了多少条、过了多少条」。
+# 单进程随机顺序把这三条一起解决，且不再依赖 xargs 行为。
 ORDER_SEEDS ?= 20261101 20261102
 
 test-order:
 	@for seed in $(ORDER_SEEDS); do \
 		echo "== 顺序依赖检查 seed=$$seed"; \
-		uv run --group dev pytest -o addopts= --collect-only -q tests/unit \
-		| uv run --group dev python -c "import random,sys;items=[l.strip() for l in sys.stdin if '::' in l];random.Random($$seed).shuffle(items);sys.stdout.write('\0'.join(items))" \
-		| xargs -0 uv run --group dev pytest -q || exit 1; \
+		uv run --group dev pytest -o addopts= --random-order-bucket=global \
+			--random-order-seed=$$seed tests/unit || exit 1; \
 	done
 
 # 覆盖率硬门禁（行覆盖率）。它曾在 2026-10-19 被降级为「观测水位」—— 理由是
@@ -71,7 +79,11 @@ test-order:
 # 其它门禁看不出来（变异审计只变异被覆盖到的代码，没覆盖的它根本看不见）。
 # 因此恢复为硬门禁：低于 COVERAGE_FLOOR 即非零退出；进 nightly（不进 make check，
 # 免得 PR 门禁再多跑一遍整套单测）。
-COVERAGE_FLOOR ?= 92
+# 覆盖率地板的唯一真相在 pyproject.toml 的 [tool.coverage.report] fail_under。
+# 这里从那里读，不再单独写一个数字 —— 两处各写一份必然漂移，而漂移的方向
+# 通常是「pyproject 那份更严、Makefile 那份更松」，于是门禁比看起来松。
+# 想改地板：改 pyproject.toml 一处即可。
+COVERAGE_FLOOR = $(shell uv run --group dev python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])" 2>/dev/null || echo 92)
 
 coverage:
 	uv run --group dev pytest --cov=thinkback --cov-report=term-missing --cov-report=xml -v
@@ -107,6 +119,35 @@ test-behaviour:
 # 管理台端到端冒烟（Playwright + VITE_USE_MOCK，自动起 vite dev）
 test-e2e:
 	uv run --group dev pytest tests/e2e -v
+
+# 管理台视觉回归（Playwright 截图基线）。
+#
+# 补的是这一层的空白：vitest 断言源码文本、test-behaviour 断言交互，
+# 两者都看不出「样式悄悄跑偏」（间距 3px→4px、某个间距类被删掉、
+# 暗色主题下某个硬编码浅色把对比度拉垮）。
+#
+# 基线是像素，而像素取决于字体栅格化（macOS CoreText ≠ Linux FreeType），
+# 所以基线**以 linux 为准**：生成用 scripts/gen-visual-baselines-linux.sh
+# （在 playwright 容器里跑），CI（ubuntu runner）直接比对。
+# 本地在 mac 上跑会不匹配 —— 这是预期，不是 bug。
+#
+# 浏览器缺失时跳过而不是失败：理由同 test-behaviour。
+test-visual:
+	@if [ -d "$$HOME/Library/Caches/ms-playwright" ] || [ -d "$$HOME/.cache/ms-playwright" ]; then \
+		cd web && npm run test-behaviour:visual; \
+	else \
+		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
+	fi
+
+# 前端变异审计（Stryker，仅 src/lib/ 下的纯逻辑模块）。
+#
+# 口径和 Python 侧一致（纯函数 + 有判定分支）。vitest 的断言大多是
+# `expect(SOURCE).toMatch(...)` —— 把 `if (x === 0)` 改成 `if (x === 1)`
+# 源码断言照样绿，这类测试把 bug 固化。
+#
+# 一轮约 5 分钟（489 个变异体），所以不进 make check —— 它进 nightly。
+mutation-audit-ui:
+	cd web && npx stryker run
 
 # 自包含质量评测（确定性 fakes）+ 基线门禁；真实链路评测见 tests/script/
 eval:

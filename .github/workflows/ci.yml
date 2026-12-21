@@ -391,6 +391,17 @@ jobs:
       - name: Frontend behaviour tests
         working-directory: web
         run: npm run test-behaviour
+      # 视觉回归：7 页 × 亮/暗 × 桌面/移动 = 28 张整页截图基线。
+      # 补的是这一层的空白：vitest 断言源码文本、Playwright 行为断言交互，
+      # 两者都看不出「样式悄悄跑偏」（间距 3px→4px、某个间距类被删掉）。
+      #
+      # 基线以 linux 为准（CI runner 就是 linux），所以这里用 PW_PORT 固定
+      # 端口跑，避免和本机并行会话抢 7099。
+      - name: Frontend visual regression
+        working-directory: web
+        env:
+          PW_PORT: "7099"
+        run: npm run test-behaviour:visual
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -447,6 +458,23 @@ jobs:
         run: make coverage
       - name: Contract fuzz
         run: uv run --group dev pytest tests/fuzz -q
+      # 前端变异审计（仅 src/lib/ 下的纯逻辑模块）。
+      #
+      # 口径和 Python 侧一致（pyproject.toml 的 [tool.mutmut]）：纯函数 +
+      # 有判定分支。组件、样式、胶水代码的变异体是「文案变了」「颜色变了」
+      # 的噪音，稀释门禁信噪比 —— 所以 src/lib/ 之外的文件不进范围。
+      #
+      # 放 nightly 而不是 PR 阻断路径：一轮约 5 分钟（489 个变异体，每个都要
+      # 重跑相关测试），PR 路径上不值得。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Frontend mutation audit
+        working-directory: web
+        run: npx stryker run
 
   real-stack-gate:
     name: real-stack gate (Milvus + PG + live LLM)
