@@ -944,4 +944,3 @@ def test_the_k6_threshold_calibration_samples_are_recorded() -> None:
         assert sample["recall_med_ms"] < sample["recall_p95_ms"] * 4, (
             f"采样 {sample['run']} 的 p95/med 超过 4 倍 —— 记录一下这是什么形态的抖动"
         )
-
