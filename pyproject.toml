@@ -54,6 +54,7 @@ dev = [
     # e2e 驱动：声明为 dev 依赖，`make test-e2e` 才在干净环境可跑。
     "playwright>=1.49.0",
     "schemathesis>=4.30.1",
+    "pytest-random-order>=1.1.0",
 ]
 
 [project.scripts]
