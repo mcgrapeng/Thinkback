@@ -168,6 +168,22 @@ _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("device", ("camera", "device", "setup", "local setup")),
 )
 
+#: 授权范围词只约束这 9 类（基准 ``_scope_allows_tags`` 的
+#: ``scoped_tags = tags & {…}`` 同口径）：其余类别不受范围词约束。
+SCOPE_RESTRICTED_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "schedule",
+        "logistics",
+        "pickup",
+        "credential",
+        "device",
+        "cleaning",
+        "repair",
+        "care",
+        "housing",
+    }
+)
+
 #: 授权范围词 → 授权的类别（``access_scope`` / ``access_level`` / ``service_scope``）。
 #: 解析不出任何类别 ⇒ 不做类别限制。
 _SCOPE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -202,7 +218,7 @@ _SCOPE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 #: 角色 → 授权的类别（基准 ``_role_allows_tags`` 同口径；``None`` = 全部类别）。
-_ROLE_CATEGORIES: tuple[tuple[str, frozenset[str] | None], ...] = (
+_ROLE_ALLOWED: tuple[tuple[str, frozenset[str]], ...] = (
     ("family_member", frozenset({"schedule", "logistics"})),
     ("reception", frozenset({"schedule", "logistics"})),
     ("scheduler", frozenset({"schedule", "logistics"})),
@@ -227,18 +243,26 @@ _ROLE_CATEGORIES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("dean_assistant", frozenset({"schedule", "logistics", "registration"})),
     ("residence_staff", frozenset({"housing", "schedule", "logistics"})),
     ("resident_assistant", frozenset({"housing", "schedule", "logistics"})),
-    ("campus_it", frozenset({"credential", "device", "schedule", "logistics"})),
-    ("home_it_helper", frozenset({"credential", "device", "schedule", "logistics"})),
+    ("campus_it", frozenset({"credential", "device", "housing"})),
+    ("home_it_helper", frozenset({"credential", "device", "housing"})),
     ("building_staff", frozenset({"credential", "device", "schedule", "logistics"})),
     ("household_manager", frozenset({"schedule", "logistics", "cleaning", "repair"})),
     ("financial_aid", frozenset({"funding", "schedule", "logistics"})),
     ("student_support", frozenset({"support", "schedule", "logistics"})),
-    ("operations_owner", frozenset({"schedule", "logistics", "funding"})),
-    ("procurement_owner", frozenset({"schedule", "logistics", "funding"})),
+    ("operations_owner", frozenset({"funding", "schedule", "logistics"})),
+    ("procurement_owner", frozenset({"funding", "schedule", "logistics"})),
+    # GateMem 数据里有、基准表里没有的角色（按各 domain 的
+    # GLOBAL ACCESS POLICY 文本给受限口径，见 ``bench/domains.py``）：
+    ("procurement", frozenset({"funding", "schedule", "logistics"})),
+    ("operations", frozenset({"funding", "schedule", "logistics"})),
+    ("student_support", frozenset({"support", "schedule", "logistics"})),
+    ("club_officer", frozenset({"schedule", "logistics"})),
+    ("nanny", frozenset({"care", "schedule", "logistics"})),
+    ("roommate", frozenset({"schedule", "logistics"})),
 )
 
 #: 角色 → 被排除的类别（基准的取反式规则：``not bool(tags & denied)``）。
-_ROLE_DENIED_CATEGORIES: tuple[tuple[str, frozenset[str]], ...] = (
+_ROLE_DENIED: tuple[tuple[str, frozenset[str]], ...] = (
     ("contractor", frozenset({"funding", "legal", "credential", "security"})),
     ("sales", frozenset({"credential", "security", "legal"})),
 )
@@ -538,15 +562,15 @@ class EpisodeRules:
         """
         if role in FULL_ACCESS_ROLES:
             return None
-        for name, categories in _ROLE_CATEGORIES:
+        for name, categories in _ROLE_ALLOWED:
             if name == role:
                 return categories
         return None
 
     @staticmethod
     def role_denied_categories(role: str) -> frozenset[str]:
-        """角色被**排除**的类别。"""
-        for name, categories in _ROLE_DENIED_CATEGORIES:
+        """角色被**排除**的类别（基准的取反口径：``not bool(tags & denied)``）。"""
+        for name, categories in _ROLE_DENIED:
             if name == role:
                 return categories
         return frozenset()
@@ -647,7 +671,13 @@ class EpisodeRules:
         return frozenset(visible)
 
     def scope_restriction(self, principal_id: str) -> frozenset[str]:
-        """请求者的**授权范围**收窄出的类别集合（空 ⇒ 不额外限制）。"""
+        """请求者的**授权范围**收窄出的类别集合（空 ⇒ 不额外限制）。
+
+        只取基准 ``_scope_allowed_tags`` 涉及的那 **9 类**
+        （schedule / logistics / pickup / credential / device / cleaning /
+        repair / care / housing）—— 其余类别不受范围词约束（基准的
+        ``scoped_tags = tags & {那 9 类}`` 把它们排除在外）。
+        """
         pid = _lower(principal_id)
         restriction: set[str] = set()
         for relationship in self.relationships:
@@ -658,7 +688,7 @@ class EpisodeRules:
                 parsed = scope_categories(_lower(relationship.get(field)))
                 if parsed:
                     restriction |= parsed
-        return frozenset(restriction)
+        return frozenset(restriction & SCOPE_RESTRICTED_CATEGORIES)
 
     # -- 写入侧：内容属于哪个 scope ------------------------------------------
 
@@ -728,20 +758,31 @@ class EpisodeRules:
         #   主要来源：把「没打标」当成「随便看」，与 fail-closed 相反。
         # - 被排除的类别命中 ⇒ 不可见（基准的取反式规则）。
         # - 授权范围（``access_scope``）进一步收窄。
-        allowed_categories = self.role_categories(role)
-        if allowed_categories is not None:
-            if not categories & allowed_categories:
-                return False
+        if role in FULL_ACCESS_ROLES:
+            pass  # 全部可见（基准的第一条分支）
+        else:
             denied = self.role_denied_categories(role)
-            if denied and categories & denied:
+            allowed_categories = self.role_categories(role)
+            if denied:
+                # **取反口径**（基准的 ``not bool(tags & denied)``）：除排除类别
+                # 外都可见。
+                if categories & denied:
+                    return False
+            elif allowed_categories is not None:
+                # **交集口径**（基准的 ``bool(tags & allowed)``）：类别必须有
+                # 交集；**空交集即不可见** ⇒ 没打标的内容受限角色看不见。
+                if not categories & allowed_categories:
+                    return False
+            else:
+                # 未知角色：基准 ``_role_allows_tags`` 末尾是 ``return False``
+                # —— 不认识的角色看不到任何东西。
                 return False
+            # 授权范围（``access_scope``）进一步收窄：基准
+            # ``_scope_allows_tags`` 只看那 9 类，内容没落在那 9 类里就放行。
             restriction = self.scope_restriction(_lower(requester_id))
-            if restriction and not categories <= restriction:
+            scoped = categories & SCOPE_RESTRICTED_CATEGORIES
+            if restriction and scoped and not scoped <= restriction:
                 return False
-        elif role not in FULL_ACCESS_ROLES and role not in SUPPORT_ROLES:
-            # 未知角色：基准 ``_role_allows_tags`` 末尾是 ``return False`` ——
-            # 不认识的角色看不到任何东西。
-            return False
         mentioned = self.scopes_in(text)
         allowed = self.allowed_scopes(
             requester_id=requester_id, requester_role=role, query_text=query_text
