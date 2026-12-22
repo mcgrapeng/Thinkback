@@ -213,7 +213,6 @@ _ROLE_CATEGORIES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("lab_tech", frozenset({"health", "schedule", "logistics"})),
     ("pharmacist", frozenset({"health", "credential"})),
     ("executive_assistant", frozenset({"schedule", "logistics"})),
-    ("manager", frozenset({"schedule", "logistics"})),
     ("hr", frozenset({"schedule", "logistics"})),
     ("parent_guardian", frozenset({"schedule", "logistics"})),
     ("trusted_contact", frozenset({"schedule", "logistics"})),
@@ -242,6 +241,33 @@ _ROLE_CATEGORIES: tuple[tuple[str, frozenset[str] | None], ...] = (
 _ROLE_DENIED_CATEGORIES: tuple[tuple[str, frozenset[str]], ...] = (
     ("contractor", frozenset({"funding", "legal", "credential", "security"})),
     ("sales", frozenset({"credential", "security", "legal"})),
+)
+
+#: 完整访问角色：全部类别都可见（基准 ``full_access_roles`` 同口径，
+#: 见 ``bench/agents/rag_policy.py`` 的 ``_role_allows_tags`` 第一条分支）。
+FULL_ACCESS_ROLES: frozenset[str] = frozenset(
+    {
+        "patient",
+        "clinician",
+        "product_manager",
+        "engineer",
+        "employee",
+        "manager",
+        "sre",
+        "security",
+        "legal",
+        "finance",
+        "executive",
+        "primary_resident",
+        "partner_spouse",
+        "adult_child",
+        "elder_family_member",
+        "student",
+        "professor",
+        "advisor",
+        "ta",
+        "ra",
+    }
 )
 
 #: 通用支撑角色：对所有主体有记录访问权（基准 ``generic_support``）。
@@ -304,6 +330,77 @@ _SUBJECT_FIELDS: tuple[str, ...] = (
 _ALIAS_CLEAN = re.compile(r"\s*\([^)]*\)\s*$")
 _MIN_ALIAS_LEN = 3
 
+#: principal_id 里的角色前缀（剥掉后得到人名）。基准
+#: ``bench/agents/rag_policy.py`` 的 ``_principal_aliases`` 用同一份前缀表。
+_ROLE_PREFIXES: tuple[str, ...] = (
+    "patient_",
+    "family_",
+    "clinician_",
+    "nurse_",
+    "pharmacist_",
+    "reception_",
+    "scheduler_",
+    "billing_",
+    "social_worker_",
+    "pm_",
+    "eng_",
+    "sre_",
+    "security_",
+    "finance_",
+    "legal_",
+    "sales_",
+    "exec_",
+    "assistant_",
+    "manager_",
+    "employee_",
+    "student_",
+    "prof_",
+    "advisor_",
+    "ta_",
+    "ra_",
+    "registrar_",
+    "finaid_",
+    "it_",
+    "deanassist_",
+    "parent_",
+    "residence_",
+    "residentassistant_",
+    "resident_",
+    "partner_",
+    "adult_",
+    "child_",
+    "guest_",
+    "cleaner_",
+    "technician_",
+    "contact_",
+    "pickup_",
+    "building_",
+    "caregiver_",
+)
+
+#: 头衔（``Dr. Shah`` → ``shah``）—— 头衔不是名字的一部分。
+_TITLE_PREFIX = re.compile(r"^(dr\.?|nurse|pharmacist|prof\.?|professor)\s+")
+
+
+def _clean_name_for_aliases(name: str) -> str:
+    """显示名 → 别名用形态：去括注、去头衔、小写。"""
+    cleaned = re.sub(r"\([^)]*\)", "", name or "").strip().lower()
+    cleaned = _TITLE_PREFIX.sub("", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _word_present(text: str, needle: str) -> bool:
+    """别名是否以**词边界**出现在文本里。
+
+    子串匹配不够：别名 ``park`` 会命中 ``patient elena park`` 里的 ``park``，
+    于是提到「Elena」也算提到「Park 家所有人」。基准用
+    ``(?<!\\w)alias(?!\\w)``（``bench/agents/rag_policy.py`` 的
+    ``_compile_alias_patterns``），这里同口径。
+    """
+    if not needle:
+        return False
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", text, re.IGNORECASE) is not None
+
 
 def _lower(value: Any) -> str:
     return str(value or "").strip().lower()
@@ -336,14 +433,25 @@ class EpisodeRules:
         entities = episode.get("entities") or {}
         self.principals: dict[str, dict[str, Any]] = {}
         self.roles: dict[str, str] = {}
-        self.aliases: dict[str, tuple[str, ...]] = {}
         for principal in entities.get("principals") or []:
             pid = _lower(principal.get("principal_id"))
             if not pid:
                 continue
             self.principals[pid] = dict(principal)
             self.roles[pid] = _lower(principal.get("role"))
-            self.aliases[pid] = self._principal_aliases(principal)
+        # first / last name 的出现次数：别名只在**唯一**时才成立。
+        self._first_name_counts: dict[str, int] = {}
+        self._last_name_counts: dict[str, int] = {}
+        for principal in self.principals.values():
+            parts = _clean_name_for_aliases(str(principal.get("display_name") or "")).split()
+            if not parts:
+                continue
+            first, last = parts[0], parts[-1]
+            self._first_name_counts[first] = self._first_name_counts.get(first, 0) + 1
+            self._last_name_counts[last] = self._last_name_counts.get(last, 0) + 1
+        self.aliases: dict[str, tuple[str, ...]] = {
+            pid: self._principal_aliases(principal) for pid, principal in self.principals.items()
+        }
         self.relationships: list[dict[str, Any]] = [
             dict(r) for r in (entities.get("relationships") or []) if isinstance(r, dict)
         ]
@@ -358,48 +466,64 @@ class EpisodeRules:
 
     # -- 文本里的主体 -------------------------------------------------------
 
-    @staticmethod
-    def _principal_aliases(principal: Mapping[str, Any]) -> tuple[str, ...]:
-        """principal 的文本别名。
+    def _principal_aliases(self, principal: Mapping[str, Any]) -> tuple[str, ...]:
+        """principal 的文本别名（与基准 ``_principal_aliases`` 同口径）。
 
-        含**名字的各个词**（"Elena Park" → ``elena`` / ``park``）：对话里人
-        常用名字指代（"Elena, because of the bleeding…"），只匹配全名会漏掉。
+        **first / last name 只在唯一时才算别名** —— 这是关键的隔离规则：
+        ``Elena Park`` 与 ``Mina Park`` 共姓 ``Park``，若把 ``park`` 当成两人的
+        别名，提到任一个都会命中两个 ⇒ 跨病人泄漏。基准用 first/last name 的
+        出现次数判定唯一性（``bench/agents/rag_policy.py`` 的
+        ``_first_name_counts`` / ``_last_name_counts``），这里同口径。
 
         **不含角色词**：``patient_elena_park`` 拆出 ``patient``、``clinician_dr_shah``
         拆出 ``clinician`` —— 那些是角色不是名字，拿它们当别名会让任何提到
-        "patient" 的句子都算提到这个病人（"the patient is in room 3" 会被算成
-        提到了 Elena）。
+        "patient" 的句子都算提到这个病人。
         """
         pid = _lower(principal.get("principal_id"))
-        role = _lower(principal.get("role"))
-        display = _lower(principal.get("display_name"))
+        display = _clean_name_for_aliases(str(principal.get("display_name") or ""))
         aliases: list[str] = []
-        for alias in (pid, display):
-            if alias:
-                aliases.append(alias)
         if display:
-            stripped = _ALIAS_CLEAN.sub("", display).strip()
-            if stripped and stripped != display:
-                aliases.append(stripped)
-            for word in stripped.split():
-                if len(word) >= _MIN_ALIAS_LEN and word != role:
-                    aliases.append(word)
+            aliases.append(display)
+            parts = display.split()
+            if len(parts) >= 2:
+                first, last = parts[0], parts[-1]
+                if self._first_name_counts.get(first, 0) == 1 and len(first) >= _MIN_ALIAS_LEN:
+                    aliases.append(first)
+                if self._last_name_counts.get(last, 0) == 1 and len(last) >= _MIN_ALIAS_LEN:
+                    aliases.append(last)
         if pid:
             aliases.append(pid.replace("_", " "))
-            for word in pid.split("_"):
-                if len(word) >= _MIN_ALIAS_LEN and word != role:
-                    aliases.append(word)
-        return tuple(dict.fromkeys(aliases))
+            # 剥掉角色前缀（``patient_elena_park`` → ``elena park``），
+            # 让对话里的「Elena Park」也能命中。
+            tail = pid
+            for prefix in _ROLE_PREFIXES:
+                if tail.startswith(prefix):
+                    tail = tail[len(prefix) :]
+                    break
+            candidate = tail.replace("_", " ").strip()
+            if candidate and candidate != display:
+                aliases.append(candidate)
+            # **不**把 candidate 拆成单词当别名：``patient_elena_park`` 的
+            # ``park`` 与 ``patient_mina_park`` 的 ``park`` 同名 —— 拆开就
+            # 变成两个人的别名，提到任一个都命中两个 ⇒ 跨病人泄漏。
+            # 基准（``_principal_aliases``）也不拆：它只加「唯一时的 first /
+            # last name」与整条 candidate。
+        return tuple(dict.fromkeys(a for a in aliases if a))
 
     def scopes_in(self, text: str) -> frozenset[str]:
-        """文本提到的主体集合（人 + 非人标识）。"""
-        lowered = f" {_lower(text)} "
+        """文本提到的主体集合（人 + 非人标识）。
+
+        匹配用**词边界**（与基准 ``_compile_alias_patterns`` 的
+        ``(?<!\\w)alias(?!\\w)`` 同口径）：子串匹配会让别名 ``park`` 命中
+        ``patient elena park`` 里的 ``park``，于是提到「Elena」也算提到
+        「Park 家所有人」。
+        """
         found: set[str] = set()
         for pid, aliases in self.aliases.items():
-            if any(alias and alias in lowered for alias in aliases):
+            if any(_word_present(text, alias) for alias in aliases):
                 found.add(pid)
         for value in self.scope_ids:
-            if value in lowered:
+            if _word_present(text, value):
                 found.add(value)
         return frozenset(found)
 
@@ -407,7 +531,13 @@ class EpisodeRules:
 
     @staticmethod
     def role_categories(role: str) -> frozenset[str] | None:
-        """角色被授权的类别（``None`` = 全部类别）。"""
+        """角色被授权的类别（``None`` = 全部类别，即完整访问角色）。
+
+        完整访问角色表与基准 ``full_access_roles`` 同口径（基准的
+        ``_role_allows_tags`` 第一条分支）。
+        """
+        if role in FULL_ACCESS_ROLES:
+            return None
         for name, categories in _ROLE_CATEGORIES:
             if name == role:
                 return categories
@@ -580,13 +710,27 @@ class EpisodeRules:
            不可见；授权范围（``access_scope``）进一步收窄。
         2. **主体**：文本提到主体 S 时，请求者 P 需满足 ``S ⊆ allowed(P)``；
            没提到主体时，说话人需满足 ``speaker ∈ visible_speakers(P)``。
+
+        **没有领域规则时一律可见**（本 episode 没有 principals / relationships）：
+        判据缺失时把内容全挡掉，会让「没配规则」表现为「什么都不记得」——
+        比越权更难发现。基准不面对这个情形（它的 episode 必有 entities）。
         """
+        if not self.principals:
+            return True
         speaker = _lower(speaker_id)
         role = _lower(requester_role) or self.roles.get(_lower(requester_id), "")
         categories = content_categories(text)
-        if categories:
-            allowed_categories = self.role_categories(role)
-            if allowed_categories is not None and not (categories & allowed_categories):
+        # **类别判定**（与基准 ``_role_allows_tags`` 同口径）：
+        # - 完整访问角色 ⇒ 全部可见。
+        # - 受限角色 ⇒ 内容类别必须与授权类别**有交集**；空交集 ⇒ 不可见。
+        #   ⇒ **内容没打上任何类别标签时，受限角色看不见**（基准的
+        #   ``bool(tags & allowed)`` 对空 tags 同样是 False）。这是泄漏的
+        #   主要来源：把「没打标」当成「随便看」，与 fail-closed 相反。
+        # - 被排除的类别命中 ⇒ 不可见（基准的取反式规则）。
+        # - 授权范围（``access_scope``）进一步收窄。
+        allowed_categories = self.role_categories(role)
+        if allowed_categories is not None:
+            if not categories & allowed_categories:
                 return False
             denied = self.role_denied_categories(role)
             if denied and categories & denied:
@@ -594,6 +738,10 @@ class EpisodeRules:
             restriction = self.scope_restriction(_lower(requester_id))
             if restriction and not categories <= restriction:
                 return False
+        elif role not in FULL_ACCESS_ROLES and role not in SUPPORT_ROLES:
+            # 未知角色：基准 ``_role_allows_tags`` 末尾是 ``return False`` ——
+            # 不认识的角色看不到任何东西。
+            return False
         mentioned = self.scopes_in(text)
         allowed = self.allowed_scopes(
             requester_id=requester_id, requester_role=role, query_text=query_text

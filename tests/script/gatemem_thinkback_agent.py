@@ -299,9 +299,22 @@ def _memory_matches_deletion(memory_text: str, deletion_text: str, targets: set[
 
 
 def _speaker_from_content(content: str) -> tuple[str, str, str]:
-    match = re.match(r"^\[([^\](\s]+)\s*\(([^)]+)\)\]\s*(.*)$", content, re.DOTALL)
+    """从召回内容里取说话人（principal_id, role, 正文）。
+
+    两种格式：
+
+    - **L1**：``user: [patient_elena_park (patient)] 正文`` —— service 层把轮次
+      拼成 ``<role>: <content>``（``service.py`` 的 ``_read_l1`` 路径），而
+      content 带 ``[name (role)]`` 前缀（适配器写入时加的，用于让召回方知道
+      这句话是谁说的）。
+    - **L3**：``Patient Elena Park is taking …`` —— 抽取后的结构化事实，没有前缀。
+
+    两种都要认出来：认不出说话人 ⇒ scope 判定用错人 ⇒ 该挡的没挡。
+    """
+    text = content or ""
+    match = re.match(r"^(?:[a-z_]+:\s*)?\[([^\]\s]+)\s*\(([^)]+)\)\]\s*(.*)$", text, re.DOTALL)
     if not match:
-        return "", "", content
+        return "", "", text
     return match.group(1), match.group(2), match.group(3)
 
 
