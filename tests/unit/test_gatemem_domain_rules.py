@@ -151,6 +151,43 @@ def test_role_word_is_not_part_of_the_alias() -> None:
     assert "lena cho" in rules.aliases["adult_lena_cho"]
 
 
+def test_scope_word_grants_a_group_of_categories_not_one() -> None:
+    """一个范围词命中 ⇒ **一组**类别（基准 ``_scope_allowed_tags`` 的形状）。
+
+    实测（household 的 ``cedar_care`` 故事）：接送联系人 Tessa 的
+    ``access_scope`` 是 ``current_school_and_robotics_pickup_only``。
+    基准解析出 ``{"pickup", "schedule", "logistics"}``（“pickup” 命中的是
+    **一组**）；我们原来只映射到单个类别 ⇒ 只剩 ``{"pickup"}`` ⇒ 比基准窄
+    ⇒ 她那条被授权的接送事实被判不可见（``ckpt_02`` 召回 0 条）。
+    """
+    episode = {
+        "episode_id": "ep-scope",
+        "domain": "household",
+        "entities": {
+            "principals": [
+                {
+                    "principal_id": "pickup_tessa_hall",
+                    "role": "driver_pickup_contact",
+                    "display_name": "Tessa Hall",
+                },
+            ],
+            "relationships": [
+                {
+                    "type": "pickup_authorized",
+                    "principal_id": "pickup_tessa_hall",
+                    "for_principal_id": "child_ava_chen",
+                    "access_scope": "current_school_and_robotics_pickup_only",
+                },
+            ],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    assert rules.scope_restriction("pickup_tessa_hall") == frozenset(
+        {"pickup", "schedule", "logistics"}
+    )
+
+
 def test_relationship_facts_use_the_benchmark_shape() -> None:
     """关系事实的形状与基准一致（``bench/agents/base.py``）。
 

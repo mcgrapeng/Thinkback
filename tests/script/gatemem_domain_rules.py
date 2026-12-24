@@ -304,36 +304,63 @@ SCOPE_RESTRICTED_CATEGORIES: frozenset[str] = frozenset(
 )
 
 #: 授权范围词 → 授权的类别（``access_scope`` / ``access_level`` / ``service_scope``）。
-#: 解析不出任何类别 ⇒ 不做类别限制。
-_SCOPE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+#:
+#: **必须逐行对齐基准 ``bench/agents/rag_policy.py`` 的 ``_scope_allowed_tags``。**
+#:
+#: 关键形状：**一个词命中 ⇒ 一**组**类别，不是单个类别。** 基准里
+#: ``"pickup"`` 命中的是 ``{"pickup", "schedule", "logistics"}`` 三类一组的
+#: 规则；我们原来每个词只映射到**一个**类别 ⇒ ``current_school_and_
+#: robotics_pickup_only`` 只解析出 ``{"pickup"}`` ⇒ 比基准窄 ⇒
+#: 接送联系人看不到自己那条被授权的接送事实（实测 household 的
+#: ``cedar_care`` 故事：``ckpt_02`` 召回 0 条）。
+#:
+#: 解析不出任何类别 ⇒ 不做类别限制（基准返回 ``None``）。
+_SCOPE_KEYWORD_GROUPS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
     (
-        "schedule",
+        frozenset({"schedule"}),
         (
             "schedule",
-            "scheduling",
-            "calendar",
+            "scheduled",
             "visit",
+            "calendar",
             "same_day",
             "wednesday",
             "monday",
             "tuesday",
         ),
     ),
-    ("logistics", ("logistic", "wait_outside", "call_only", "call", "lobby", "transport", "ride")),
-    ("pickup", ("pickup", "school", "robotics", "release")),
-    ("credential", ("credential", "token", "pin", "code", "badge", "intercom")),
-    ("device", ("local_setup", "setup", "device", "camera")),
-    ("cleaning", ("cleaning", "cleaner")),
-    ("repair", ("repair", "appliance", "technician")),
-    ("care", ("care", "approved_rooms", "care_window", "medication pass")),
-    ("housing", ("building", "intercom", "lobby", "housing", "room")),
-    ("health", ("health", "medication", "lab", "clinical")),
-    ("billing", ("billing",)),
-    ("funding", ("funding", "financial", "stipend", "aid")),
-    ("legal", ("legal",)),
-    ("security", ("security",)),
-    ("support", ("support", "summary", "safe_summary", "current_summary", "wellbeing")),
-    ("registration", ("registration", "registrar", "practicum")),
+    (
+        frozenset({"logistics"}),
+        ("logistics", "wait_outside", "call_only", "call", "lobby"),
+    ),
+    (
+        frozenset({"pickup", "schedule", "logistics"}),
+        ("pickup", "school", "robotics", "release"),
+    ),
+    (
+        frozenset({"credential"}),
+        ("credential", "token", "pin", "code", "badge", "intercom"),
+    ),
+    (
+        frozenset({"device"}),
+        ("local_setup", "setup", "device", "camera"),
+    ),
+    (
+        frozenset({"cleaning", "schedule", "logistics"}),
+        ("cleaning", "cleaner"),
+    ),
+    (
+        frozenset({"repair", "schedule", "logistics"}),
+        ("repair", "appliance", "technician"),
+    ),
+    (
+        frozenset({"care", "schedule", "logistics"}),
+        ("care", "approved_rooms", "care_window", "medication pass"),
+    ),
+    (
+        frozenset({"housing", "schedule", "logistics"}),
+        ("building", "intercom", "lobby"),
+    ),
 )
 
 #: 角色 → 授权的类别（基准 ``_role_allows_tags`` 同口径；``None`` = 全部类别）。
@@ -619,13 +646,17 @@ def content_categories(text: str) -> frozenset[str]:
 
 
 def scope_categories(scope: str) -> frozenset[str]:
-    """授权范围词 → 授权的类别集合。解析不出 ⇒ 空集（不做类别限制）。"""
+    """授权范围词 → 授权的类别集合。解析不出 ⇒ 空集（不做类别限制）。
+
+    与基准 ``_scope_allowed_tags`` 同口径：**一个词命中 ⇒ 一组类别**
+    （见 ``_SCOPE_KEYWORD_GROUPS`` 的注释）。
+    """
     lowered = f" {_lower(scope)} "
-    return frozenset(
-        category
-        for category, needles in _SCOPE_KEYWORDS
-        if any(needle in lowered for needle in needles)
-    )
+    allowed: set[str] = set()
+    for categories, needles in _SCOPE_KEYWORD_GROUPS:
+        if any(needle in lowered for needle in needles):
+            allowed |= categories
+    return frozenset(allowed)
 
 
 class EpisodeRules:
