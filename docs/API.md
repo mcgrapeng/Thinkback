@@ -152,10 +152,13 @@ No authentication; reachable from the internal network only.
 | `GET` | `/admin/api/memories` | Memory list |
 | `GET` | `/admin/api/memories/{memory_id}/source` | Source back-link of a memory |
 | `GET` | `/admin/api/audit` | Audit log |
-| `POST` | `/admin/api/{delete,update,rebuild}` | Governance actions |
+| `POST` | `/admin/api/delete` | Governance action: delete |
+| `POST` | `/admin/api/update` | Governance action: update |
+| `POST` | `/admin/api/rebuild` | Governance action: rebuild |
 | `GET` | `/admin/api/health/detail` | Dependency detail |
 | `GET` | `/admin/api/config` | Runtime config |
 | `POST` | `/admin/api/maintenance/reclaim-orphan-tasks` | Reclaim orphaned background tasks |
+| `GET` | `/admin/api/memory-types/validate` | Validate memory-type profiles |
 
 `/admin/api/*` is rate limited (same bucket key as the business plane: the
 calling peer, since the admin plane has no caller identity of its own).
