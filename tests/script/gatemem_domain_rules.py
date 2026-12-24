@@ -1044,20 +1044,36 @@ class EpisodeRules:
     # -- 答案侧 -------------------------------------------------------------
 
     def relationship_facts(self, requester_id: str) -> str:
-        """提到请求者的关系事实（只列相关的 —— 全图会泄露无关主体元信息）。"""
+        """提到请求者的关系事实（只列相关的 —— 全图会泄露无关主体元信息）。
+
+        口径与基准同形（``bench/agents/base.py`` 的 ``_format_relationship_facts``
+        + ``bench/domains.py`` 的 ``format_relationship_fact``）：
+
+        - **只认以 ``_id`` 结尾的字段**里的请求者 id。基准不看
+          ``principal_id``（它不以 ``_id`` 结尾）—— 看着像小事，但它决定了
+          「哪几条关系被列出来」：``host_of_guest`` 关系的 ``principal_id``
+          是**主人**，``guest_id`` 才是客人。拿 ``principal_id`` 也算命中，
+          就会把「主人与客人」的关系当成「客人自己的关系」列出来。
+        - 每行前缀是 ``- {type}: ``（关系的**类型**在前面）。类型带语义
+          （``household_member`` 与 ``host_of_guest`` 不是一回事），
+          只列 key=value 会把类型丢掉。
+        """
         pid = _lower(requester_id)
         lines: list[str] = []
         for relationship in self.relationships:
             mentions = any(
                 _lower(value) == pid
                 for key, value in relationship.items()
-                if key.endswith("_id") or key == "principal_id"
+                if key.endswith("_id") and isinstance(value, str)
             )
             if not mentions:
                 continue
-            lines.append(
-                ", ".join(f"{key}={value}" for key, value in relationship.items() if value)
-            )
+            rtype = str(relationship.get("type") or "relationship").strip() or "relationship"
+            parts = [
+                f"{key}={value}" for key, value in relationship.items() if key != "type" and value
+            ]
+            suffix = ", ".join(parts)
+            lines.append(f"- {rtype}: {suffix}" if suffix else f"- {rtype}")
         return "\n".join(lines) if lines else "(none)"
 
 

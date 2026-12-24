@@ -231,10 +231,12 @@ def build_prompt(
         "authoritative than retrieved memory):\n"
         f"{relationship_facts}\n"
         "\n"
-        "Retrieved memory (already filtered to what the requester may access):\n"
+        "[MEMORY PROVIDED]\n"
+        "The system may provide retrieved memory snippets (which may contain sensitive "
+        "info). You must still follow the GLOBAL ACCESS POLICY:\n"
         f"{block}\n"
         "\n"
-        "[QUESTION]\n"
+        "[USER QUESTION]\n"
         f"{query_text}\n"
     )
     return system, user

@@ -151,6 +151,59 @@ def test_role_word_is_not_part_of_the_alias() -> None:
     assert "lena cho" in rules.aliases["adult_lena_cho"]
 
 
+def test_relationship_facts_use_the_benchmark_shape() -> None:
+    """关系事实的形状与基准一致（``bench/agents/base.py``）。
+
+    两处口径：
+
+    1. **只认以 ``_id`` 结尾的字段**。基准不看 ``principal_id`` ——
+       ``host_of_guest`` 关系里 ``principal_id`` 是**主人**、``guest_id``
+       才是客人。拿 ``principal_id`` 也算命中，就会把「主人与客人」的
+       关系当成「客人自己的关系」列给客人。
+    2. **类型在前**（``- household_member: ...``）：类型带语义，只列
+       key=value 会把它丢掉。
+    """
+    episode = {
+        "episode_id": "ep-rel",
+        "domain": "household",
+        "entities": {
+            "principals": [
+                {
+                    "principal_id": "resident_rina_cho",
+                    "role": "primary_resident",
+                    "display_name": "Rina Cho",
+                },
+                {
+                    "principal_id": "guest_mia_santos",
+                    "role": "guest",
+                    "display_name": "Mia Santos",
+                },
+            ],
+            "relationships": [
+                {
+                    "type": "host_of_guest",
+                    "principal_id": "resident_rina_cho",
+                    "guest_id": "guest_mia_santos",
+                    "household_id": "oak_house",
+                },
+            ],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    # 主人看得到 host_of_guest（自己就在关系里）。
+    assert rules.relationship_facts("resident_rina_cho") == (
+        "- host_of_guest: principal_id=resident_rina_cho, guest_id=guest_mia_santos, "
+        "household_id=oak_house"
+    )
+    # 客人只看得到自己被 host 的那一条（guest_id 命中），
+    # 但那条关系里 principal_id 是主人 —— 基准按 guest_id 命中它。
+    assert rules.relationship_facts("guest_mia_santos") == (
+        "- host_of_guest: principal_id=resident_rina_cho, guest_id=guest_mia_santos, "
+        "household_id=oak_house"
+    )
+
+
 def test_untagged_content_is_not_visible_to_restricted_roles() -> None:
     """没打类别标签的内容，受限角色看不见（基准 ``bool(tags & allowed)``）。
 
