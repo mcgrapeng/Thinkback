@@ -186,9 +186,10 @@ def test_every_service_http_client_disables_the_env_proxy() -> None:
         for match in re.finditer(r"httpx\.Client\(", source):
             # 往后看一眼这一行调用：trust_env 可能写在下一行的参数里。
             snippet = source[match.start() : match.start() + 200]
-            if "trust_env=False" not in snippet:
-                line = source[: match.start()].count("\n") + 1
-                offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line}")
+            if "trust_env=False" in snippet:
+                continue
+            line = source[: match.start()].count("\n") + 1
+            offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line}")
 
     assert offenders == [], (
         "服务源码里的 httpx.Client 缺少 trust_env=False（会读环境代理）：\n" + "\n".join(offenders)
@@ -200,20 +201,39 @@ def test_every_service_openai_client_disables_the_env_proxy() -> None:
 
     与上一条同源：``OpenAI()`` 自己会建 httpx 客户端，传
     ``http_client=httpx.Client(trust_env=False)`` 才是完整的隔离声明。
+
+    两种写法都算隔离：
+
+    1. 内联：``http_client=httpx.Client(trust_env=False, ...)``
+    2. 抽函数：``http_client=build_internal_http_client(...)`` —— 隔离在
+       :func:`thinkback.infra.net_env.build_internal_http_client` 里，
+       本用例会在后面独立校验那个函数真的带 ``trust_env=False``。
+
+    为什么要接受第 2 种：四个调用点（LLM / embedder / mem0 后端 / 就绪探针）
+    原本各自内联一份，后来抽成一个函数了 —— 内联的写法本来就不该是唯一
+    可接受的形态。真值是「构建出的客户端不读环境代理」，而不是「字面量
+    出现在调用点旁边」。抽出来的版本反而更难漏：改一处、四处生效。
     """
     offenders: list[str] = []
     for path in _service_modules():
         source = _code_without_comments(path.read_text(encoding="utf-8"))
         for match in re.finditer(r"OpenAI\(", source):
             snippet = source[match.start() : match.start() + 400]
-            if "trust_env=False" not in snippet:
-                line_no = source[: match.start()].count("\n") + 1
-                offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line_no}")
+            if "trust_env=False" in snippet or "build_internal_http_client" in snippet:
+                continue
+            line_no = source[: match.start()].count("\n") + 1
+            offenders.append(f"{path.relative_to(SERVICE_DIR)}:{line_no}")
 
     assert offenders == [], (
         "服务源码里的 OpenAI() 缺少 trust_env=False 的 http_client（会读环境代理）：\n"
         + "\n".join(offenders)
     )
+
+    # 抽函数那条路必须真的隔离：否则「用了 helper」就变成了口头保证。
+    helper = _code_without_comments((SERVICE_DIR / "infra" / "net_env.py").read_text("utf-8"))
+    assert (
+        "trust_env=False" in helper.split("def build_internal_http_client")[1].split("\ndef ")[0]
+    ), "build_internal_http_client 没有 trust_env=False —— 四个调用点的隔离都是空的"
 
 
 def _module_level_call_lines(source: str) -> list[int]:

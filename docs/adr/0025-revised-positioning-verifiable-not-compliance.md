@@ -76,7 +76,7 @@ reasonable steps … to inform controllers」，
 
 ### 4. 但 GateMem 的数据揭示了一个更硬的约束
 
-**GateMem 榜单全表实测**（169 条，`assets/leaderboard.json`，2026-12-16）：
+**GateMem 榜单全表实测**（169 条，取自上游 `rzhub/GateMem` 的 `docs/assets/leaderboard.json`，2026-12-16 取数）：
 
 | 方法 | 均值 MGS |
 | --- | --- |
@@ -180,7 +180,7 @@ Long-Context 的值，Mem0 18.0 → 40.9）：**U 贡献 +22.9 分，而 31.0 �
 
 **证据**：个人侧唯一实证是 memU issue #342（**一个人**的抱怨）；
 个人开发者对「记忆系统」的付费能力低（Hindsight Cloud 按量、memU 云端免费）；
-而 Thinkback 当前形态（PG + Milvus + k8s + 27 端点 + 管理台）对个人开发者不可用。
+而 Thinkback 当前形态（PG + Milvus + k8s + 24 个 HTTP 端点 + 管理台）对个人开发者不可用。
 
 **⇒ 个人侧走「托管」而不是「自建部署」**（自建部署是伪需求），但**先不投入**——
 等企业侧或评测侧出成果再做。

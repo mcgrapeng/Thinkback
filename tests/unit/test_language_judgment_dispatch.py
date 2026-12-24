@@ -104,7 +104,7 @@ def test_english_grounding_only_judges_values_and_proper_nouns() -> None:
     普通词都当成否决 token，而 mem0 的抽取是加法式改写（把「我说过」补成
     「Patient Elena Park reported …」），合理改写被大量误判成编造。
 
-    实测：逐词接地放行 9%，确定值口径放行 64%。
+    实测：逐词接地放行 9%，确定值 + 专有名词口径放行 39%（实测 13/33）。
     """
     attribution = resolve_attribution(
         [

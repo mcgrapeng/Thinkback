@@ -56,7 +56,7 @@ This is **deployment scoping, not access control**: inside an allowed namespace,
 | `GET` | `/v2/memory/items/{memory_id}` | Fetch one memory |
 | `GET` | `/v2/memory/types` | Registered memory types of a namespace and their policies (TTL, classification, conflict, source roles, recall budget) |
 | `POST` | `/v2/memory/update` | Edit the text of one memory |
-| `GET` | `/v2/memory/export` | Export an offline-verifiable compliance report (lineage, retention summary, erase proofs) for a user and namespace |
+| `GET` | `/v2/memory/export` | Export an offline-verifiable memory lineage report (per-memory salted digests, policy versions, retention summary, erase proofs) for a user and namespace |
 | `GET` | `/v2/memory/tasks/{task_id}` | Async task state (retry, last_error, result); requires `user_id` and `namespace`, and only returns a task owned by that user and namespace |
 | `GET` | `/v2/memory/l3/background-status` | L3 background queue and worker status |
 

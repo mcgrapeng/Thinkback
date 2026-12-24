@@ -465,9 +465,9 @@ def _english_grounding_tokens(text: str) -> tuple[str, ...]:
     「Patient Elena Park reported …」），改写必然带来源文本没有的普通词
     （reported / during / early / clinic …）⇒ 合理改写被大量误判成编造。
 
-    实测（GateMem medical domain 的真实抽取事实）：逐词接地只放行 **9%**，
-    改成确定值口径放行 **64%**，而值类编造（150 mcg / 6500 mg / 4829 /
-    june）与实体类编造（Zeus project）**全部仍被拦**。
+    实测（GateMem medical domain 的真实抽取事实，用**实际实现**复核）：逐词接地只放行
+    **9%**，本口径（确定值 + 专有名词）放行 **39%**（实测 13/33），而值类编造
+    （150 mcg / 6500 mg / 4829 / june）与实体类编造（Zeus project）**全部仍被拦**。
 
     判定范围
     --------

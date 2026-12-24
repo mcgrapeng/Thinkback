@@ -19,7 +19,7 @@
 
 [English](README.md) · **简体中文**
 
-**可被验证的记忆治理。** 三层显式记忆，召回前就先按身份过滤，擦除会告诉你原文还在哪，外加一个从不撒谎的 `degraded`。
+**可被验证的记忆治理。** 三层显式记忆，召回前先按身份过滤（默认关，`MEMORY_ADMISSION_ENABLED=true` 才启用），擦除会告诉你原文还在哪，外加一个从不撒谎的 `degraded`。
 
 两个错点定住「可被验证」是什么意思。[OWASP 大语言模型应用 Top 10](https://genai.owasp.org/llm-top-10/) 定风险面 —— LLM04 数据与模型投毒、LLM08 向量与嵌入弱点，后者写明「在多租户环境中，多类用户或应用共用同一向量库时，存在用户或查询之间的上下文泄漏风险」，防护建议是「实施细粒度访问控制与权限感知的向量与嵌入存储」。[GateMem](https://github.com/rzhub/GateMem) 定度量 —— `MGS = Utility × (1 − 越权泄漏率) × (1 − 主动遗忘失败率)`，衡量多主体共享记忆下的记忆治理；它自己的榜单说，没有任何方法同时做到强效用、稳访问控制与可靠的主动遗忘。
 
@@ -132,8 +132,10 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 Thinkback 不声称自己在 GateMem 榜单上领先 —— 它没跑过该基准的 LLM-judge 打分，
 而榜单上最强的基线（长上下文，即把全部历史塞进 prompt）MGS 是 49.0，Mem0 是
-18.0，差距主体在效用项。它做的是让那三个维度在自己的代码里可度量：效用能归因到
-策略版本，访问控制落在检索查询里，擦除能报出现在还在哪。
+18.0，差距主体在效用项。它做的是让那三个维度**可归因**（失分归因）：效用、
+访问控制或遗忘的失分，能追到某一条记忆的策略版本、预期受众与擦除档位，而不只是一个总分。
+`GET /v2/memory/export` 逐条给出这些信息（`policy_version`、`extraction_prompt_version`、
+`trust_level`、`erased_tier`、`suppressed_reason`）—— 分数因此能解释而不只是被报出来。
 
 | 能力 | 不一样在哪 |
 | --- | --- |
@@ -556,7 +558,7 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 | GET | `/v2/memory/items` | 列出长期记忆（`user_id` 必填） |
 | GET | `/v2/memory/items/{memory_id}` | 单条长期记忆详情 |
 | GET | `/v2/memory/tasks/{task_id}` | 查询后台任务终态（按 `user_id` + `namespace` 校验归属） |
-| GET | `/v2/memory/export` | 导出记忆谱系、保留期摘要与擦除证明组成的合规报告 |
+| GET | `/v2/memory/export` | 导出记忆谱系报告：逐条带盐散列、策略版本、保留期摘要与擦除证明，可离线核验 |
 | GET | `/v2/memory/l3/background-status` | L3 后台写队列状态 |
 
 管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。健康检查：`/health/live`、`/health/ready`、`/health/metrics`。
