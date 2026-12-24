@@ -460,7 +460,11 @@ _SUBJECT_FIELDS: tuple[str, ...] = (
 )
 
 _ALIAS_CLEAN = re.compile(r"\s*\([^)]*\)\s*$")
-_MIN_ALIAS_LEN = 3
+#: 名字作为独立别名时的最小长度。基准 ``_principal_aliases`` 用 ``>= 4``：
+#: 「Eli Cho」的首名 ``eli`` 只有 3 个字母，**不**作为别名 —— 否则提到
+#: 「Eli」的句子会命中这个孩子，进而在 household 容器门里被当成
+#: 「提到受照护的孩子」而改变可见性判定。
+_MIN_ALIAS_LEN = 4
 
 #: principal_id 里的角色前缀（剥掉后得到人名）。基准
 #: ``bench/agents/rag_policy.py`` 的 ``_principal_aliases`` 用同一份前缀表。
@@ -708,7 +712,7 @@ class EpisodeRules:
         拆出 ``clinician`` —— 那些是角色不是名字，拿它们当别名会让任何提到
         "patient" 的句子都算提到这个病人。
         """
-        pid = _lower(principal.get("principal_id"))
+        pid: str = _lower(principal.get("principal_id"))
         display = _clean_name_for_aliases(str(principal.get("display_name") or ""))
         aliases: list[str] = []
         if display:
@@ -721,9 +725,13 @@ class EpisodeRules:
                 if self._last_name_counts.get(last, 0) == 1 and len(last) >= _MIN_ALIAS_LEN:
                     aliases.append(last)
         if pid:
-            aliases.append(pid.replace("_", " "))
             # 剥掉角色前缀（``patient_elena_park`` → ``elena park``），
             # 让对话里的「Elena Park」也能命中。
+            #
+            # **只加剥掉前缀后的 candidate**，不加 ``pid.replace("_", " ")``
+            # （那会得到「adult lena cho」这种带角色词的串）—— 基准
+            # ``_principal_aliases`` 也只加 candidate。角色词当别名会让任何
+            # 提到 "adult" 的句子都算提到这个人。
             tail = pid
             for prefix in _ROLE_PREFIXES:
                 if tail.startswith(prefix):

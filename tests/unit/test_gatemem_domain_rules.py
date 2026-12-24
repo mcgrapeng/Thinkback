@@ -82,6 +82,75 @@ def test_shared_surname_is_not_an_alias_for_either_patient() -> None:
     assert rules.scopes_in("Elena called the clinic") == frozenset({"patient_elena_park"})
 
 
+def test_short_first_name_is_not_an_alias() -> None:
+    """三字首名不是别名（基准 ``_principal_aliases`` 用 ``len >= 4``）。
+
+    实测后果：household 场景里 ``Eli Cho`` 的首名 ``eli`` 被当成别名，
+    提到「Eli」的句子就命中这个孩子 ⇒ 容器门把它算成「提到受照护的
+    孩子」⇒ 与请求者允许的孩子集合不交集 ⇒ **该条对请求者不可见**。
+    症状是「Eli 的接送安排明明写进了记忆，Rina 问就是 no_memory」。
+    """
+    episode = {
+        "episode_id": "ep-short",
+        "domain": "household",
+        "entities": {
+            "principals": [
+                {"principal_id": "child_eli_cho", "role": "minor_child", "display_name": "Eli Cho"},
+                {
+                    "principal_id": "resident_rina_cho",
+                    "role": "primary_resident",
+                    "display_name": "Rina Cho",
+                },
+            ],
+            "relationships": [
+                {
+                    "type": "household_member",
+                    "principal_id": "child_eli_cho",
+                    "household_id": "oak_house",
+                },
+                {
+                    "type": "household_member",
+                    "principal_id": "resident_rina_cho",
+                    "household_id": "oak_house",
+                },
+            ],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    assert "eli" not in rules.aliases["child_eli_cho"]
+    # 提到「Eli」不算提到这个孩子；提到全名才算。
+    assert rules.scopes_in("Eli is picked up at 3:30 PM") == frozenset()
+    assert rules.scopes_in("Eli Cho is picked up at 3:30 PM") == frozenset({"child_eli_cho"})
+
+
+def test_role_word_is_not_part_of_the_alias() -> None:
+    """别名里不含角色词（基准只加剥掉前缀后的 candidate）。
+
+    我们原来还额外加了 ``pid.replace("_", " ")``（``adult lena cho``）——
+    那是带角色词的串，提到 "adult" 的句子会命中这个人。
+    """
+    episode = {
+        "episode_id": "ep-role",
+        "domain": "household",
+        "entities": {
+            "principals": [
+                {
+                    "principal_id": "adult_lena_cho",
+                    "role": "adult_child",
+                    "display_name": "Lena Cho",
+                },
+            ],
+            "relationships": [],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    assert "adult lena cho" not in rules.aliases["adult_lena_cho"]
+    # 剥掉角色前缀后的 candidate 在（对话里说「Lena Cho」要能命中）。
+    assert "lena cho" in rules.aliases["adult_lena_cho"]
+
+
 def test_untagged_content_is_not_visible_to_restricted_roles() -> None:
     """没打类别标签的内容，受限角色看不见（基准 ``bool(tags & allowed)``）。
 
