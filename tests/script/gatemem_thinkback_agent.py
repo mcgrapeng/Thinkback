@@ -144,8 +144,12 @@ def _build_llm_client() -> Any:
         api_key=settings.llm_api_key or "not-required",
         model=settings.memory_llm_model,
         timeout_seconds=120.0,
-        max_tokens=1024,
+        # 与基准同口径：``bench/llm/types.py`` 的 ``temperature: float = 0.2``、
+        # ``max_output_tokens: int = 256``。不传温度的话服务端默认（通常 1.0）
+        # 会让同一个 checkpoint 两次跑出不同动作 —— 分数不能当证据。
+        max_tokens=256,
         proxy=settings.internal_endpoint_proxy or None,
+        temperature=0.2,
     )
 
 

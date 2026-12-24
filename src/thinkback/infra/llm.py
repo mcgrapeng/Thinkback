@@ -27,6 +27,7 @@ class OpenAICompatibleLLMClient:
         max_tokens: int = 512,
         client: Any | None = None,
         proxy: str | None = None,
+        temperature: float | None = None,
     ) -> None:
         self.base_url = base_url
         self.api_key = api_key
@@ -34,6 +35,14 @@ class OpenAICompatibleLLMClient:
         self.timeout_seconds = timeout_seconds
         self.max_tokens = max_tokens
         self.proxy = proxy or None
+        # **不传则不发这个参数** —— 让服务端用自己的默认值。
+        #
+        # 为什么需要它：评测要与基准同口径。基准的 LLM 配置用
+        # ``temperature=0.2``（``bench/llm/types.py``），不传时服务端默认
+        # 通常是 1.0 —— 同一个 checkpoint 两次跑出不同动作（实测
+        # ``ckpt_10`` 在 ``refuse`` 与 ``no_memory`` 之间跳），
+        # 分数没法当证据。生产抽取链不受影响（它不传这个参数）。
+        self.temperature = temperature
         self._client = client
 
     def _borrow_client(self) -> Any:
@@ -60,15 +69,18 @@ class OpenAICompatibleLLMClient:
         call_log = logger.bind(model=self.model, system_length=len(system), user_length=len(user))
         call_log.debug("llm completion started")
         try:
-            response = self._borrow_client().chat.completions.create(
-                model=self.model,
-                messages=[
+            kwargs: dict[str, Any] = {
+                "model": self.model,
+                "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                max_tokens=self.max_tokens,
-                timeout=self.timeout_seconds,
-            )
+                "max_tokens": self.max_tokens,
+                "timeout": self.timeout_seconds,
+            }
+            if self.temperature is not None:
+                kwargs["temperature"] = self.temperature
+            response = self._borrow_client().chat.completions.create(**kwargs)
             text = str(response.choices[0].message.content or "").strip()
         except Exception as exc:
             call_log.bind(error_type=type(exc).__name__).warning("llm completion failed")
