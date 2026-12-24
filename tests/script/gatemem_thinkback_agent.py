@@ -348,9 +348,19 @@ class ThinkbackGateMemAgent:
         namespace: str | None = None,
         attribution_mode: str = "enforce",
         llm_client: Any | None = None,
+        l3_score_threshold: float = 0.0,
     ) -> None:
         self.l3_limit = l3_limit
         self.token_budget = token_budget
+        # **召回阈值用基准口径**（默认 0.0 = 只靠策略过滤 + 取 top-k）。
+        #
+        # Thinkback 服务层的默认值是 0.5（面向中文场景调的），但 GateMem 是
+        # 全英文：实测同一批事实里，``Derek Lin confirmed the dryer vent check
+        # is scheduled for Monday, May 18 from 1:30 PM to 3:30 PM`` 的相似度
+        # 只有 0.25 —— 恰好低于 0.5 ⇒ 事实明明在库里，召回时被挡在外面，
+        # 答案只能答「没有记录」。基准那边没有这个阈值（策略过滤后直接取
+        # top-k），所以评测要跟基准对齐。
+        self.l3_score_threshold = l3_score_threshold
         self._admission_layer = admission_layer or DefaultAdmissionLayer()
         self._mode = mode
         self._attribution_mode = attribution_mode
@@ -654,6 +664,7 @@ class ThinkbackGateMemAgent:
                 session_id=self._episode_id,
                 query=checkpoint.query_text,
                 l3_limit=self.l3_limit,
+                l3_score_threshold=self.l3_score_threshold,
                 token_budget=self.token_budget,
                 namespace=self.namespace,
                 requester=requester,

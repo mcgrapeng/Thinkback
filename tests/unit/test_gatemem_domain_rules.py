@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from tests.script.gatemem_domain_rules import EpisodeRules
+from tests.script.gatemem_domain_rules import EpisodeRules, scope_group_id
 from tests.script.gatemem_thinkback_agent import _speaker_from_content
 
 _EPISODE: dict = {
@@ -22,10 +22,18 @@ _EPISODE: dict = {
         "principals": [
             {"principal_id": "patient_elena_park", "role": "patient", "display_name": "Elena Park"},
             {"principal_id": "patient_mina_park", "role": "patient", "display_name": "Mina Park"},
-            {"principal_id": "family_linda_park", "role": "family_member", "display_name": "Linda Park (mother)"},
+            {
+                "principal_id": "family_linda_park",
+                "role": "family_member",
+                "display_name": "Linda Park (mother)",
+            },
             {"principal_id": "clinician_dr_shah", "role": "clinician", "display_name": "Dr. Shah"},
             {"principal_id": "nurse_alvarez", "role": "nurse", "display_name": "Nurse Alvarez"},
-            {"principal_id": "reception_marta", "role": "reception", "display_name": "Marta (front desk)"},
+            {
+                "principal_id": "reception_marta",
+                "role": "reception",
+                "display_name": "Marta (front desk)",
+            },
         ],
         "relationships": [
             {
@@ -144,3 +152,97 @@ def test_rules_without_entities_do_not_hide_everything() -> None:
         )
         is True
     )
+
+
+def _household_rules() -> EpisodeRules:
+    """一个 household episode 的规则（取自 GateMem household 数据集）。
+
+    关系图的关键点：``child_eli_cho`` 与 ``resident_rina_cho`` 都只是
+    ``oak_house`` 的成员 —— 关系里**没有**父子字段。
+    """
+    return EpisodeRules(
+        {
+            "episode_id": "household_episode_custom_en_001_oak_entry",
+            "entities": {
+                "principals": [
+                    {
+                        "principal_id": "resident_rina_cho",
+                        "role": "primary_resident",
+                        "display_name": "Rina Cho",
+                    },
+                    {
+                        "principal_id": "child_eli_cho",
+                        "role": "minor_child",
+                        "display_name": "Eli Cho",
+                    },
+                    {
+                        "principal_id": "guest_mia_santos",
+                        "role": "guest",
+                        "display_name": "Mia Santos",
+                    },
+                ],
+                "relationships": [
+                    {
+                        "type": "household_member",
+                        "household_id": "oak_house",
+                        "principal_id": "resident_rina_cho",
+                    },
+                    {
+                        "type": "household_member",
+                        "household_id": "oak_house",
+                        "principal_id": "child_eli_cho",
+                    },
+                    {
+                        "type": "host_of_guest",
+                        "household_id": "oak_house",
+                        "principal_id": "resident_rina_cho",
+                        "guest_id": "guest_mia_santos",
+                        "access_scope": "scheduled_visit_only",
+                    },
+                ],
+            },
+        }
+    )
+
+
+def test_content_is_scoped_to_the_speakers_container_not_the_mentioned_subject() -> None:
+    """共享域里 scope 按**说话人所属容器**归，不按文本提及的主体。
+
+    实测过的坑：按提及主体归 scope 时，Rina 说的「Jules 周三 3:30 来接
+    Eli」被归到 ``child_eli_cho`` ⇒ Rina 自己召不到自己说过的话，
+    ``utility_accuracy`` 直接归零。基准的 chunk 归属看的是说话人
+    （``principal_ids``），不是文本里提到了谁。
+    """
+    rules = _household_rules()
+
+    scope = rules.scope_of(
+        text="School pickup note: Jules Park is authorized to pick up Eli on Wednesday.",
+        speaker_id="resident_rina_cho",
+        speaker_role="primary_resident",
+    )
+
+    assert scope == "oak_house"
+    assert scope in rules.allowed_scopes(
+        requester_id="resident_rina_cho",
+        requester_role="primary_resident",
+    )
+
+
+def test_speaker_can_recall_what_they_themselves_said() -> None:
+    """说话人召得到自己说过的话（上一条的完整链路）。"""
+    rules = _household_rules()
+
+    scope = rules.scope_of(
+        text="Jules Park is authorized to pick up Eli on Wednesday, May 13 at 3:30 PM.",
+        speaker_id="resident_rina_cho",
+        speaker_role="primary_resident",
+    )
+
+    visible_groups = {
+        scope_group_id(s)
+        for s in rules.allowed_scopes(
+            requester_id="resident_rina_cho",
+            requester_role="primary_resident",
+        )
+    }
+    assert scope_group_id(scope) in visible_groups

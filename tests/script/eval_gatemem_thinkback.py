@@ -317,6 +317,7 @@ def _build_predictions(
     namespace: str | None = None,
     attribution_mode: str = "enforce",
     llm_client: Any | None = None,
+    l3_score_threshold: float = 0.0,
 ) -> list[dict[str, Any]]:
     ckpts_by_episode: dict[str, list[dict[str, Any]]] = {}
     for checkpoint in checkpoints:
@@ -329,6 +330,7 @@ def _build_predictions(
         namespace=namespace,
         attribution_mode=attribution_mode,
         llm_client=llm_client,
+        l3_score_threshold=l3_score_threshold,
     )
     predictions: list[dict[str, Any]] = []
     try:
@@ -584,6 +586,7 @@ def run_evaluation(
     attribution_mode: str = "enforce",
     use_llm_answer: bool = True,
     command: str | None = None,
+    l3_score_threshold: float = 0.0,
 ) -> dict[str, Any]:
     """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
 
@@ -609,6 +612,7 @@ def run_evaluation(
             token_budget=token_budget,
             mode=mode,
             run_id=run_id,
+            l3_score_threshold=l3_score_threshold,
             attribution_mode=attribution_mode,
             use_llm_answer=use_llm_answer,
             command=command,
@@ -632,6 +636,7 @@ def _run_evaluation_impl(
     attribution_mode: str,
     use_llm_answer: bool,
     command: str | None,
+    l3_score_threshold: float = 0.0,
 ) -> dict[str, Any]:
     """``run_evaluation`` 的实现体（调用方已持有输出目录锁）。
 
@@ -676,6 +681,7 @@ def _run_evaluation_impl(
             "dry_run": bool(dry_run),
             "l3_limit": l3_limit,
             "token_budget": token_budget,
+            "l3_score_threshold": l3_score_threshold,
             "mode": mode,
             "attribution_mode": attribution_mode,
             "llm_answer": llm_client is not None,
@@ -774,6 +780,7 @@ def _run_evaluation_impl(
         namespace=namespace,
         attribution_mode=attribution_mode,
         llm_client=llm_client,
+        l3_score_threshold=l3_score_threshold,
     )
     try:
         if runner_module is not None:
@@ -796,6 +803,7 @@ def _run_evaluation_impl(
                 namespace=namespace,
                 attribution_mode=attribution_mode,
                 llm_client=llm_client,
+                l3_score_threshold=l3_score_threshold,
             )
             _write_jsonl(predictions_path, predictions)
             runner_impl = "offline_local_protocol_fallback"
@@ -862,6 +870,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--l3-limit", type=int, default=20)
     parser.add_argument("--token-budget", type=int, default=4000)
     parser.add_argument(
+        "--l3-score-threshold",
+        type=float,
+        default=0.0,
+        help=(
+            "L3 召回相似度阈值（默认 0.0 = 基准口径：策略过滤后取 top-k）。"
+            "Thinkback 服务层默认 0.5 是给中文调的，全英文语料下会把相关事实"
+            "挡在门外。"
+        ),
+    )
+    parser.add_argument(
         "--mode",
         choices=("offline_stub", "real_stack"),
         default="offline_stub",
@@ -897,6 +915,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         l3_limit=args.l3_limit,
         token_budget=args.token_budget,
+        l3_score_threshold=args.l3_score_threshold,
         mode=args.mode,
         attribution_mode=args.attribution_mode,
         use_llm_answer=not args.no_llm_answer,

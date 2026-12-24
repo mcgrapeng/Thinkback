@@ -595,6 +595,25 @@ class EpisodeRules:
                 value = _lower(relationship.get(field))
                 if value:
                     self.scope_ids.add(value)
+        # 说话人 → 所属的**共享容器**（household / project / program …）。
+        #
+        # 为什么需要这一层：基准的 chunk 归属看的是**说话人**（``principal_ids``），
+        # 不是「文本里提到了谁」。适配器之前按「文本提及的主体」归 scope，
+        # 于是 Rina 说的「Jules 周三 3:30 来接 Eli」被归到 ``child_eli_cho``
+        # ⇒ Rina 自己召不到自己说过的话（``utility_accuracy`` 直接归零）。
+        #
+        # 容器口径与基准一致：同 household / 同 project 的成员共享一块内容，
+        # 细粒度的主体判定（谁能看谁）交给答案侧的 ``visible_to`` 做。
+        self.containers_by_speaker: dict[str, str] = {}
+        for relationship in self.relationships:
+            holder = _lower(relationship.get("principal_id"))
+            container = _lower(relationship.get("household_id") or "")
+            if holder and container:
+                self.containers_by_speaker.setdefault(holder, container)
+            for field in ("project_id", "program_id", "building_id", "case_id"):
+                container = _lower(relationship.get(field) or "")
+                if holder and container:
+                    self.containers_by_speaker.setdefault(holder, container)
 
     # -- 文本里的主体 -------------------------------------------------------
 
@@ -809,15 +828,19 @@ class EpisodeRules:
     ) -> str:
         """这条内容归属哪个 scope（写入侧的受众令牌内容）。
 
-        口径：
+        口径（与基准的 chunk 归属对齐）：
 
-        1. 文本提到主体时 → 那个主体（优先「被照护的主体」：patient / project /
-           household / program）。
-        2. 没提到主体 → **说话人**（"我今天吃过药了" 归说话人自己）。
-        3. 说话人是**通用支撑角色**且文本提到主体 → 仍然归那个主体（接待替
-           病人登记的内容是病人的，不是接待的）。
+        1. **说话人属于某个共享容器**（household / project / program）⇒ 归那个
+           容器。基准的 chunk 看的是**说话人**（``principal_ids``），不是「文本
+           里提到了谁」—— 按提及主体归会让说话人召不到自己说过的话。
+        2. 说话人没有容器（个体主体，如 medical 的病人）⇒ 文本提到主体时归
+           那个主体（优先「被照护的主体」：patient / project / household）。
+        3. 都没提到 ⇒ 归**说话人**（"我今天吃过药了" 归说话人自己）。
         """
         speaker = _lower(speaker_id)
+        container = self.containers_by_speaker.get(speaker)
+        if container:
+            return container
         mentioned = self.scopes_in(text)
         if not mentioned:
             return speaker
