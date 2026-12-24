@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
 
-from tests.script.eval_gatemem_thinkback import run_evaluation
+from tests.script.eval_gatemem_thinkback import (
+    _acquire_output_lock,
+    _release_output_lock,
+    run_evaluation,
+)
 from tests.script.gatemem_thinkback_agent import (
     GateMemCheckpointView,
     GateMemTurn,
@@ -225,3 +230,44 @@ def test_runner_generates_predictions_and_scores_for_installed_checkout(tmp_path
     assert manifest["counts"]["scores"] == 2
     assert (tmp_path / "out" / "predictions.jsonl").is_file()
     assert (tmp_path / "out" / "scores.jsonl").is_file()
+
+
+def test_output_lock_is_exclusive_and_released_after_run(tmp_path: Path) -> None:
+    """同一 ``--out-dir`` 只能有一个评测进程在跑。
+
+    实测踩过的坑：两批评测进程并发写同一个 out_dir，官方 runner 的 append
+    写与后写 summary 的进程互相覆盖 —— ``predictions.jsonl`` 出现 1514 行
+    / unique 579，而三个 domain 的 ``summary.json`` 来自**三个不同的代码
+    版本**（manifest 里的 ``thinkback_head`` 各不相同）。这样的分数无法解释。
+    """
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    lock = _acquire_output_lock(out_dir)
+    assert lock is not None
+    # 第二个进程拿不到锁
+    assert _acquire_output_lock(out_dir) is None
+
+    _release_output_lock(lock)
+    assert not lock.exists()
+    # 释放后可以再拿
+    lock2 = _acquire_output_lock(out_dir)
+    assert lock2 is not None
+    _release_output_lock(lock2)
+
+
+def test_output_lock_takes_over_orphan_but_refuses_live_process(tmp_path: Path) -> None:
+    """崩溃留下的孤儿锁要能接管；活着的进程持有的锁不能抢。"""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    lock_path = out_dir / ".eval.lock"
+
+    # 孤儿锁：进程号不存在 ⇒ 接管
+    lock_path.write_text("999999999\n2020-01-01T00:00:00+00:00\n", encoding="utf-8")
+    lock = _acquire_output_lock(out_dir)
+    assert lock is not None
+    _release_output_lock(lock)
+
+    # 活进程持有的锁 ⇒ 拒绝
+    lock_path.write_text(f"{os.getpid()}\n2020-01-01T00:00:00+00:00\n", encoding="utf-8")
+    assert _acquire_output_lock(out_dir) is None

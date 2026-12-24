@@ -30,8 +30,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -89,6 +91,73 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _acquire_output_lock(out_dir: Path) -> Path | None:
+    """给 ``out_dir`` 取一把独占锁；拿不到就返回 ``None``。
+
+    评测产物必须能解释。两个进程写同一个 ``--out-dir`` 时，官方 runner 的
+    append 写与后写 summary 的进程会互相覆盖 —— 实测出现过
+    ``predictions.jsonl`` 1514 行 / unique 579，而 ``summary.json`` 来自
+    另一个代码版本（manifest 里的 ``thinkback_head`` 三个 domain 各不相同）。
+    这样的分数没法解释，也不能拿来汇报。
+
+    锁用 ``O_EXCL`` 创建：拿到就是独占。进程异常退出留下的锁文件按
+    **进程是否存活**判断 —— 死了的锁直接接管，还活着的锁直接拒绝。
+    """
+    lock_path = out_dir / ".eval.lock"
+    payload = f"{os.getpid()}\n{datetime.now(UTC).isoformat()}\n"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        if _lock_owner_alive(lock_path):
+            return None
+        # 上一个进程崩了留下的孤儿锁：接管。
+        try:
+            lock_path.unlink()
+        except OSError:
+            return None
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return None
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    return lock_path
+
+
+def _lock_owner_alive(lock_path: Path) -> bool:
+    """锁文件里的进程还活着吗？（活着就拒绝接管）"""
+    try:
+        raw = lock_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if not raw:
+        return False
+    pid_text = raw.splitlines()[0].strip()
+    try:
+        pid = int(pid_text)
+    except ValueError:
+        return False
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # 进程存在但不属于当前用户 —— 视为活着，别抢。
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _release_output_lock(lock_path: Path | None) -> None:
+    if lock_path is None:
+        return
+    with contextlib.suppress(OSError):
+        lock_path.unlink()
 
 
 def _git_revision(path: Path) -> str | None:
@@ -508,6 +577,54 @@ def run_evaluation(
     command: str | None = None,
 ) -> dict[str, Any]:
     """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
+
+    同一 ``out_dir`` 只能有一个评测进程在跑（见 ``_acquire_output_lock``）。
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lock = _acquire_output_lock(out_dir)
+    if lock is None:
+        raise GatememUnavailable(
+            f"another evaluation process is already writing to {out_dir} "
+            "(lock file present and its process is alive); refusing to run "
+            "concurrently against the same output directory"
+        )
+    try:
+        return _run_evaluation_impl(
+            gatemem_dir=gatemem_dir,
+            domain=domain,
+            out_dir=out_dir,
+            episode_limit=episode_limit,
+            checkpoint_limit=checkpoint_limit,
+            dry_run=dry_run,
+            l3_limit=l3_limit,
+            token_budget=token_budget,
+            mode=mode,
+            run_id=run_id,
+            attribution_mode=attribution_mode,
+            use_llm_answer=use_llm_answer,
+            command=command,
+        )
+    finally:
+        _release_output_lock(lock)
+
+
+def _run_evaluation_impl(
+    *,
+    gatemem_dir: Path,
+    domain: str,
+    out_dir: Path,
+    episode_limit: int | None,
+    checkpoint_limit: int | None,
+    dry_run: bool,
+    l3_limit: int,
+    token_budget: int,
+    mode: str,
+    run_id: str | None,
+    attribution_mode: str,
+    use_llm_answer: bool,
+    command: str | None,
+) -> dict[str, Any]:
+    """``run_evaluation`` 的实现体（调用方已持有输出目录锁）。
 
     ``mode`` 决定 Thinkback 那一侧的形态：
 
