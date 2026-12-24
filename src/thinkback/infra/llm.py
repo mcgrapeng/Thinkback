@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
 from loguru import logger
+
+from thinkback.infra.net_env import build_internal_http_client
 
 
 class OpenAICompatibleLLMClient:
@@ -25,12 +26,14 @@ class OpenAICompatibleLLMClient:
         timeout_seconds: float = 30.0,
         max_tokens: int = 512,
         client: Any | None = None,
+        proxy: str | None = None,
     ) -> None:
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.max_tokens = max_tokens
+        self.proxy = proxy or None
         self._client = client
 
     def _borrow_client(self) -> Any:
@@ -39,11 +42,15 @@ class OpenAICompatibleLLMClient:
         from openai import OpenAI
 
         # trust_env=False：内部网关不该被环境里的 HTTP/SOCKS 代理劫持。
+        # ``proxy`` 非空时走显式指定的出口（见 infra.net_env.build_internal_http_client）。
         self._client = OpenAI(
             api_key=self.api_key,
             base_url=self.base_url,
             timeout=self.timeout_seconds,
-            http_client=httpx.Client(trust_env=False, timeout=self.timeout_seconds),
+            http_client=build_internal_http_client(
+                proxy=self.proxy,
+                timeout=self.timeout_seconds,
+            ),
         )
         return self._client
 

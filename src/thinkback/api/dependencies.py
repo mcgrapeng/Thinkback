@@ -137,6 +137,7 @@ def get_memory_backend(config: Settings | None = None) -> MemoryBackend:
         embedding_model=current_settings.memory_embedding_model,
         embedding_model_dims=current_settings.memory_embedding_dims,
         history_db_path=current_settings.mem0_history_db_path,
+        http_client_proxies=current_settings.internal_endpoint_proxy or None,
     )
     mirror = None
     if current_settings.memory_milvus_mirror_collection:

@@ -15,6 +15,7 @@ import httpx
 from loguru import logger
 from mem0.configs.embeddings.base import BaseEmbedderConfig
 from mem0.embeddings.base import EmbeddingBase
+from mem0.utils.http import build_http_client
 from openai import OpenAI
 
 
@@ -34,10 +35,14 @@ class OpenAICompatibleEmbeddingNoDimensions(EmbeddingBase):  # type: ignore[misc
         base_url = self.config.openai_base_url or "http://embedding.example.internal:7345/v1"
         # trust_env=False：内部网关不该被环境里的 HTTP/SOCKS 代理劫持
         # （SOCKS 代理还会因为缺 socksio 直接构造失败）。
+        # ``http_client_proxies`` 是 mem0 **官方**的代理注入口：非空时按它建
+        # 客户端（走指定出口），空时就是 trust_env=False 的直连。
+        # 用途：「直连内网 IP 被网络策略拦掉、必须经跳板机」的部署场景。
         self.client = OpenAI(
             api_key=api_key,
             base_url=base_url,
-            http_client=httpx.Client(trust_env=False),
+            http_client=build_http_client(getattr(self.config, "http_client_proxies", None))
+            or httpx.Client(trust_env=False),
         )
         logger.bind(
             model=self.config.model,

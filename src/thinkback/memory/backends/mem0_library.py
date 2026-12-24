@@ -18,7 +18,6 @@ from pathlib import Path
 from threading import BoundedSemaphore, Lock, RLock
 from typing import Any
 
-import httpx
 from loguru import logger
 
 from thinkback.domain.engine import EngineCapabilities
@@ -39,6 +38,7 @@ from thinkback.infra.milvus_collection import (
     delete_mirror_rows,
     mirror_rows,
 )
+from thinkback.infra.net_env import build_internal_http_client
 
 #: 单条 DELETE 的占位符上限。SQLite 对一条语句的变量数有上限（老版本 999），
 #: ALL 范围要一次清几千个 memory_id，必须分块。
@@ -80,12 +80,18 @@ def build_mem0_library_config(
     embedding_model: str,
     history_db_path: str,
     embedding_model_dims: int,
+    http_client_proxies: str | None = None,
 ) -> dict[str, Any]:
     """Build the Mem0 Library config used by thinkback's L3 backend.
 
     ``embedding_model_dims`` 必须由调用方显式传入并与实际 embedding endpoint 输出维度一致。
     不提供默认值是为了避免与 Milvus collection 维度不匹配的隐式地雷：
     若维度与已建 collection 不符，Mem0 会在写入时抛维度错误。
+
+    ``http_client_proxies`` 是 mem0 官方的代理注入口（``BaseEmbedderConfig`` /
+    ``LLMConfig`` 都认）。默认 ``None`` = 直连（``trust_env=False``），即
+    内部端点不该被机器上的 HTTP/SOCKS 代理劫持。只有「直连内网 IP 被网络
+    策略拦掉、必须经跳板机」的部署场景才需要显式给出口。
     """
 
     milvus_config: dict[str, Any] = {
@@ -106,6 +112,9 @@ def build_mem0_library_config(
         llm_config["openai_base_url"] = llm_base_url
     if embedding_base_url:
         embedder_config["openai_base_url"] = embedding_base_url
+    if http_client_proxies:
+        embedder_config["http_client_proxies"] = http_client_proxies
+        llm_config["http_client_proxies"] = http_client_proxies
     return {
         "vector_store": {
             "provider": "milvus",
@@ -168,12 +177,40 @@ def _no_env_proxy_for_internal_endpoints() -> Iterator[None]:
                 os.environ[key] = value
 
 
-def _disable_env_proxy_for_mem0_llm(memory: Any) -> None:
+def _configured_proxy(config: dict[str, Any]) -> str | None:
+    """从 mem0 config 里取显式的代理出口（没有就 ``None`` = 直连）。
+
+    ``build_mem0_library_config`` 把 ``http_client_proxies`` 写进了
+    embedder / llm 两段 config；这里取出来给 LLM 客户端重建时用。
+
+    注意层级：mem0 的配置形如 ``{"embedder": {"config": {...}}}`` ——
+    参数在**内层**的 ``config`` 键下。
+    """
+    for section in ("embedder", "llm"):
+        block = config.get(section)
+        if not isinstance(block, dict):
+            continue
+        inner = block.get("config") if isinstance(block.get("config"), dict) else block
+        proxy = inner.get("http_client_proxies")
+        if isinstance(proxy, str) and proxy:
+            return proxy
+        if isinstance(proxy, dict) and proxy:
+            # mem0 接受 ``{scheme: url}`` 形式；取 http 那个。
+            url = proxy.get("http://") or proxy.get("https://")
+            if isinstance(url, str) and url:
+                return url
+    return None
+
+
+def _disable_env_proxy_for_mem0_llm(memory: Any, *, proxy: str | None = None) -> None:
     """把 mem0 自建的 LLM 客户端换成不吃环境代理的。
 
     兜底：``_no_env_proxy_for_internal_endpoints`` 已经在构造期让客户端不走
     代理，这里再把传输层显式换成 ``trust_env=False``——客户端可能被别处
     构造出来（测试替身、插件式注入），显式声明比依赖构造时机可靠。
+
+    ``proxy`` 非空时走那个显式出口（mem0 官方 ``http_client_proxies`` 口径）：
+    用于「直连内网 IP 被网络策略拦掉、必须经跳板机」的部署场景。
     """
 
     llm = getattr(memory, "llm", None)
@@ -194,7 +231,7 @@ def _disable_env_proxy_for_mem0_llm(memory: Any) -> None:
             base_url=base_url,
             timeout=getattr(client, "timeout", None),
             max_retries=getattr(client, "max_retries", 2),
-            http_client=httpx.Client(trust_env=False),
+            http_client=build_internal_http_client(proxy=proxy),
         )
     except Exception as exc:  # noqa: BLE001 - 换不动就沿用原客户端，不挡住启动
         logger.bind(error_type=type(exc).__name__).warning(
@@ -1104,7 +1141,10 @@ class Mem0LibraryMemoryBackend:
         register_mem0_embedder_provider()
         with _no_env_proxy_for_internal_endpoints():
             memory = Memory.from_config(deepcopy(config))
-        _disable_env_proxy_for_mem0_llm(memory)
+        _disable_env_proxy_for_mem0_llm(
+            memory,
+            proxy=_configured_proxy(config),
+        )
         return memory
 
     def _ensure_collection_schema(self) -> None:

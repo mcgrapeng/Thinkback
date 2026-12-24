@@ -81,6 +81,17 @@ class Settings(BaseSettings):
     )
     memory_llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     memory_embedding_base_url: str = "http://embedding.example.internal:7345/v1"
+    # 内部端点（LLM / embedding 网关）的显式出网代理。**留空 = 直连**（默认口径：
+    # 内部网关不该被机器上的 HTTP/SOCKS 代理劫持）。
+    #
+    # 非空时所有到内部端点的 httpx 客户端显式走这个出口。用于「直连内网 IP 被
+    # 网络策略拦掉、必须经跳板机」的部署场景（症状是
+    # ``Connection blocked by network allowlist``）。与「读环境变量」不同：
+    # 走哪个出口写在配置里，可审计。
+    internal_endpoint_proxy: str = Field(
+        default="",
+        description="Explicit proxy for internal LLM/embedding endpoints; empty = direct",
+    )
     memory_embedding_api_key: str = Field(
         default="",
         description="Embedding API key; optional — leave empty when the endpoint needs no auth",

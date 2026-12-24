@@ -15,11 +15,11 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import httpx
 from loguru import logger
 
 from thinkback.infra.config import settings
 from thinkback.infra.database.engine import check_database
+from thinkback.infra.net_env import build_internal_http_client
 
 try:
     from pymilvus import MilvusClient
@@ -122,10 +122,13 @@ async def check_mem0_library() -> dict[str, str]:
             # readiness 直接 503，而 mem0 后端本身能正常读写（它走
             # trust_env=False），两者对不上，排查方向被带偏。
             # 与 thinkback/memory/embeddings.py 的 embedder 保持同一套做法。
+            # ``internal_endpoint_proxy`` 非空时走那个显式出口。
             client = OpenAI(
                 api_key=settings.llm_api_key or "not-required",
                 base_url=settings.memory_llm_base_url or None,
-                http_client=httpx.Client(trust_env=False),
+                http_client=build_internal_http_client(
+                    proxy=settings.internal_endpoint_proxy or None
+                ),
             )
             try:
                 client.models.list()

@@ -216,6 +216,7 @@ def _build_llm_client() -> Any:
         model=settings.memory_llm_model,
         timeout_seconds=120.0,
         max_tokens=1024,
+        proxy=settings.internal_endpoint_proxy or None,
     )
 
 

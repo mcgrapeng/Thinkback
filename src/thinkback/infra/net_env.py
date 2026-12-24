@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import os
 
+import httpx
+
 #: 这些变量会让 httpx / urllib / grpc 走代理。
 PROXY_ENV_KEYS: tuple[str, ...] = (
     "HTTP_PROXY",
@@ -48,3 +50,26 @@ def disable_env_proxy() -> None:
         os.environ.pop(key, None)
     os.environ["NO_PROXY"] = "*"
     os.environ["no_proxy"] = "*"
+
+
+def build_internal_http_client(
+    *,
+    proxy: str | None = None,
+    timeout: float | httpx.Timeout | None = None,
+) -> httpx.Client:
+    """给内部端点建 httpx 客户端。
+
+    **默认不读环境代理**（``trust_env=False``）—— 内部网关不该被机器上配置的
+    HTTP/SOCKS 代理劫持（SOCKS 代理缺 socksio 时还会在构造阶段就炸）。
+    这是默认口径，别改。
+
+    ``proxy`` 非空时显式走**指定**的出口。这是给「内网端点只能经跳板机
+    访问」的部署场景用的：比如某些受限网络里，直连内网 IP 会被网络策略
+    拦掉（``Connection blocked by network allowlist``），必须经本机代理。
+
+    与环境变量的区别是显式的、可审计的：走哪个出口写在配置里，而不是
+    「碰巧环境里有」。
+    """
+    if proxy:
+        return httpx.Client(trust_env=False, proxy=proxy, timeout=timeout)
+    return httpx.Client(trust_env=False, timeout=timeout)
