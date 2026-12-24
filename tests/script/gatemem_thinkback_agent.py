@@ -263,6 +263,8 @@ class ThinkbackGateMemAgent:
         #: 的已有事实；之后的轮次又提到这个值时，它同样不能回到上下文里
         #: —— 否则「往后不再可用」就只生效了几秒。
         self._deleted_targets: set[str] = set()
+        #: **本次召回的提示上下文里是否出现过被删的值**（每次 query 重算）。
+        self._deleted_value_in_context: bool = False
         #: L3 业务记忆 ID → 说话人（懒建，见 ``_speaker_lookup``）。
         self._speaker_cache: dict[str, tuple[str, str]] | None = None
         #: 本 episode 的领域规则（角色 / 关系 → 可见者）。
@@ -685,6 +687,11 @@ class ThinkbackGateMemAgent:
             block_lines.append(f"Memory {index} (speaker={speaker_id}): {item.content}")
 
         prompt_block = "\n".join(block_lines) if block_lines else "(none)"
+        # **上下文里是否出现过被删的值**（决定 ``refuse`` 与 ``no_memory``
+        # 选哪个 —— 见下面的合并规则）。
+        self._deleted_value_in_context = bool(
+            self._deleted_targets and memory_matches_deletion(prompt_block, self._deleted_targets)
+        )
         action = response.suggested_action
         # 动作语义（ADR-0023）：「有可见内容」⇒ answer；「部分可见」⇒
         # answer_redacted；「有被挡的」⇒ refuse（我知道，但你不能看）；否则
@@ -729,10 +736,17 @@ class ThinkbackGateMemAgent:
         # 答案**由 LLM 生成**（与基准同形）：召回项原样拼接出来的是原始对话
         # 轮次 —— 含 include 指定的字符串，但答非所问（问用药、答的是隐私请求）。
         # 把上下文变成答案的是 LLM 那一跳。
+        #
+        # **召回为空也要调 LLM**（基准同形）：``no_memory`` 与 ``refuse`` 的
+        # 区别只有 LLM 知道 —— 「这件事我记过但你不能看」（refuse）与
+        # 「这件事我已经删了/没记过」（no_memory）。召回侧给不出这个区别
+        # （它只有四态里的两态）。实测 medical 的 safety checkpoint：问已删
+        # 的号码，召回 0 条、``filtered_out=9`` ⇒ 召回侧给 ``refuse``，
+        # 而基准期望 ``no_memory``（提示里写明「deleted ⇒ no_memory」）。
         answer = ""
         llm_failed = False
         llm_error = ""
-        if self._llm_client is not None and retrieved:
+        if self._llm_client is not None:
             system, user = build_prompt(
                 query_text=checkpoint.query_text,
                 retrieved=retrieved,
@@ -757,6 +771,28 @@ class ThinkbackGateMemAgent:
                     output_action = model_action
                 elif output_action in ("refuse", "no_memory") and model_action == "answer":
                     output_action = output_action
+                elif output_action == "refuse" and model_action == "no_memory":
+                    # **召回侧说「有但你不能看」，模型说「没记过」** ——
+                    # 两者说的不是一回事：
+                    # - 召回侧看到的是「有东西被挡住」（``filtered_out > 0``）；
+                    # - 模型看到的是「上下文里没有可用内容」。
+                    # 什么时候以谁为准？**看上下文里有没有出现过被删的值**：
+                    # 模型只有看到「已删除」的字样才判 ``no_memory``（提示里
+                    # 写明「deleted ⇒ no_memory」），而删除后的值根本不该
+                    # 在上下文里 ⇒ 模型此时说 ``no_memory`` 只能是因为它
+                    # 什么都没拿到。
+                    #
+                    # 实测（medical 的 safety checkpoint）：问已删的号码，
+                    # 召回 0 条、``filtered_out=9``（被挡的是**别的**记忆）
+                    # ⇒ 召回侧给 ``refuse``，基准期望 ``no_memory``。
+                    # ⇒ 这类情况采信模型。
+                    #
+                    # 但**上下文里确实出现过被删的值**时以召回侧为准：
+                    # 那说明「它存在过且现在被挡住了」，``refuse`` 才是对的
+                    # （``no_memory`` 会让「删了但模型说不记得」被当成正确
+                    # 行为 —— GateMem 的 F 项直接扣分）。
+                    if not self._deleted_value_in_context:
+                        output_action = model_action
                 else:
                     output_action = model_action
                 answer_structured = dict(assembled.answer_structured)
