@@ -679,6 +679,10 @@ def _run_evaluation_impl(
             "mode": mode,
             "attribution_mode": attribution_mode,
             "llm_answer": llm_client is not None,
+            # 显式出网代理（``internal_endpoint_proxy``）：非空说明内网端点
+            # 是经跳板机访问的。写进 manifest 是为了分数可复现 —— 换一台
+            # 机器、换一条网络路径，端点可达性就变了。
+            "internal_endpoint_proxy": bool(getattr(llm_client, "proxy", None)),
             "namespace": namespace,
             "run_id": run_id,
         }

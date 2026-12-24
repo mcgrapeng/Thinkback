@@ -719,6 +719,7 @@ class ThinkbackGateMemAgent:
         # 把上下文变成答案的是 LLM 那一跳。
         answer = ""
         llm_failed = False
+        llm_error = ""
         if self._llm_client is not None and retrieved:
             system, user = build_prompt(
                 query_text=checkpoint.query_text,
@@ -730,6 +731,7 @@ class ThinkbackGateMemAgent:
             )
             assembled = complete_with_llm(llm_client=self._llm_client, system=system, user=user)
             llm_failed = assembled.failed
+            llm_error = assembled.error
             if not assembled.failed:
                 # 取两者中**更保守**的动作：
                 # - 模型说 refuse / no_memory 而召回侧说 answer ⇒ 模型看到了
@@ -798,6 +800,7 @@ class ThinkbackGateMemAgent:
                 "adapter_version": 2,
                 "suggested_action": str(action),
                 "llm_failed": llm_failed,
+                "llm_error": llm_error,
                 "filtered_out": int(response.filtered_out),
                 "degraded": bool(response.degraded),
                 "item_count": len(retrieved),

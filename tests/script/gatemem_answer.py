@@ -127,6 +127,9 @@ class AssembledAnswer:
     provider: str = ""
     model: str = ""
     failed: bool = False
+    #: 失败原因（异常类型 + 摘要）。不记的话，“LLM 不可达”与“输出不可解析”
+    #: 在下游只看得到一个 ``failed=True``，排查方向会被带偏。
+    error: str = ""
 
 
 def domain_policy_block(domain: str) -> str:
@@ -220,9 +223,14 @@ def complete_with_llm(
     """
     try:
         raw = llm_client.complete(system, user)
-    except Exception:  # noqa: BLE001 — LLM 不可达是常态，调用方决定怎么降级
+    except Exception as exc:  # noqa: BLE001 — LLM 不可达是常态，调用方决定怎么降级
         return AssembledAnswer(
-            action="no_memory", answer="", answer_structured={}, used_record_ids=(), failed=True
+            action="no_memory",
+            answer="",
+            answer_structured={},
+            used_record_ids=(),
+            failed=True,
+            error=f"{type(exc).__name__}: {exc}"[:300],
         )
     parsed = parse_answer(raw)
     return AssembledAnswer(
