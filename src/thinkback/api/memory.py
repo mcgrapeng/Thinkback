@@ -625,7 +625,7 @@ async def get_memory_item(
 @router.get(
     "/export",
     response_model=ComplianceExportResponse,
-    summary="导出可离线核验的记忆合规报告",
+    summary="导出可离线核验的记忆谱系报告",
     operation_id="memory_export_compliance",
     description=(
         "导出指定用户与 namespace 的记忆谱系、保留期摘要与历次擦除证明；"

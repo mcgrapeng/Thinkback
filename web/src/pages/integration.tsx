@@ -49,7 +49,7 @@ const BUSINESS_ENDPOINTS: EndpointRow[] = [
   { method: "GET", path: "/v2/memory/items", desc: "列出可编辑 / 可删除的长期记忆（query: user_id 必填）" },
   { method: "GET", path: "/v2/memory/items/{memory_id}", desc: "查询单条长期记忆详情（query: user_id 必填）" },
   { method: "GET", path: "/v2/memory/tasks/{task_id}", desc: "查询后台任务终态（需要 user_id / namespace，只返回归属该用户的任务）" },
-  { method: "GET", path: "/v2/memory/export", desc: "导出可离线核验的记忆合规报告（记忆谱系、保留期摘要与擦除证明）" },
+  { method: "GET", path: "/v2/memory/export", desc: "导出可离线核验的记忆谱系报告（策略版本、保留期摘要与擦除证明）" },
   { method: "GET", path: "/v2/memory/l3/background-status", desc: "L3 后台写队列状态：写模式 / 线程数 / 剩余容量" },
 ];
 

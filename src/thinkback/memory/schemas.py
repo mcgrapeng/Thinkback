@@ -795,7 +795,7 @@ class EraseProofDetail(BaseModel):
 
 
 class ComplianceMemoryEntry(BaseModel):
-    """合规导出中的一条记忆（ADR-0020 §2(c)，可离线核验）。"""
+    """记忆谱系导出中的一条记忆（ADR-0020 §2(c)，可离线核验）。"""
 
     memory_id: str = Field(description="本地业务记忆 ID。")
     content_digest: str = Field(
@@ -826,7 +826,7 @@ class ComplianceMemoryEntry(BaseModel):
 
 
 class ComplianceExportResponse(BaseModel):
-    """合规导出：一次调用导出一份可离线核验的记忆合规报告（ADR-0020 §2(c)）。
+    """记忆谱系导出：一次调用导出一份可离线核验的记忆谱系报告（ADR-0020 §2(c)）。
 
     报告回答四件事：有哪些记忆、各自由哪版策略产生、保留到什么时候、
     擦除到什么档位。擦除证明以原样 proof 附上，核对者可独立复算散列。

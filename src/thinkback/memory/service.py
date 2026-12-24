@@ -4920,7 +4920,7 @@ L2 更新 (缓存失效)
         namespace: str = LONG_TERM_SCOPE_ID,
         include_deleted: bool = True,
     ) -> ComplianceExportResponse:
-        """导出一份可离线核验的记忆合规报告（ADR-0020 §2(c)）。
+        """导出一份可离线核验的记忆谱系报告（ADR-0020 §2(c)）。
 
         每条记忆给出内容带盐散列与策略谱系，附上该作用域历次擦除证明，
         核对者可拿报告独立复核。正文以散列代替，避免导出本身成为泄漏面。
