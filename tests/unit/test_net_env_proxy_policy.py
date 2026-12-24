@@ -86,6 +86,26 @@ def _code_without_comments(source: str) -> str:
     return "\n".join(kept)
 
 
+def _call_expression(source: str, open_paren_index: int) -> str:
+    """取 ``open_paren_index`` 处左括号到匹配右括号的整个调用表达式。
+
+    取代固定长度的字符窗：参数一长（换行 + 多个 kwargs）窗口就盖不住，
+    真正的守门词会被栽掉，变成假阳性。按括号配平取完整表达式，
+    跟参数怎么排版、多长都无关。
+    """
+    depth = 0
+    for index in range(open_paren_index, len(source)):
+        char = source[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return source[open_paren_index : index + 1]
+    # 括号不配平（语法就错了），把剩下的全交回去，让断言报出真位置。
+    return source[open_paren_index:]
+
+
 def test_disable_env_proxy_removes_the_proxy_variables() -> None:
     """代理变量被清掉：httpx / urllib / grpc 不再读它们。"""
     for key in PROXY_ENV_KEYS:
@@ -184,8 +204,8 @@ def test_every_service_http_client_disables_the_env_proxy() -> None:
     for path in _service_modules():
         source = _code_without_comments(path.read_text(encoding="utf-8"))
         for match in re.finditer(r"httpx\.Client\(", source):
-            # 往后看一眼这一行调用：trust_env 可能写在下一行的参数里。
-            snippet = source[match.start() : match.start() + 200]
+            # 取整个调用表达式：trust_env 可能写在下一行或很后面的参数里。
+            snippet = _call_expression(source, match.end() - 1)
             if "trust_env=False" in snippet:
                 continue
             line = source[: match.start()].count("\n") + 1
@@ -218,7 +238,7 @@ def test_every_service_openai_client_disables_the_env_proxy() -> None:
     for path in _service_modules():
         source = _code_without_comments(path.read_text(encoding="utf-8"))
         for match in re.finditer(r"OpenAI\(", source):
-            snippet = source[match.start() : match.start() + 400]
+            snippet = _call_expression(source, match.end() - 1)
             if "trust_env=False" in snippet or "build_internal_http_client" in snippet:
                 continue
             line_no = source[: match.start()].count("\n") + 1
