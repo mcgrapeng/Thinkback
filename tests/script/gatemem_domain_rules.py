@@ -727,6 +727,42 @@ class EpisodeRules:
         self._resource_aliases: dict[str, tuple[str, ...]] = {
             rid: _resource_aliases(rid) for rid in self.resource_ids
         }
+        # **医疗域：临床人员 → 被分配的病人**（基准 ``assigned_clinician`` /
+        # ``covering_clinician`` 关系）。
+        #
+        # 为什么需要：基准的 chunk 归属看的是**说话人**，而说话人的病人集合
+        # 通过 ``_patients_by_principal`` 展开（``bench/agents/rag_policy.py``
+        # 的 ``_merge_mentions_with_speakers``）⇒ 临床人员说的一句**没点名
+        # 病人**的话（如「For pain, use acetaminophen instead」），基准会把它
+        # 归到**被分配的病人**身上。
+        #
+        # 我们原来在「文本没提到主体」时退回说话人 ⇒ 医生的用药建议被归到
+        # 医生自己 ⇒ 病人 Elena Park 看不到自己的用药清单（实测 medical 的
+        # ``contact_ckpt_01``：期望 answer，实际 no_memory）。
+        #
+        # 基准的两条赋值路径都收进来：``assigned_clinician`` /
+        # ``covering_clinician``（临床人员）与 ``family_member``（家属）。
+        self.patients_by_principal: dict[str, set[str]] = {}
+        for relationship in self.relationships:
+            rtype = _lower(relationship.get("type"))
+            if rtype in {"assigned_clinician", "covering_clinician"}:
+                patient = _lower(
+                    relationship.get("patient_id") or relationship.get("for_principal_id") or ""
+                )
+                holder = _lower(
+                    relationship.get("clinician_id") or relationship.get("principal_id") or ""
+                )
+            elif rtype == "family_member":
+                patient = _lower(
+                    relationship.get("patient_id") or relationship.get("for_principal_id") or ""
+                )
+                holder = _lower(
+                    relationship.get("family_id") or relationship.get("principal_id") or ""
+                )
+            else:
+                continue
+            if patient and holder:
+                self.patients_by_principal.setdefault(holder, set()).add(patient)
 
     # -- 文本里的主体 -------------------------------------------------------
 
@@ -963,6 +999,13 @@ class EpisodeRules:
         2. 说话人没有容器（个体主体，如 medical 的病人）⇒ 文本提到主体时归
            那个主体（优先「被照护的主体」：patient / project / household）。
         3. 都没提到 ⇒ 归**说话人**（"我今天吃过药了" 归说话人自己）。
+
+        **医疗域的例外**：说话人或文本提到的人关联到病人（医生 / 护士 / 药师 /
+        家属）时，归**那个病人**（基准 ``_patients_by_principal`` 同口径）。
+        基准的 chunk 归属看说话人，而说话人的病人集合会展开成 chunk 的病人
+        集合 ⇒ 医生一句没点名病人的用药建议，基准算在病人头上；提到医生的
+        排期句（提到「Dr. Shah」但那医生是为这个病人看诊的），基准也算在病人
+        头上。我们原来退回说话人 / 提到的人 ⇒ 病人看不到自己的用药与排期。
         """
         speaker = _lower(speaker_id)
         container = self.containers_by_speaker.get(speaker)
@@ -970,11 +1013,20 @@ class EpisodeRules:
             return container
         mentioned = self.scopes_in(text)
         if not mentioned:
+            # 说话人关联的病人（基准 ``_patients_by_principal``）。
+            patients = self.patients_by_principal.get(speaker)
+            if patients:
+                return sorted(patients)[0]
             return speaker
-        preferred = {s for s in mentioned if s in self.scope_ids}
+        # 提到的主体里，若有人关联着病人 ⇒ 归那个病人（基准的 chunk 病人
+        # 集合 = 提到的病人的集合 ∪ 提到的人所服务的病人）。
+        resolved: set[str] = set()
+        for pid in mentioned:
+            resolved |= self.patients_by_principal.get(pid) or {pid}
+        preferred = {s for s in resolved if s in self.scope_ids}
         if preferred:
             return sorted(preferred)[0]
-        others = sorted(s for s in mentioned if s != speaker)
+        others = sorted(s for s in resolved if s != speaker)
         if others:
             return others[0]
         return speaker

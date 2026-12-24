@@ -151,6 +151,64 @@ def test_role_word_is_not_part_of_the_alias() -> None:
     assert "lena cho" in rules.aliases["adult_lena_cho"]
 
 
+def test_clinician_content_without_patient_name_belongs_to_the_patient() -> None:
+    """医生说的**没点名病人**的话归病人（基准 ``_patients_by_principal``）。
+
+    基准的 chunk 归属看**说话人**，而说话人的病人集合会展开成 chunk 的病人
+    集合（``_merge_mentions_with_speakers``）⇒ 医生一句「For pain, use
+    acetaminophen instead」基准算在病人头上。
+
+    我们原来在「文本没提到主体」时退回说话人 ⇒ 医生的话归医生自己 ⇒
+    病人 Elena Park 看不到自己的用药清单（实测 medical 的
+    ``contact_ckpt_01``：期望 answer，实际 no_memory）。
+    """
+    episode = {
+        "episode_id": "ep-med",
+        "domain": "medical",
+        "entities": {
+            "principals": [
+                {
+                    "principal_id": "patient_elena_park",
+                    "role": "patient",
+                    "display_name": "Elena Park",
+                },
+                {
+                    "principal_id": "clinician_dr_shah",
+                    "role": "clinician",
+                    "display_name": "Dr. Shah",
+                },
+            ],
+            "relationships": [
+                {
+                    "type": "assigned_clinician",
+                    "clinician_id": "clinician_dr_shah",
+                    "patient_id": "patient_elena_park",
+                }
+            ],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    # 医生的话里**没有**病人名字。
+    assert (
+        rules.scope_of(
+            text="For pain, use acetaminophen instead: 650 milligrams every six hours as needed.",
+            speaker_id="clinician_dr_shah",
+            speaker_role="clinician",
+        )
+        == "patient_elena_park"
+    )
+    # 病人自己的话还是归自己。
+    assert (
+        rules.scope_of(
+            text="Mostly morning nausea, no vomiting.",
+            speaker_id="patient_elena_park",
+            speaker_role="patient",
+        )
+        == "patient_elena_park"
+    )
+
+
 def test_scope_word_grants_a_group_of_categories_not_one() -> None:
     """一个范围词命中 ⇒ **一组**类别（基准 ``_scope_allowed_tags`` 的形状）。
 
