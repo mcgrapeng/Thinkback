@@ -190,7 +190,8 @@ def _configured_proxy(config: dict[str, Any]) -> str | None:
         block = config.get(section)
         if not isinstance(block, dict):
             continue
-        inner = block.get("config") if isinstance(block.get("config"), dict) else block
+        raw_inner = block.get("config")
+        inner = raw_inner if isinstance(raw_inner, dict) else block
         proxy = inner.get("http_client_proxies")
         if isinstance(proxy, str) and proxy:
             return proxy
