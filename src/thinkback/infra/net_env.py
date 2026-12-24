@@ -29,6 +29,13 @@ PROXY_ENV_KEYS: tuple[str, ...] = (
     "http_proxy",
     "https_proxy",
     "all_proxy",
+    # gRPC 有**自己的一对**代理变量，不认 http_proxy。漏掉它们的后果是：
+    # Milvus 连接被送进代理，报的是
+    # ``HTTP proxy returned response code 403`` +
+    # ``MilvusException: Fail connecting to server on localhost:19531`` ——
+    # 看着像服务端挂了，其实是本机代理拦的。
+    "GRPC_PROXY",
+    "grpc_proxy",
 )
 
 

@@ -97,6 +97,27 @@ def test_disable_env_proxy_removes_the_proxy_variables() -> None:
         assert key not in os.environ
 
 
+def test_disable_env_proxy_covers_the_grpc_specific_variables() -> None:
+    """gRPC 有自己的一对代理变量，不认 http_proxy。
+
+    漏掉它们的后果：Milvus 连接被送进代理，报的是
+    ``HTTP proxy returned response code 403`` +
+    ``MilvusException: Fail connecting to server on localhost:19531`` ——
+    看着像服务端挂了，其实是本机代理拦的。
+    """
+    assert "grpc_proxy" in PROXY_ENV_KEYS
+    assert "GRPC_PROXY" in PROXY_ENV_KEYS
+
+    # gRPC 实际读两个变量（大小写都认），所以两个都要清、都要测。
+    os.environ["grpc_proxy"] = "http://127.0.0.1:9"  # noqa: SIM112
+    os.environ["GRPC_PROXY"] = "http://127.0.0.1:9"
+
+    disable_env_proxy()
+
+    assert "grpc_proxy" not in os.environ
+    assert "GRPC_PROXY" not in os.environ
+
+
 def test_disable_env_proxy_sets_the_no_proxy_escape_hatch() -> None:
     """NO_PROXY=* 兜住只认 no_proxy 的客户端（httpx 的 proxy_bypass）。"""
     os.environ.pop("NO_PROXY", None)
