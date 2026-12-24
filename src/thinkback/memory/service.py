@@ -253,6 +253,13 @@ _KIND_TO_EVENT: dict[str, str] = {
     "removed": "DELETE",
 }
 
+#: 归属门禁的会话基线取最近多少轮。
+#:
+#: 取最近而不取全部：基线越大，每次写入要拼的文本越长（拖慢写入），也会把
+#: 早已作废的事实重新变成「有来源」。20 轮足够覆盖跨轮次建立的实体
+#: （人名全称、项目代号、时间线）。
+_ATTRIBUTION_BASELINE_ROUNDS = 20
+
 
 def _write_event_to_index_dict(event: WriteEvent) -> dict[str, Any]:
     """把端口的类型化写入结果转成索引层沿用的字典形状。
@@ -6199,11 +6206,83 @@ L2 更新 (缓存失效)
             time.sleep(delay)
         return False
 
+    def _attribution_session_baseline(
+        self,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        source_refs: list[dict[str, str]],
+    ) -> str:
+        """本轮之前同一会话里已说过的内容 —— 归属门禁的接地基线之一。
+
+        **为什么需要**：跨轮次建立的实体在真实对话里很常见。
+
+            轮 1：``Mia is the guest this week``
+            轮 5：``Mia's arrival window is Saturday, May 16``
+
+        抽取器把轮 5 改写成 ``Mia Santos's current planned arrival window is
+        Saturday, May 16``（``Santos`` 是轮 1 建立的姓氏）。只拿**本轮**做基线
+        时 ``Santos`` 看着像凭空出现的专有名词 → 判 ``ungrounded_fabrication``
+        → 整条事实不入索引。
+
+        实测（2026-12-24，GateMem household 域真实栈）：轮 13 的到场时间事实
+        因此被拒，到场窗口、清洁 PIN 这些关键事实压根没进库。
+
+        **基线由两部分组成**：
+
+        - **已建立的长期记忆**（``ins_memory`` 的 ACTIVE 行）—— 这是「已经
+          知道的事实」。人名全称、项目代号、时间线都是**几十轮之前**建立的
+          （实测 household 域：``Mia Santos`` 出现在轮 1，轮 134 还在引用），
+          只看最近几轮会漏掉。
+        - **本会话最近若干轮原文** —— 刚说过、还没抽成事实的内容。
+
+        **失败不阻塞**：读不到历史时返回空串，门禁退回到「只看本轮」的旧口径
+        （严一点），不报错、不中断写入。
+        """
+        parts: list[str] = []
+        try:
+            for memory in self.repository.active_memories(user_id, memory_scope_id):
+                text = str(getattr(memory, "memory_text", "") or "").strip()
+                if text:
+                    parts.append(text)
+        except Exception as exc:  # noqa: BLE001 - 基线读不到不该挡住写入
+            logger.bind(
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                error_type=type(exc).__name__,
+            ).debug("attribution memory baseline unavailable")
+        session_ids = {str(ref.get("session_id")) for ref in source_refs if ref.get("session_id")}
+        if session_ids:
+            try:
+                rounds = self.repository.list_rounds(
+                    user_id,
+                    # journal 行的 memory_scope_id 存的是**会话作用域键**（session_id），
+                    # 不是 L3 的 namespace —— 两者是不同维度，见 _session_scope_id。
+                    next(iter(session_ids)),
+                    limit=_ATTRIBUTION_BASELINE_ROUNDS,
+                    descending=True,
+                    namespace=memory_scope_id,
+                )
+                for entry in rounds:
+                    for message in getattr(entry, "messages", None) or []:
+                        content = str(message.get("content", "") or "").strip()
+                        if content:
+                            parts.append(content)
+            except Exception as exc:  # noqa: BLE001 - 基线读不到不该挡住写入
+                logger.bind(
+                    user_id=user_id,
+                    memory_scope_id=memory_scope_id,
+                    error_type=type(exc).__name__,
+                ).debug("attribution session baseline unavailable")
+        return "\n".join(parts)
+
     def _apply_attribution_gate(
         self,
         messages: list[dict[str, str]],
         events: list[dict[str, Any]],
         add_log: Any,
+        *,
+        session_baseline: str = "",
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """归属门禁：返回 (放行的事件, 被拒记录)。
 
@@ -6217,6 +6296,11 @@ L2 更新 (缓存失效)
         门禁拒绝是「正确地拦下了编造」，混进去会让调用方误判系统状态。
 
         必须留痕：否则「被拦掉」伪装成「没抽到」，那是新的静默失败。
+
+        ``session_baseline`` 是本轮之前同一会话里已说过的内容，只参与接地
+        基线。跨轮次建立的实体（``Mia`` → ``Mia Santos``）在本轮里看起来
+        像是凭空出现的专有名词 —— 不给它基线就会把正常事实判成编造（实测
+        见 :func:`verify_grounding` 的 docstring）。
         """
         if self.attribution_mode == "off":
             return events, []
@@ -6230,6 +6314,7 @@ L2 更新 (缓存失效)
                 memory_text,
                 attribution,
                 language=detect_language(memory_text),
+                session_baseline=session_baseline,
             )
             if verdict.admitted:
                 admitted.append(event)
@@ -6470,7 +6555,16 @@ L2 更新 (缓存失效)
         # 这里同时拿到**原始三侧消息**与引擎返回的 events —— _index_l3_event_locked
         # 只收到 l3_metadata（source_text 是 allowed_roles 过滤后的拼接），拿不到
         # assistant / tool 区分。
-        events, attribution_rejected = self._apply_attribution_gate(messages, events, add_log)
+        events, attribution_rejected = self._apply_attribution_gate(
+            messages,
+            events,
+            add_log,
+            session_baseline=self._attribution_session_baseline(
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                source_refs=source_refs,
+            ),
+        )
         # 留给 append 写进 task.result（shadow 观测靠它；enforce 靠它对账）。
         self._last_attribution_rejected = attribution_rejected
         for event in events:

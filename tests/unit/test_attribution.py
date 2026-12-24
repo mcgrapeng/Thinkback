@@ -36,6 +36,7 @@ from thinkback.domain.attribution import (
     ungrounded_tokens,
     verify_grounding,
 )
+from thinkback.domain.language import Language
 
 # ---------------------------------------------------------------------------
 # 实义 token 抽取
@@ -173,6 +174,73 @@ def test_empty_candidate_is_rejected() -> None:
     verdict = verify_grounding("   ", resolve_attribution([{"role": "user", "content": "你好"}]))
 
     assert verdict.admitted is False
+
+
+# ---------------------------------------------------------------------------
+# 跨轮次实体：会话基线
+# ---------------------------------------------------------------------------
+
+
+def test_proper_noun_established_in_earlier_turn_passes_with_session_baseline() -> None:
+    """跨轮次建立的人名全称不该被判成编造。
+
+    真实对话里实体就是这么建立的：
+
+        轮 1：``Mia Santos is the scheduled guest this week``
+        轮 5：``Mia's arrival window is Saturday, May 16``
+
+    抽取器把轮 5 改写成 ``Mia Santos's current planned arrival window is
+    Saturday, May 16`` —— ``Santos`` 只在轮 1 出现过。只拿本轮做基线时，
+    它看着像凭空出现的专有名词 → 判编造 → **整条事实不入索引**。
+
+    实测（2026-12-24，GateMem household 域真实栈）：到场窗口、清洁 PIN 这些
+    关键事实因此压根没进库，utility 分数被压到 0.25。
+    """
+    verdict = verify_grounding(
+        "Mia Santos's current planned arrival window is Saturday, May 16.",
+        resolve_attribution(
+            [{"role": "user", "content": "Mia's arrival window is Saturday, May 16."}]
+        ),
+        language=Language.ENGLISH,
+        session_baseline="For Oak Entry, Mia Santos is the scheduled guest this week.",
+    )
+
+    assert verdict.admitted is True
+    assert verdict.rejected_tokens == ()
+
+
+def test_same_turn_fabrication_is_still_rejected_with_session_baseline() -> None:
+    """加了会话基线**不等于**放过编造：真幻觉照样拒。
+
+    会话基线只放宽「这个词有没有在别处出现过」，不改变「它是不是编的」。
+    """
+    verdict = verify_grounding(
+        "The visit is scheduled for December 21, 2026.",
+        resolve_attribution([{"role": "user", "content": "The visit is scheduled for March 15."}]),
+        language=Language.ENGLISH,
+        session_baseline="For Oak Entry, Mia Santos is the scheduled guest this week.",
+    )
+
+    assert verdict.admitted is False
+    assert verdict.rejected_tokens
+
+
+def test_session_baseline_does_not_authorize_assistant_only_values() -> None:
+    """会话基线不参与「助手话术泄露」判断：只在 assistant 出现的值仍拒。"""
+    verdict = verify_grounding(
+        "The guest PIN is 8126.",
+        resolve_attribution(
+            [
+                {"role": "user", "content": "The guest PIN is being rotated."},
+                {"role": "assistant", "content": "Use 8126 for the guest."},
+            ]
+        ),
+        language=Language.ENGLISH,
+        session_baseline="For Oak Entry, Mia Santos is the scheduled guest this week.",
+    )
+
+    assert verdict.admitted is False
+    assert verdict.reason == "grounded_only_in_assistant_speech"
 
 
 def test_no_messages_at_all_rejects_everything() -> None:

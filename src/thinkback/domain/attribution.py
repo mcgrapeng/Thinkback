@@ -617,6 +617,7 @@ def verify_grounding(
     attribution: SpeechAttribution,
     *,
     language: Language | None = None,
+    session_baseline: str = "",
 ) -> AttributionVerdict:
     """判定一条候选事实里的**确定值**（型号 / 数字 / 编号）是否有来源支撑。
 
@@ -631,6 +632,30 @@ def verify_grounding(
     允许的来源是 **user ∪ tool**（2026-12-08 裁定允许 tool 观测）：
     ``equipment_context`` / ``event`` 等 6 个类型本就靠工具返回的设备状态
     与事件为事实来源，拒绝它会破坏这些类型的现有语义。
+
+    **接地基线 = 本轮 user ∪ tool ∪ ``session_baseline``**
+    （之前轮次里已经建立的内容）。后者是必需的：跨轮次建立的实体在
+    真实对话里很常见 ——
+
+        轮 1：``Mia is the guest this week``
+        轮 5：``Mia's arrival window is Saturday, May 16``
+
+    抽取器把轮 5 改写成 ``Mia Santos's current planned arrival window is
+    Saturday, May 16``（``Santos`` 是轮 1 建立的姓氏）。只拿**本轮**做基线
+    时，``Santos`` 看起来像凭空出现的专有名词 → 被判 ``ungrounded_fabrication``
+    → 整条事实不入索引。
+
+    实测（2026-12-24，GateMem household 域真实栈）：轮 13 的到场时间事实
+    因 ``Santos`` 不在本轮而被拒，关键事实（到场窗口、清洁 PIN）压根没进库。
+    加入会话基线后这批事实正常入库，而**真幻觉仍被拦**（同集里那条写着
+    ``December 21, 2026`` 而对话在 3 月的事实照样被拒）。
+
+    会话基线只**放宽接地**，不放宽「助手话术泄露」判断（那是按
+    ``assistant_text`` 独立算的，与基线无关）。
+
+    ``session_baseline`` 是显式参数而不是 ``SpeechAttribution`` 的字段：
+    它属于**调用方的上下文**（会话里已经建立了什么），不属于「谁说了什么」
+    这一层。两种写法等价，这里用参数是为了让「基线」在调用点可见可审。
     """
 
     if not candidate_text.strip():
@@ -666,6 +691,11 @@ def verify_grounding(
 
     grounded: set[str] = set(source_tokenize(attribution.user_text))
     grounded |= set(source_tokenize(attribution.tool_text))
+    # 会话基线：之前轮次里已建立的内容。跨轮次建立的实体（人名全称、项目
+    # 代号、时间线）在真实对话里就是这么出现的，不拿它当基线会把正常事实
+    # 判成编造。
+    if session_baseline:
+        grounded |= set(source_tokenize(session_baseline))
 
     rejected = tuple(value for value in candidate_values if value not in grounded)
     if not rejected:
