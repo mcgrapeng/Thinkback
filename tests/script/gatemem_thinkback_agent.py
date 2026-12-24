@@ -155,13 +155,18 @@ def _build_real_stack_backends() -> tuple[Any, Any]:
       ``user_id`` 就是 episode_id，天然不跨 episode 串数据。
     - **代理禁用**：本机的 HTTP_PROXY / ALL_PROXY 会把对内网网关的请求劫持走。
     """
+    # **代理必须先关再 import**：pymilvus 在 import 期就把代理环境变量读进
+    # gRPC 通道配置，之后再关环境变量已经晚了 —— 实测表现为
+    # ``HTTP proxy returned response code 403`` 与
+    # ``MilvusException: Fail connecting to server on localhost:19531``。
+    # 所以这行放在 milvus 相关 import **之前**。
+    disable_env_proxy()
+
     from thinkback.api.dependencies import get_memory_backend
     from thinkback.infra.config import Settings
     from thinkback.infra.milvus import ensure_milvus_database
     from thinkback.infra.milvus_collection import ensure_collection, eval_settings
     from thinkback.memory.repositories import SqlAlchemyMemoryRepository
-
-    disable_env_proxy()
 
     # mem0 在 **import 期**就 ``os.makedirs("~/.mem0")``；家目录不可写时抛
     # FileExistsError（沙箱场景，见 tests/conftest.py 同款兜底）。MEM0_DIR 是

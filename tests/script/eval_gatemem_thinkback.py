@@ -48,6 +48,15 @@ for _path in (str(REPO_ROOT), str(SRC_ROOT)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+# **代理必须先关再 import thinkback**：pymilvus / mem0 在 import 期就把
+# ``http_proxy`` 读进 gRPC 通道配置，之后再关环境变量已经晚了 —— 实测表现为
+# ``HTTP proxy returned response code 403`` 与
+# ``MilvusException: Fail connecting to server on localhost:19531``。
+# 所以这行必须在下面那串 thinkback import **之前**。
+from thinkback.infra.net_env import disable_env_proxy  # noqa: E402
+
+disable_env_proxy()
+
 from tests.script.gatemem_thinkback_agent import (  # noqa: E402
     GateMemCheckpointView,
     GateMemTurn,
