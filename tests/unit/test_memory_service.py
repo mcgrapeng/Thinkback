@@ -5636,6 +5636,55 @@ def test_l3_extract_task_request_id_is_bounded_for_long_rebuild_inputs() -> None
     assert task.request_id != f"{long_request_id}:{long_round_id}"
 
 
+def test_l3_extract_task_id_is_bounded_when_round_id_exceeds_column_width() -> None:
+    """``task_id`` 超过 ``varchar(128)`` 时必须收窄。
+
+    实测根因：GateMem 的 round_id 最长 89 字符，拼上 ``memory-extract:``
+    前缀是 131 字符 —— PG 直接拒写，
+    ``StringDataRightTruncationError: value too long for type character
+    varying(128)``，抽取任务整个失败。
+    """
+    repository = InMemoryMemoryRepository()
+    service = MemoryService(repository=repository, backend=FakeMemoryBackend())
+
+    # 复现 GateMem household 的实际长度：89 字符的 episode+turn 组合，
+    # 拼上 "memory-extract:" 前缀后是 131 字符（实测 PG 拒写）。
+    episode_id = (
+        "household_episode_custom_en_015_magnolia_frames_magnolia_freeze_gallery_meal_private_note"
+    )
+    long_round_id = f"gm-gatemem_494ea114a1-{episode_id}-t001"
+    assert len(f"memory-extract:{long_round_id}") > 128
+
+    task, should_submit = service._ensure_l3_extract_task(
+        request_id="req-1",
+        user_id="user-1",
+        round_id=long_round_id,
+    )
+
+    assert should_submit is True
+    assert len(task.task_id) <= 128
+    # 截断后不再是原值，但必须是确定性的（幂等重试命中同一行）。
+    assert task.task_id != f"memory-extract:{long_round_id}"
+    assert task.task_id == service._bounded_task_id(long_round_id)
+    assert service._bounded_task_id(long_round_id) == service._bounded_task_id(long_round_id)
+
+
+def test_l3_extract_task_id_collision_is_avoided_by_hash_suffix() -> None:
+    """两个不同的超长 round_id 不能被压成同一个 task_id。
+
+    砍尾截断会把同前缀的不同轮次压成同一个主键 ⇒ 抽取任务互相覆盖。
+    """
+    service = MemoryService(repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend())
+
+    prefix = "gm-ns-" + ("episode_with_a_very_long_name_" * 3)
+    a = service._bounded_task_id(prefix + "aaaa")
+    b = service._bounded_task_id(prefix + "bbbb")
+
+    assert a != b
+    assert len(a) <= 128
+    assert len(b) <= 128
+
+
 def test_rebuild_does_not_resubmit_l3_extract_while_task_is_running() -> None:
     repository = InMemoryMemoryRepository()
     backend = BlockingAddBackend()

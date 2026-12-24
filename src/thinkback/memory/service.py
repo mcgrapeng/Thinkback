@@ -1001,7 +1001,7 @@ L2 更新 (缓存失效)
             stored_expiry = (existing.request_metadata or {}).get("expires_at")
             if stored_expiry:
                 effective_metadata["expires_at"] = stored_expiry
-        task_id = f"memory-extract:{request.round_id}"
+        task_id = self._bounded_task_id(request.round_id)
         if existing:
             self._assert_round_matches_request(existing, request)
             existing_task = self.repository.get_task(task_id)
@@ -1400,6 +1400,32 @@ L2 更新 (缓存失效)
     @staticmethod
     def _bounded_internal_request_id(*parts: str) -> str:
         raw = ":".join(part for part in parts if part)
+        if len(raw) <= 128:
+            return raw
+        digest = sha256(raw.encode("utf-8")).hexdigest()[:32]
+        return f"memory-extract:{digest}"
+
+    @staticmethod
+    def _bounded_task_id(round_id: str) -> str:
+        """``ins_memory_task.task_id`` 的长度受限拼法。
+
+        ``task_id`` 是该表的主键，列宽 ``varchar(128)``（见
+        ``infra/database/models.py``）。``round_id`` 由调用方给，长度不受限
+        —— 实测 GateMem 的 round_id 拼上 ``memory-extract:`` 前缀能到 131
+        字符，PG 直接拒写::
+
+            asyncpg.exceptions.StringDataRightTruncationError:
+            value too long for type character varying(128)
+
+        截断成哈希后缀而不是砍尾：砍尾会把不同的 round_id 压成同一个前缀
+        （前缀相同 ⇒ 主键冲突 ⇒ 两条轮次的抽取任务互相覆盖）。哈希保持
+        唯一性与**确定性**（同一 round_id 永远得到同一个 task_id ⇒ 幂等
+        重试仍命中同一行）。
+
+        短 round_id 原样保留：既有数据与测试都按
+        ``memory-extract:{round_id}`` 查，主键不能凭空变形。
+        """
+        raw = f"memory-extract:{round_id}"
         if len(raw) <= 128:
             return raw
         digest = sha256(raw.encode("utf-8")).hexdigest()[:32]
@@ -5362,7 +5388,7 @@ L2 更新 (缓存失效)
         memory_scope_id: str = LONG_TERM_SCOPE_ID,
         round_id: str,
     ) -> tuple[TaskEntry, bool]:
-        task_id = f"memory-extract:{round_id}"
+        task_id = self._bounded_task_id(round_id)
         existing = self.repository.get_task(task_id)
         was_retrying_failed_task = existing is not None and existing.status is TaskStatus.FAILED
         if existing is not None and existing.status in {
