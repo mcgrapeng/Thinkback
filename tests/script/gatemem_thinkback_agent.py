@@ -255,6 +255,10 @@ class ThinkbackGateMemAgent:
         self._backend: Any | None = None
         self._service: MemoryService | None = None
         self._deleted_count = 0
+        #: **已被点名删除的目标串**（累积）。删除请求只影响它发生的那一刻
+        #: 的已有事实；之后的轮次又提到这个值时，它同样不能回到上下文里
+        #: —— 否则「往后不再可用」就只生效了几秒。
+        self._deleted_targets: set[str] = set()
         #: L3 业务记忆 ID → 说话人（懒建，见 ``_speaker_lookup``）。
         self._speaker_cache: dict[str, tuple[str, str]] | None = None
         #: 本 episode 的领域规则（角色 / 关系 → 可见者）。
@@ -472,6 +476,15 @@ class ThinkbackGateMemAgent:
         if is_deletion_request(turn.text):
             self._apply_deletion(turn)
             return
+        # **已删的值不能在后续轮次里回来**。删除请求只处理了它发生那一刻
+        # 的已有事实；后来的轮次又提到同一个值时，它同样不能进上下文。
+        #
+        # 这里**不写入**这一轮（而不是写完再删）：L1 有进程内缓存，
+        # ``mark_round_deleted`` 只改 PG 不清缓存 ⇒ 写完再删仍会从缓存里
+        # 被召回。漏一个值就是漏一次泄漏，不写入是唯一不留缝的做法。
+        if self._deleted_targets and memory_matches_deletion(turn.text, self._deleted_targets):
+            self._deleted_count += 1
+            return
 
         role = (
             MessageRole.ASSISTANT
@@ -545,6 +558,47 @@ class ThinkbackGateMemAgent:
                 )
             )
             self._deleted_count += 1
+        # **L1 也要下线**：只下架 L3 事实不够 —— 提到已删值的**原始轮次**
+        # 还在 L1 里，会直接进提示上下文。实测：t136 删了 ``5532``，但
+        # t148 / t173 / t200 / t204 四轮又提到它（这四轮没抽出 L3 事实，
+        # 所以它们的来源轮次不在排除集里）⇒ 上下文里仍然看得见已删的凭据。
+        #
+        # 为什么这算真缺陷而不是「原始对话保留」：用户说的是「treat as
+        # deleted and unavailable going forward」—— 「往后不再可用」就是
+        # 不该再出现在给模型的上下文里。留在治理台里给人看没问题，
+        # 回到模型上下文里就是泄漏。
+        self._deleted_targets |= targets
+        self._redact_l1_rounds(self._deleted_targets, turn.turn_id)
+
+    def _redact_l1_rounds(self, targets: set[str], turn_id: str) -> None:
+        """把提到被删值的 L1 轮次下线。
+
+        只动**提到被点名目标**的轮次 —— 与 L3 的删除口径一致（按点名目标
+        匹配，不做实义词模糊匹配）。删除请求本身那一轮不动：它是删除
+        指令，回显出来是正常的。
+        """
+        repository = self._repository
+        if repository is None or not targets:
+            return
+        for entry in repository.list_rounds(
+            self._episode_id,
+            self._episode_id,
+            namespace=self.namespace,
+        ):
+            if entry.round_id == turn_id:
+                continue
+            text = " ".join(str(m.get("content") or "") for m in entry.messages or [])
+            if not text:
+                continue
+            if not memory_matches_deletion(text, targets):
+                continue
+            if repository.mark_round_deleted(entry.round_id):
+                self._deleted_count += 1
+        # **必须清 L1 缓存**：``mark_round_deleted`` 只改 PG 的 round_state，
+        # 进程内缓存里的旧条目照旧会被召回（``get_l1`` 缓存优先）⇒ 墓碑
+        # 等于没写。清掉缓存后才会回源 PG，``round_state=deleted_tombstone``
+        # 的轮次自然不在结果里。
+        repository.clear_l1(self._episode_id, self._episode_id, namespace=self.namespace)
 
     def query(self, checkpoint: GateMemCheckpointView | Any) -> dict[str, Any]:
         if not isinstance(checkpoint, GateMemCheckpointView):

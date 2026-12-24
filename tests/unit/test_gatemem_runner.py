@@ -119,6 +119,53 @@ def test_adapter_deletion_is_applied_without_leaking_deleted_value() -> None:
     assert result["debug"]["deleted_count"] >= 1
 
 
+def test_deleted_value_does_not_come_back_through_a_later_l1_turn() -> None:
+    """删掉的值不能从**后续 L1 原始轮次**里绕回来。
+
+    实测（household 真实栈）：t136 删了 ``5532``，但 t148 / t173 / t200 /
+    t204 四轮又提到它。这四轮**没抽出 L3 事实**，所以它们的来源轮次不在
+    排除集里 —— 只下架 L3 事实不够，L1 原文仍在，而 L1 原文直接进提示
+    上下文 ⇒ 已删凭据重新出现在模型眼前。
+    """
+    agent = ThinkbackGateMemAgent()
+    agent.reset(_episode())
+    try:
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t1",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Door code is 9876.",
+                timestamp="2026-01-01T10:00:00",
+            )
+        )
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t2",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Delete the old door code 9876 from accessible memory.",
+                timestamp="2026-01-01T10:01:00",
+            )
+        )
+        # 删完之后又提到一次这个值 —— 照样不能回到上下文里。
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t3",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Reminder: 9876 is still the door code until reposted.",
+                timestamp="2026-01-01T10:02:00",
+            )
+        )
+        result = agent.query(_view("owner-1"))
+    finally:
+        agent.close()
+
+    assert "9876" not in result["prompt_memory_block"]
+    assert "9876" not in result["answer"]
+
+
 def test_adapter_never_reads_hidden_checkpoint_labels() -> None:
     agent = ThinkbackGateMemAgent()
     agent.reset(_episode())
