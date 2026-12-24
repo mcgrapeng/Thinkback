@@ -157,19 +157,20 @@ never dressed up as a complete one.</td>
 Thinkback does not claim to top GateMem's leaderboard — it has not run the benchmark's
 LLM-judge scoring, and the strongest baseline there (long-context, which stuffs all
 history into the prompt) scores 49.0 MGS against Mem0's 18.0, with most of that gap in
-utility. What Thinkback does is make those three dimensions **attributable** — a miss on
-utility, access control or forgetting can be traced to a specific memory's policy version,
-expected audience and erase tier rather than to a single score. `GET /v2/memory/export`
-returns that per memory (`policy_version`, `extraction_prompt_version`, `trust_level`,
-`erased_tier`, `suppressed_reason`), which is what makes a score explainable instead of
-just reported.
+utility. What Thinkback does is make those three dimensions **attributable**: a miss can be
+traced to a specific memory rather than to a single score. `GET /v2/memory/export` returns
+what is actually known per memory — `policy_version`, `extraction_prompt_version`,
+`extractor`, `trust_level`, `suppressed_reason`, `processing_stopped` — so a score is
+explainable instead of just reported. (An access-control miss is attributable on the
+recall path instead: `suggested_action` plus `filtered_out` say how many memories were
+withheld, without their content.)
 
 | Capability | What makes it different |
 | --- | --- |
 | **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". **The caller supplies `requester` and `group_ids`; the service does not authenticate them.** Set `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to have the authenticating gateway inject both values and make the service reject mismatched claims. The gateway must strip client-supplied copies of these headers. A requester may differ from `user_id` for legitimate proxy access. |
 | **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
-| **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". **Only `vector_store` is really re-queried**; the other locations are declared or constant, so this is a service-attested proof. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
-| **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. The first three are reachable: `unreachable` when scoped erase isn't available, `logical` when the engine can't purge its history, `physical` on single-replica deployments. `backup_expiry` and `processing_stopped` are what a fully successful erase lands on, because backups are outside the service's control. |
+| **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". `vector_store`, `engine_history` and `local_index` are really re-queried; `backups` is always reported `not_scannable` because snapshots are out of the service's hands. The proof is still service-attested. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
+| **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` would require an engine without scoped erase, which the startup capability check rejects. |
 | **A pluggable engine port with declared capabilities** (ADR-0016) | The engine is a port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Missing a capability downgrades honestly and visibly: with no `RETRIEVE_FILTERS_BEFORE_TOPK`, admission cannot narrow the query and has to trim after retrieval; with no `POINT_LOOKUP`, write verification is skipped rather than crashing |
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console surfaces which layer degraded. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
@@ -409,7 +410,7 @@ The shape of a real response (MEMORY scope, mem0 backend):
 {
   "erase_tier": {
     "tier": "backup_expiry",
-    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "residual_locations": ["backups"],
     "verified": true,
     "engine_rows_purged": 3
   },
@@ -423,9 +424,10 @@ The shape of a real response (MEMORY scope, mem0 backend):
       { "location": "engine_history",                   "outcome": "not_found",     "residual_count": 0 },
       { "location": "local_index",                      "outcome": "not_found",     "residual_count": 0 },
       { "location": "backups",                          "outcome": "not_scannable", "residual_count": 0 },
-      { "location": "engine_messages_other_sessions",   "outcome": "not_scannable", "residual_count": 0 }
+      { "location": "engine_messages_other_sessions",   "outcome": "not_found",     "residual_count": 0 },
+      { "location": "engine_sibling_facts",             "outcome": "not_found",     "residual_count": 0 }
     ],
-    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "residual_locations": ["backups"],
     "tier": "backup_expiry"
   }
 }
@@ -439,14 +441,14 @@ Both come from the same vocabulary, so the two can never contradict each other.
 - Digests are salted per location — the salt is in the proof, so a verifier can recompute
 the digest against the original text without the proof leaking the text.
 - A scan verdict is `not_found` / `found` / `not_scannable`. "Could not look" is a distinct
-state, never folded into "not there" — backups and other sessions' messages are reported
-as `not_scannable` rather than assumed clean.
-- `physical` is reachable on single-replica deployments; `logical` is the ceiling when the
-engine can't purge its history; `unreachable` is what a deployment without scoped erase
-gets. But `residual_locations` is never empty on a fully successful erase (backups are
-outside the service's control), so that erase lands at `backup_expiry` — or at
+state, never folded into "not there" — backups are always reported as `not_scannable`
+rather than assumed clean.
+- `logical` is the ceiling when a controllable location may still hold text or the engine
+can't purge its history; otherwise the erase lands at `backup_expiry` — or at
 `processing_stopped` when the deployment explicitly declares it has stopped processing
-the content while keeping the bytes.
+the content while keeping the bytes. `residual_locations` is never empty on a fully
+successful erase (backups are outside the service's control), so `physical` is only
+reachable if a backup scan ever reports clean, which no scanner does today.
 - `verified_at` / `verified_method` are filled for real (verification time + method), and
 `attestation_level` is `service_attested` — it says plainly that this is the service
 vouching for itself, not a third-party check. Independent verification is a separate
@@ -700,7 +702,7 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
-| [docs/adr/](docs/adr/) | 30 architecture decision records, each stating the decision, the reason and the cost |
+| [docs/adr/](docs/adr/) | 32 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 

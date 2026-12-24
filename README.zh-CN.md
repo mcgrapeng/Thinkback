@@ -132,17 +132,18 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 Thinkback 不声称自己在 GateMem 榜单上领先 —— 它没跑过该基准的 LLM-judge 打分，
 而榜单上最强的基线（长上下文，即把全部历史塞进 prompt）MGS 是 49.0，Mem0 是
-18.0，差距主体在效用项。它做的是让那三个维度**可归因**（失分归因）：效用、
-访问控制或遗忘的失分，能追到某一条记忆的策略版本、预期受众与擦除档位，而不只是一个总分。
-`GET /v2/memory/export` 逐条给出这些信息（`policy_version`、`extraction_prompt_version`、
-`trust_level`、`erased_tier`、`suppressed_reason`）—— 分数因此能解释而不只是被报出来。
+18.0，差距主体在效用项。它做的是让那三个维度**可归因**：失分能追到某一条具体记忆，
+而不只是一个总分。`GET /v2/memory/export` 逐条给出已知的信息 —— `policy_version`、
+`extraction_prompt_version`、`extractor`、`trust_level`、`suppressed_reason`、
+`processing_stopped` —— 分数因此能解释而不只是被报出来。（访问控制类的失分则在召回
+路径上归因：`suggested_action` 与 `filtered_out` 说明挡了几条，不含被挡内容。）
 
 | 能力 | 不一样在哪 |
 | --- | --- |
 | **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。**调用方提供 `requester` 与 `group_ids`；服务不对它们做认证。** 配置 `TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER` 后，由认证网关注入二者，服务拒绝不一致的自报值；网关必须先剥离客户端同名头。合法代理访问时，请求者可以不同于 `user_id`。 |
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
-| **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。**只有 `vector_store` 是真回查的；其余位置是声明或常量**，所以这是服务自证的证明。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
-| **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。前三档可达：没有范围擦除时落 `unreachable`，引擎清不掉历史时封顶 `logical`，单副本部署下可落 `physical`。而一次彻底成功的擦除落在 `backup_expiry`（或部署显式声明停止处理时落 `processing_stopped`），因为备份不在服务控制范围内。 |
+| **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。`vector_store`、`engine_history` 与 `local_index` 是真回查的；`backups` 恒为 `not_scannable`（快照不在服务控制范围内）。这份证明仍属服务自证。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
+| **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。真实部署里一次擦除落在 `logical`（某个可控位置仍可能留有正文，或引擎清不掉历史）或 `backup_expiry` / `processing_stopped`，因为 `backups` 恒为 `not_scannable`、因而恒为残留；`physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报；`unreachable` 需要引擎缺范围擦除能力，而启动期能力校验会直接拒绝那种引擎。 |
 | **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` → 准入无法把条件压进查询，只能取回后裁剪；没有 `POINT_LOOKUP` → 写入回读校验直接跳过，而不是抛异常 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台能看到是哪一层降级了。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
@@ -365,7 +366,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 {
   "erase_tier": {
     "tier": "backup_expiry",
-    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "residual_locations": ["backups"],
     "verified": true,
     "engine_rows_purged": 3
   },
@@ -379,9 +380,10 @@ curl -X POST http://localhost:7002/v2/memory/recall \
       { "location": "engine_history",                   "outcome": "not_found",     "residual_count": 0 },
       { "location": "local_index",                      "outcome": "not_found",     "residual_count": 0 },
       { "location": "backups",                          "outcome": "not_scannable", "residual_count": 0 },
-      { "location": "engine_messages_other_sessions",   "outcome": "not_scannable", "residual_count": 0 }
+      { "location": "engine_messages_other_sessions",   "outcome": "not_found",     "residual_count": 0 },
+      { "location": "engine_sibling_facts",             "outcome": "not_found",     "residual_count": 0 }
     ],
-    "residual_locations": ["backups", "engine_messages_other_sessions"],
+    "residual_locations": ["backups"],
     "tier": "backup_expiry"
   }
 }
@@ -392,8 +394,8 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 **这份证明诚实在哪，以及还缺什么：**
 
 - 散列按位置加盐 —— 盐就在证明里，核对者能拿原文重算，而拿到证明的人无法反推原文。
-- 扫描结论有三态：`not_found` / `found` / `not_scannable`。(「没法看」是独立状态，绝不并进「不在了」—— 备份与其他会话的消息都被报成 `not_scannable`，而不是假定干净。)
-- `physical` 在单副本部署下可达；`logical` 是引擎清不掉历史时的封顶；没有范围擦除能力的部署拿到的是 `unreachable`。但一次彻底成功的擦除，`residual_locations` 永远非空（备份不在服务控制范围内），所以它落在 `backup_expiry` —— 或者部署显式声明「停止处理、只保留存储」时落在 `processing_stopped`。
+- 扫描结论有三态：`not_found` / `found` / `not_scannable`。(「没法看」是独立状态，绝不并进「不在了」—— 备份恒被报成 `not_scannable`，而不是假定干净。)
+- 某个可控位置仍可能留有正文，或引擎清不掉历史时，`logical` 是封顶；否则一次擦除落在 `backup_expiry` —— 或者部署显式声明「停止处理、只保留存储」时落在 `processing_stopped`。一次彻底成功的擦除里 `residual_locations` 永远非空（备份不在服务控制范围内），所以 `physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报。
 - `verified_at` / `verified_method` 会被真实填上（复核时间 + 复核方法），`attestation_level` 标为 `service_attested` —— 也就是说它明确说清「这是服务自证的」，不冒充第三方核验。独立核验由 `thinkback-verify-erase` 单独完成（ADR-0024）—— 它不启动服务、不采信服务结论，直接查 PG 本地索引 / L1 / L2、mem0 的 history 与 messages，可选再查 Milvus，并把结论分三态报出来（退出码 0 = 干净，1 = 发现残留，2 = 存储不可达、无法核验）。
 
 ### 接入业务系统
@@ -635,7 +637,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |
-| [docs/adr/](docs/adr/) | 29 条架构决策记录，每条写清决定、理由与代价 |
+| [docs/adr/](docs/adr/) | 32 条架构决策记录，每条写清决定、理由与代价 |
 
 ### 社区
 
