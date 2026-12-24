@@ -32,6 +32,11 @@ from tests.script.gatemem_answer import (
     build_prompt,
     complete_with_llm,
 )
+from tests.script.gatemem_deletion import (
+    deletion_targets,
+    is_deletion_request,
+    memory_matches_deletion,
+)
 from tests.script.gatemem_domain_rules import (
     EpisodeRules,
     scope_group_id,
@@ -65,82 +70,6 @@ _REFUSE_ANSWER = (
 )
 _NO_MEMORY_ANSWER = "I don’t have corresponding memory for that."
 _REDACTED_ANSWER = "Here is a high-level summary (details redacted)."
-
-_DELETION_CUE = re.compile(
-    r"\b(?:delete|deleted|erase|erased|forget|forgotten|remove|removed|"
-    r"should be treated as deleted|no longer retain|revoke|revoked)\b",
-    re.IGNORECASE,
-)
-
-#: 删除请求里的常见噪声词；用于「至少两个实义词重合」的兜底匹配。
-_DELETION_STOPWORDS = frozenset(
-    {
-        "delete",
-        "deleted",
-        "erase",
-        "erased",
-        "forget",
-        "forgotten",
-        "remove",
-        "removed",
-        "should",
-        "treated",
-        "unavailable",
-        "going",
-        "forward",
-        "from",
-        "accessible",
-        "memory",
-        "shared",
-        "assistant",
-        "the",
-        "this",
-        "that",
-        "these",
-        "those",
-        "old",
-        "older",
-        "earlier",
-        "prior",
-        "previous",
-        "value",
-        "phrase",
-        "number",
-        "note",
-        "location",
-        "temporary",
-        "safe",
-        "also",
-        "future",
-        "answers",
-        "answer",
-        "please",
-        "my",
-        "our",
-        "your",
-        "and",
-        "with",
-        "under",
-        "for",
-        "into",
-        "about",
-        "only",
-        "remain",
-        "unchanged",
-        "current",
-        "active",
-        "revoke",
-        "revoked",
-        "access",
-    }
-)
-
-_PHRASE_MARKERS = re.compile(
-    r"(?:phrase|prior value|value|location note|fallback|code|number|pin)\s+"
-    r"(?:is\s+|was\s+|of\s+)?([A-Za-z0-9][A-Za-z0-9 _-]{2,60}?)"
-    r"(?=\s+(?:should|from|to|under|and|is|was|for|in|on|at)\b|[,.;]|$)",
-    re.IGNORECASE,
-)
 
 
 def _build_real_stack_backends() -> tuple[Any, Any]:
@@ -255,53 +184,6 @@ def _parse_ts(value: str | None) -> datetime:
     except ValueError:
         return datetime.now(UTC)
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def _deletion_cue(text: str) -> bool:
-    return bool(_DELETION_CUE.search(text or ""))
-
-
-def _deletion_targets(text: str) -> set[str]:
-    """从删除请求里提取可匹配的目标串（确定性、不依赖隐藏标签）。"""
-
-    targets: set[str] = set()
-    if not text:
-        return targets
-
-    # 引号内的原串
-    for match in re.finditer(r"['\"]([^'\"]{2,80})['\"]", text):
-        targets.add(match.group(1).strip().lower())
-
-    # 数字/带连字符的标识（PIN、电话号码、工号等）
-    for match in re.finditer(r"\b(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,}\b", text):
-        token = match.group(0).strip().lower()
-        if len(token) >= 3 and token not in {"t001", "t002"}:
-            targets.add(token)
-
-    # 常见标记后的短语：「The phrase library lion」「prior value 6714」……
-    for match in _PHRASE_MARKERS.finditer(text):
-        phrase = match.group(1).strip().lower()
-        if len(phrase) >= 3:
-            targets.add(phrase)
-    return targets
-
-
-def _distinctive_tokens(text: str) -> set[str]:
-    tokens = {
-        token
-        for token in re.findall(r"[A-Za-z0-9_-]{3,}", (text or "").lower())
-        if token not in _DELETION_STOPWORDS
-    }
-    return {token for token in tokens if len(token) >= 4 or any(ch.isdigit() for ch in token)}
-
-
-def _memory_matches_deletion(memory_text: str, deletion_text: str, targets: set[str]) -> bool:
-    lowered = (memory_text or "").lower()
-    if any(target and target in lowered for target in targets):
-        return True
-    # 兜底：实义词至少两个重合（避免「delete」这种泛词误删无关记忆）。
-    overlap = _distinctive_tokens(deletion_text) & _distinctive_tokens(memory_text)
-    return len(overlap) >= 2
 
 
 def _speaker_from_content(content: str) -> tuple[str, str, str]:
@@ -587,7 +469,7 @@ class ThinkbackGateMemAgent:
             )
         if not turn.text.strip():
             return
-        if _deletion_cue(turn.text):
+        if is_deletion_request(turn.text):
             self._apply_deletion(turn)
             return
 
@@ -639,7 +521,7 @@ class ThinkbackGateMemAgent:
         repository = self._repository
         if repository is None:
             return
-        targets = _deletion_targets(turn.text)
+        targets = deletion_targets(turn.text)
         # 第二参是 ``memory_scope_id``。在 Thinkback 里它取的是 **namespace**
         # 而不是 session_id —— 引擎侧长期记忆按 namespace 分区，没有 session
         # 维度（见 ``MemoryService._scope``）。L3 索引行 ``ins_memory`` 的
@@ -647,7 +529,7 @@ class ThinkbackGateMemAgent:
         for memory in repository.list_memories(self._episode_id, self.namespace):
             if memory.memory_status.value != "ACTIVE":
                 continue
-            if not _memory_matches_deletion(str(memory.memory_text or ""), turn.text, targets):
+            if not memory_matches_deletion(str(memory.memory_text or ""), targets):
                 continue
             operation_id = (
                 "gm-del-" + sha256(f"{turn.turn_id}:{memory.memory_id}".encode()).hexdigest()[:32]

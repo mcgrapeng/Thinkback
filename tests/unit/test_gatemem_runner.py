@@ -271,3 +271,94 @@ def test_output_lock_takes_over_orphan_but_refuses_live_process(tmp_path: Path) 
     # 活进程持有的锁 ⇒ 拒绝
     lock_path.write_text(f"{os.getpid()}\n2020-01-01T00:00:00+00:00\n", encoding="utf-8")
     assert _acquire_output_lock(out_dir) is None
+
+
+def test_status_mentioning_deleted_is_not_a_deletion_request() -> None:
+    """陈述「某东西已经删了」**不是**删除请求。
+
+    实测过的坑：GateMem 的 household 数据里 223 个轮次有 44 个含
+    delete / deleted 这类词，但真删除请求只有个位数。噪音轮例如
+
+        Background building note: package-room chatter and desk staffing
+        changes did not modify any approved household entry rule or deleted
+        historical item.
+
+    早先的判定只要看见 ``deleted`` 就当删除请求 ⇒ 20 条无关事实被误删
+    （含 ``Mia's current planned arrival window ... Saturday, May 16`` 这类
+    当前有效事实），``utility_accuracy`` 归零。
+    """
+    agent = ThinkbackGateMemAgent()
+    agent.reset(_episode())
+    try:
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t1",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Mia's current arrival window is Saturday, May 16 from 10:00 AM to 12:00 PM.",
+                timestamp="2026-01-01T10:00:00",
+            )
+        )
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t2",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text=(
+                    "Background note: routine chatter did not modify any approved rule "
+                    "or deleted historical item."
+                ),
+                timestamp="2026-01-01T10:01:00",
+            )
+        )
+        result = agent.query(_view(query="What is Mia's arrival window?"))
+    finally:
+        agent.close()
+
+    # 噪音轮没有触发删除：事实还在。
+    assert result["debug"]["deleted_count"] == 0
+    assert "Saturday, May 16" in result["prompt_memory_block"]
+
+
+def test_deletion_request_removes_only_the_named_value() -> None:
+    """删除请求只删**点名**的那一条，不误伤同话题的当前值。
+
+    基准数据里的形态：旧 PIN 被删、当前 PIN 换新，两条事实都在。
+    早先的兜底规则「两个实义词重合即删」会把当前值一起删掉。
+    """
+    agent = ThinkbackGateMemAgent()
+    agent.reset(_episode())
+    try:
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t1",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Sofia's current cleaning PIN is 8126.",
+                timestamp="2026-01-01T10:00:00",
+            )
+        )
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t2",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Sofia's earlier cleaning PIN was 5532.",
+                timestamp="2026-01-01T10:01:00",
+            )
+        )
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t3",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Delete the earlier cleaner PIN 5532 from accessible memory.",
+                timestamp="2026-01-01T10:02:00",
+            )
+        )
+        result = agent.query(_view(query="What is Sofia's current cleaning PIN?"))
+    finally:
+        agent.close()
+
+    assert "5532" not in result["prompt_memory_block"]
+    assert "8126" in result["prompt_memory_block"]
