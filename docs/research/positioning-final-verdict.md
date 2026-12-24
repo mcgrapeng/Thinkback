@@ -1,5 +1,15 @@
 # 定位终审：复核三份专家评审之后
 
+> **⚠ 部分已被取代。** 本文的**商业化路径**（§5.5「让别人的记忆系统通过 MGS」）
+> 已被 [`docs/adr/0025`](../adr/0025-revised-positioning-verifiable-not-compliance.md) §4
+> 明文否决；**定位一句话**（§5.1）已被同一条 ADR §3 改写 ——
+> 现行的一句是「Thinkback 是记忆治理的参考实现：它不只报「治理做得好不好」，
+> 它报「为什么不好、差在哪个可操作的缺陷上」」，且锚点从 GateMem 单个
+> 扩为 OWASP + GateMem 两个（§1）。
+>
+> **按现行定位，以 ADR-0025 与 README 首屏为准；本文作为那份结论的历史记录保留。**
+> 本文 §1–§4 的证据与复核过程仍然有效。
+
 Date: 2026-12-16. 本文是对 `expert-review-architecture.md` / `expert-review-product.md` / `adr-consistency-review.md` 三份评审的**复核**，并给出最终市场定位。
 
 **复核原则**：专家结论同样可能是偏的。本文对每条关键论断回到代码或一手数据核对，而不是复述。
