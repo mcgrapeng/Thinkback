@@ -124,6 +124,20 @@ class Settings(BaseSettings):
     memory_embedding_dims: int = 1024
     memory_llm_model: str = "qwen-plus-latest"
     memory_embedding_model: str = "default-embedding"
+    # mem0 抽取 LLM 的输出 token 上限。
+    #
+    # **为什么必须显式给**：mem0 的 ``OpenAIConfig.max_tokens`` 默认 2000，
+    # 而它的抽取输出是 ``{"memory": [{...}, ...]}`` 全量 JSON。输出被截断
+    # 时 ``json.loads`` 直接失败，mem0 **静默返回空列表**（只打一条
+    # ``Error parsing extraction response``）—— 那一轮的事实**整轮丢失**，
+    # 不报错、不降级、不写索引。
+    #
+    # 实测（2026-12-24，household 域 223 轮）：7684 字符处截断，
+    # 2000 token ÷ 3.84 字符/token 完全吻合。218 轮写入里 182 轮抽取为空，
+    # PG 索引只落 42 行 —— 关键事实（到场时间、门禁码、清洁 PIN）压根没进库。
+    #
+    # 8000 给了约 3 万字符的 JSON 空间，够写下一整轮的多条事实。
+    memory_llm_max_tokens: int = 8000
     mem0_history_db_path: str = ".mem0/history.db"
     # 记忆类型注册表 profile 目录：每个 namespace 一个 JSON（<namespace>.json）。
     # 可以是逗号分隔的多个目录，按顺序找第一个命中的 —— 企业自己的 profile

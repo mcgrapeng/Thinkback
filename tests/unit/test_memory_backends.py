@@ -115,6 +115,67 @@ def test_mem0_library_config_builder_targets_milvus_and_openai() -> None:
     }
 
 
+def test_mem0_llm_max_tokens_is_explicitly_configured() -> None:
+    """抽取 LLM 的输出上限必须显式给，不能吃 mem0 的 2000 默认值。
+
+    **为什么**：mem0 的抽取输出是 ``{"memory": [...]}`` 全量 JSON，被
+    ``max_tokens`` 截断时 ``json.loads`` 失败，mem0 **静默返回空列表** ——
+    那一轮事实整轮丢失，不报错、不降级、不写索引。
+
+    实测（2026-12-24，household 域 223 轮）：响应在 7684 字符处截断
+    （2000 token × 3.84 字符/token 完全吻合），218 轮写入里 182 轮抽取为空，
+    PG 索引只落 42 行 —— 到场时间、门禁码、清洁 PIN 这些关键事实压根没进库。
+
+    这个键一旦消失，故障会重新长成「utility 分数低」的样子，而根因在抽取
+    侧，不在召回侧 —— 必须在配置层钉住。
+    """
+    from thinkback.infra.config import Settings
+    from thinkback.memory.backends import build_mem0_library_config
+
+    config = build_mem0_library_config(
+        llm_api_key="openai-secret",
+        llm_base_url="https://llm.example.internal/v1",
+        embedding_api_key="",
+        embedding_base_url="",
+        milvus_url="http://milvus.internal:19530",
+        milvus_token="",
+        milvus_database="default",
+        collection_name="thinkback_memories",
+        llm_model="qwen-plus-latest",
+        embedding_model="default-embedding",
+        history_db_path=".mem0/history.db",
+        embedding_model_dims=1536,
+        llm_max_tokens=Settings().memory_llm_max_tokens,
+    )
+
+    llm_config = config["llm"]["config"]
+    assert llm_config["max_tokens"] == Settings().memory_llm_max_tokens
+    # 默认值必须远高于 mem0 的 2000 —— 2000 就是本次故障的来源。
+    assert llm_config["max_tokens"] >= 4096
+
+
+def test_mem0_library_config_builder_omits_max_tokens_when_not_given() -> None:
+    """不给就**不写**这个键：让 mem0 用它自己的默认值，而不是被静默改写。"""
+    from thinkback.memory.backends import build_mem0_library_config
+
+    config = build_mem0_library_config(
+        llm_api_key="openai-secret",
+        llm_base_url="",
+        embedding_api_key="",
+        embedding_base_url="",
+        milvus_url="http://milvus.internal:19530",
+        milvus_token="",
+        milvus_database="default",
+        collection_name="thinkback_memories",
+        llm_model="gpt-5-mini",
+        embedding_model="text-embedding-3-small",
+        history_db_path=".mem0/history.db",
+        embedding_model_dims=1536,
+    )
+
+    assert "max_tokens" not in config["llm"]["config"]
+
+
 def test_mem0_library_config_builder_supports_unauthenticated_milvus() -> None:
     from thinkback.memory.backends import build_mem0_library_config
 

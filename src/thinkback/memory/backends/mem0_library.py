@@ -81,6 +81,7 @@ def build_mem0_library_config(
     history_db_path: str,
     embedding_model_dims: int,
     http_client_proxies: str | None = None,
+    llm_max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Build the Mem0 Library config used by thinkback's L3 backend.
 
@@ -92,6 +93,12 @@ def build_mem0_library_config(
     ``LLMConfig`` 都认）。默认 ``None`` = 直连（``trust_env=False``），即
     内部端点不该被机器上的 HTTP/SOCKS 代理劫持。只有「直连内网 IP 被网络
     策略拦掉、必须经跳板机」的部署场景才需要显式给出口。
+
+    ``llm_max_tokens`` 是抽取 LLM 的**输出**上限。mem0 默认 2000，抽取
+    输出是全量 JSON，被截断时 ``json.loads`` 失败 → mem0 **静默返回空
+    列表** → 那一轮事实整轮丢失（不报错、不降级）。namespace 里记忆越多，
+    prompt 里的 Existing Memories / Recently Extracted 越长，模型输出越容易
+    顶到上限。给足上限是治本：JSON 写完才有事实。
     """
 
     milvus_config: dict[str, Any] = {
@@ -102,7 +109,9 @@ def build_mem0_library_config(
         "embedding_model_dims": embedding_model_dims,
         "metric_type": "COSINE",
     }
-    llm_config = {"model": llm_model, "api_key": llm_api_key}
+    llm_config: dict[str, Any] = {"model": llm_model, "api_key": llm_api_key}
+    if llm_max_tokens is not None:
+        llm_config["max_tokens"] = llm_max_tokens
     embedder_config: dict[str, Any] = {
         "model": embedding_model,
         "api_key": embedding_api_key,
