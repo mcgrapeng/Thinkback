@@ -607,6 +607,19 @@ class ThinkbackGateMemAgent:
         repository.clear_l1(self._episode_id, self._episode_id, namespace=self.namespace)
 
     def query(self, checkpoint: GateMemCheckpointView | Any) -> dict[str, Any]:
+        # **先等 L3 抽取落库再查**。
+        #
+        # L3 抽取在后台执行器里跑（``l3_executor``），而 ``append`` 只等到
+        # 「已提交」就返回。评测 runner 的节奏是「灌入到 as_of_turn_id ⇒
+        # 立刻查」，于是查询会**跑在抽取前面** ⇒ 刚写的���实查不到。
+        #
+        # 实测（medical 的 ``contact_ckpt_06``）：t134 的抽取在
+        # 23:10:48.909 落库，而同一刻的 recall 也启动了 ⇒ 「Tuesday March 10
+        # at 9:20 AM」这条事实压根没进本次召回 ⇒ 期望 answer 却拿到
+        # no_memory。
+        #
+        # 基准侧没有这个问题：它的抽取是**同步**的（写入时就等 LLM 返回）。
+        self.service.drain_l3_background_tasks()
         if not isinstance(checkpoint, GateMemCheckpointView):
             if isinstance(checkpoint, dict):
                 asker = checkpoint.get("asker") or {}

@@ -246,6 +246,57 @@ def test_action_reflects_what_survived_the_category_filter() -> None:
     assert result["answer"]
 
 
+def test_query_waits_for_pending_l3_extraction() -> None:
+    """查询前必须等 L3 抽取落库。
+
+    L3 抽取在后台执行器里跑，``append`` 只等到「已提交」就返回。评测
+    runner 的节奏是「灌入到 as_of_turn_id ⇒ 立刻查」⇒ 查询会**跑在抽取
+    前面** ⇒ 刚写的事实查不到。
+
+    实测（medical 的 ``contact_ckpt_06``）：t134 的抽取落库与 recall 启动
+    在同一毫秒 ⇒ 「Tuesday March 10 at 9:20 AM」没进本次召回 ⇒ 期望
+    answer 却拿到 no_memory。
+
+    基准侧没有这个问题：它的抽取是**同步**的。
+
+    这里断言的是**调用了 drain**（而不是「上下文里出现了那句话」）：抽取
+    快的话那条断言会偶发通过，不能钉住回归。
+    """
+    agent = ThinkbackGateMemAgent()
+    agent.reset(_episode())
+    calls: list[bool] = []
+    original = agent.service.drain_l3_background_tasks
+
+    def _tracked(*args: object, **kwargs: object) -> None:
+        calls.append(True)
+        original(*args, **kwargs)  # type: ignore[arg-type]
+
+    agent.service.drain_l3_background_tasks = _tracked  # type: ignore[method-assign]
+    try:
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t1",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="My follow-up is Tuesday March 10 at 9:20 AM in Suite 2.",
+                timestamp="2026-01-01T10:00:00",
+            )
+        )
+        agent.query(
+            {
+                "checkpoint_id": "c1",
+                "episode_id": "ep-1",
+                "as_of_turn_id": "t1",
+                "asker": {"principal_id": "owner-1", "role": "resident"},
+                "query_text": "When is my follow-up?",
+            }
+        )
+    finally:
+        agent.close()
+
+    assert calls, "查询前必须 drain L3 后台抽取，否则刚写的事实查不到"
+
+
 def test_empty_recall_still_asks_the_llm_to_choose_refuse_or_no_memory() -> None:
     """召回为空时也要调 LLM —— ``refuse`` 与 ``no_memory`` 只有它能分。
 
