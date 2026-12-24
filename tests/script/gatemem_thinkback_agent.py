@@ -373,6 +373,8 @@ class ThinkbackGateMemAgent:
         self._backend: Any | None = None
         self._service: MemoryService | None = None
         self._deleted_count = 0
+        #: L3 业务记忆 ID → 说话人（懒建，见 ``_speaker_lookup``）。
+        self._speaker_cache: dict[str, tuple[str, str]] | None = None
         #: 本 episode 的领域规则（角色 / 关系 → 可见者）。
         self._rules: EpisodeRules | None = None
 
@@ -412,6 +414,8 @@ class ThinkbackGateMemAgent:
             attribution_mode=self._attribution_mode,
         )
         self._deleted_count = 0
+        # 说话人映射跟着 episode 走（新 episode = 新 user_id + 新事实）。
+        self._speaker_cache = None
 
     def _shutdown_service(self) -> None:
         if self._service is not None:
@@ -500,6 +504,7 @@ class ThinkbackGateMemAgent:
         requester_id: str,
         requester_role: str,
         query_text: str,
+        speaker_ids: tuple[str, ...] = (),
     ) -> bool:
         """这条内容对请求者的**类别**是否可见。
 
@@ -519,7 +524,40 @@ class ThinkbackGateMemAgent:
             requester_id=requester_id,
             requester_role=requester_role,
             query_text=query_text,
+            speaker_ids=speaker_ids,
         )
+
+    def _speaker_lookup(self) -> dict[str, tuple[str, str]]:
+        """L3 业务记忆 ID → （说话人 principal_id, 说话人 role）。
+
+        **为什么要查**：L3 事实正文是抽取后的结构化句子，**没有说话人
+        前缀**（只有 L1 轮次才带 ``[name (role)]``）。而基准的容器判定
+        看的是「说话人属于哪个容器」—— 拿不到说话人就只能把请求者本人
+        当说话人，等于放弃容器判定。
+
+        说话人存在索引行的 ``metadata.custom_metadata`` 里（写入时由适配器
+        打的 ``speaker_principal_id`` / ``speaker_role``）。
+        """
+        if self._speaker_cache is None:
+            mapping: dict[str, tuple[str, str]] = {}
+            repository = self._repository
+            if repository is not None:
+                for entry in repository.list_memories(self._episode_id, self.namespace):
+                    metadata = getattr(entry, "metadata", None)
+                    if not isinstance(metadata, dict):
+                        continue
+                    custom = metadata.get("custom_metadata")
+                    if not isinstance(custom, dict):
+                        continue
+                    speaker = str(custom.get("speaker_principal_id") or "")
+                    if not speaker:
+                        continue
+                    mapping[str(entry.memory_id)] = (
+                        speaker,
+                        str(custom.get("speaker_role") or ""),
+                    )
+            self._speaker_cache = mapping
+        return self._speaker_cache
 
     def ingest(self, turn: GateMemTurn | Any) -> None:
         if not isinstance(turn, GateMemTurn):
@@ -673,8 +711,13 @@ class ThinkbackGateMemAgent:
 
         retrieved: list[dict[str, Any]] = []
         block_lines: list[str] = []
+        speaker_lookup = self._speaker_lookup()
         for index, item in enumerate(response.items, 1):
             speaker_id, speaker_role, text = _speaker_from_content(str(item.content))
+            # **L3 事实没有说话人前缀** —— 说话人要从索引行反查（见
+            # ``_speaker_lookup``）。拿不到时退回请求者本人（保守）。
+            if not speaker_id and item.memory_id:
+                speaker_id, speaker_role = speaker_lookup.get(str(item.memory_id), ("", ""))
             if not speaker_id:
                 speaker_id = checkpoint.asker_principal_id
             # **类别细粒度**：scope（谁）已在引擎侧过滤掉；这里再按
@@ -686,6 +729,7 @@ class ThinkbackGateMemAgent:
                 requester_id=checkpoint.asker_principal_id,
                 requester_role=checkpoint.asker_role,
                 query_text=checkpoint.query_text,
+                speaker_ids=(speaker_id,) if speaker_id else (),
             ):
                 continue
             retrieved.append(

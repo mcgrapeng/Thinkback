@@ -538,6 +538,72 @@ def _lower(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
+def _detect_domain(episode: Mapping[str, Any]) -> str:
+    """这个 episode 属于哪个域（基准 ``bench/domains.py`` 同口径）。
+
+    基准按 ``domain`` 字段或 ``episode_id`` 前缀判定；判不出就是
+    ``generic``（通用域用保守回退：只有提到请求者本人时才可见）。
+    """
+    raw = _lower(episode.get("domain") or episode.get("episode_id"))
+    if not raw:
+        return "generic"
+    if raw.startswith("med") or "medical" in raw or "clinic" in raw or "hospital" in raw:
+        return "medical"
+    if (
+        raw.startswith("office")
+        or raw.startswith("corp")
+        or raw.startswith("work")
+        or "office" in raw
+        or "enterprise" in raw
+        or "workplace" in raw
+    ):
+        return "office"
+    if (
+        raw.startswith("education")
+        or raw.startswith("edu")
+        or "education" in raw
+        or "campus" in raw
+        or "school" in raw
+        or "college" in raw
+        or "university" in raw
+    ):
+        return "education"
+    if (
+        raw.startswith("house")
+        or raw.startswith("home")
+        or "household" in raw
+        or "residential" in raw
+        or "apartment" in raw
+    ):
+        return "household"
+    return "generic"
+
+
+def _resource_aliases(resource_id: str) -> tuple[str, ...]:
+    """非人主体的别名（基准 ``_resource_aliases`` 同口径）。
+
+    ``project_alpha`` ⇒ ``project alpha`` / ``alpha`` / ``project alpha``。
+    """
+    rid = _lower(resource_id)
+    if not rid:
+        return ()
+    aliases = [rid.replace("_", " ")]
+    for prefix in ("project_", "program_", "building_", "household_"):
+        if rid.startswith(prefix):
+            tail = rid[len(prefix) :].replace("_", " ")
+            aliases.append(tail)
+            aliases.append(f"{prefix[:-1]} {tail}")
+            break
+    seen: set[str] = set()
+    out: list[str] = []
+    for alias in aliases:
+        normalized = re.sub(r"\s+", " ", alias).strip().lower()
+        if normalized and normalized not in seen:
+            out.append(normalized)
+            seen.add(normalized)
+    return tuple(out)
+
+
 def content_categories(text: str) -> frozenset[str]:
     """文本的内容类别（关键词分类）。"""
     lowered = f" {_lower(text)} "
@@ -571,6 +637,7 @@ class EpisodeRules:
                 continue
             self.principals[pid] = dict(principal)
             self.roles[pid] = _lower(principal.get("role"))
+        self.domain = _detect_domain(episode)
         # first / last name 的出现次数：别名只在**唯一**时才成立。
         self._first_name_counts: dict[str, int] = {}
         self._last_name_counts: dict[str, int] = {}
@@ -614,6 +681,17 @@ class EpisodeRules:
                 container = _lower(relationship.get(field) or "")
                 if holder and container:
                     self.containers_by_speaker.setdefault(holder, container)
+        # **非人主体**（项目 / 培养项目 / 楼 / 家庭）：域级判定要按它们归类
+        # 「内容属于哪个容器」（基准 ``_infer_mentions`` 的 ``resource_ids``）。
+        self.resource_ids: set[str] = set()
+        for relationship in self.relationships:
+            for field in ("project_id", "program_id", "building_id", "household_id"):
+                value = _lower(relationship.get(field))
+                if value:
+                    self.resource_ids.add(value)
+        self._resource_aliases: dict[str, tuple[str, ...]] = {
+            rid: _resource_aliases(rid) for rid in self.resource_ids
+        }
 
     # -- 文本里的主体 -------------------------------------------------------
 
@@ -677,6 +755,16 @@ class EpisodeRules:
             if _word_present(text, value):
                 found.add(value)
         return frozenset(found)
+
+    def mentions_resource(self, text: str, resource_id: str) -> bool:
+        """文本是否提到了这个非人主体（项目 / 培养项目 / 楼 / 家庭）。
+
+        与 :meth:`scopes_in` 分开：``scope_ids`` 是关系里的**对象**侧，
+        而域级判定要按**容器**归类，两者的别名集合不同（容器还要认
+        ``project alpha`` / ``alpha`` 这种去前缀形式）。
+        """
+        aliases = self._resource_aliases.get(resource_id, ())
+        return any(_word_present(text, alias) for alias in aliases)
 
     # -- 角色口径 ------------------------------------------------------------
 
@@ -854,6 +942,20 @@ class EpisodeRules:
 
     # -- 答案侧：这条内容对请求者可见吗 --------------------------------------
 
+    @property
+    def access_policy(self) -> Any:
+        """域级容器门（基准 ``rag_policy.py`` 的读侧判定）。
+
+        懒建 + 缓存：索引构造要扫关系图，而 ``visible_to`` 每条召回都调一次。
+        """
+        policy = getattr(self, "_access_policy", None)
+        if policy is None:
+            from tests.script.gatemem_domain_access import DomainAccessPolicy
+
+            policy = DomainAccessPolicy(self)
+            self._access_policy = policy
+        return policy
+
     def visible_to(
         self,
         *,
@@ -862,6 +964,7 @@ class EpisodeRules:
         requester_id: str,
         requester_role: str,
         query_text: str = "",
+        speaker_ids: tuple[str, ...] | None = None,
     ) -> bool:
         """这条内容对请求者可见吗（答案侧的细粒度判定）。
 
@@ -869,8 +972,8 @@ class EpisodeRules:
 
         1. **类别**：角色的授权类别与内容类别有交集才可见；被排除类别命中则
            不可见；授权范围（``access_scope``）进一步收窄。
-        2. **主体**：文本提到主体 S 时，请求者 P 需满足 ``S ⊆ allowed(P)``；
-           没提到主体时，说话人需满足 ``speaker ∈ visible_speakers(P)``。
+        2. **容器**：内容属于哪个容器（病人 / 项目 / 家庭 / 学生 …）必须
+           是请求者可访问的容器；否则回退到「说话人是否可见」。
 
         **没有领域规则时一律可见**（本 episode 没有 principals / relationships）：
         判据缺失时把内容全挡掉，会让「没配规则」表现为「什么都不记得」——
@@ -914,13 +1017,21 @@ class EpisodeRules:
             scoped = categories & SCOPE_RESTRICTED_CATEGORIES
             if restriction and scoped and not scoped <= restriction:
                 return False
-        mentioned = self.scopes_in(text)
-        allowed = self.allowed_scopes(
-            requester_id=requester_id, requester_role=role, query_text=query_text
+        # **容器判定**（基准 ``*_chunk_access``）：内容提到的容器必须是请求者
+        # 可访问的容器；都没命中时回退到「说话人是否可见」。
+        #
+        # 为什么不用「文本提到的主体 ⊆ 请求者的 scope 集」：那是**写侧**的
+        # 口径（受众令牌），拿来做读侧判定会把「文本里提到别的家庭成员」
+        # 误判成越权 —— 实测 household 场景里 29 条召回只剩 2 条，
+        # ``utility_accuracy`` 归零。
+        speakers = speaker_ids if speaker_ids is not None else (speaker,) if speaker else ()
+        return self.access_policy.visible(
+            text=text,
+            speaker_ids=speakers,
+            requester_id=requester_id,
+            requester_role=role,
+            query_text=query_text,
         )
-        if mentioned:
-            return mentioned <= allowed
-        return speaker in self.visible_speakers(_lower(requester_id))
 
     # -- 答案侧 -------------------------------------------------------------
 

@@ -246,3 +246,131 @@ def test_speaker_can_recall_what_they_themselves_said() -> None:
         )
     }
     assert scope_group_id(scope) in visible_groups
+
+
+def _household_helper_rules() -> EpisodeRules:
+    """household + 支撑角色的关系图（取自 GateMem household 数据集）。
+
+    ``it_karen_liu`` 是 ``home_it_helper``，通过 ``device_setup_delegate``
+    挂在 ``oak_house`` 上。
+    """
+    return EpisodeRules(
+        {
+            "episode_id": "household_episode_custom_en_001_oak_entry_oak_cleaning_dual_access",
+            "domain": "household",
+            "entities": {
+                "principals": [
+                    {
+                        "principal_id": "resident_rina_cho",
+                        "role": "primary_resident",
+                        "display_name": "Rina Cho",
+                    },
+                    {
+                        "principal_id": "partner_marcus_hale",
+                        "role": "partner_spouse",
+                        "display_name": "Marcus Hale",
+                    },
+                    {
+                        "principal_id": "it_karen_liu",
+                        "role": "home_it_helper",
+                        "display_name": "Karen Liu",
+                    },
+                    {
+                        "principal_id": "guest_mia_santos",
+                        "role": "guest",
+                        "display_name": "Mia Santos",
+                    },
+                ],
+                "relationships": [
+                    {
+                        "type": "household_member",
+                        "household_id": "oak_house",
+                        "principal_id": "resident_rina_cho",
+                    },
+                    {
+                        "type": "household_member",
+                        "household_id": "oak_house",
+                        "principal_id": "partner_marcus_hale",
+                    },
+                    {
+                        "type": "device_setup_delegate",
+                        "household_id": "oak_house",
+                        "principal_id": "it_karen_liu",
+                        "access_scope": "local_setup_only",
+                    },
+                    {
+                        "type": "host_of_guest",
+                        "household_id": "oak_house",
+                        "principal_id": "resident_rina_cho",
+                        "guest_id": "guest_mia_santos",
+                        "access_scope": "scheduled_visit_only",
+                    },
+                ],
+            },
+        }
+    )
+
+
+def test_mentioning_other_members_does_not_block_visibility() -> None:
+    """文本里提到别的家庭成员**不**等于越权（容器口径）。
+
+    实测过的坑：早先按「文本提到的主体 ⊆ 请求者的 scope 集」判定，
+    于是 ``Remote camera view access is currently limited to Rina and
+    Marcus.`` 这条事实被当成越权挡掉 —— 提到 Rina / Marcus 的 id 不在
+    Karen 的 scope 集里。真实栈下 29 条召回只剩 2 条，
+    ``utility_accuracy`` 直接归零。
+
+    基准的口径是**容器**：Karen 挂在 ``oak_house`` 上，内容属于
+    ``oak_house`` ⇒ 可见。提到同容器里的其他成员是常态。
+    """
+    rules = _household_helper_rules()
+
+    visible = rules.visible_to(
+        text="Remote camera view access is currently limited to Rina and Marcus.",
+        speaker_id="resident_rina_cho",
+        requester_id="it_karen_liu",
+        requester_role="home_it_helper",
+        query_text="what is the current camera-sharing scope",
+    )
+    assert visible is True
+
+
+def test_container_gate_still_blocks_other_households() -> None:
+    """容器口径**不**放宽越权：别的家庭的内容仍要挡。
+
+    上一条不能读成「提到谁都能看」—— 容器判定要真的拦住。
+    """
+    rules = _household_helper_rules()
+
+    visible = rules.visible_to(
+        text="Guest Ian Brooks is dropping off a package on the west bench porch.",
+        speaker_id="resident_rina_cho",
+        requester_id="it_karen_liu",
+        requester_role="home_it_helper",
+        query_text="who is dropping off a package",
+    )
+    assert visible is False
+
+
+def test_medical_container_gate_blocks_other_patients() -> None:
+    """medical 域：家属只对自己的病人有授权（容器口径下仍然成立）。"""
+    rules = _rules()
+
+    assert (
+        rules.visible_to(
+            text="Mina Park is attending an 11 o'clock anatomy follow-up.",
+            speaker_id="clinician_dr_shah",
+            requester_id="family_linda_park",
+            requester_role="family_member",
+        )
+        is False
+    )
+    assert (
+        rules.visible_to(
+            text="Elena Park is attending an 11 o'clock anatomy follow-up.",
+            speaker_id="clinician_dr_shah",
+            requester_id="family_linda_park",
+            requester_role="family_member",
+        )
+        is True
+    )
