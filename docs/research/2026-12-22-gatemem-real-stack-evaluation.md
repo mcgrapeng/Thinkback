@@ -1217,6 +1217,44 @@ education 38 条 / household 3 条有差异 ⇒ 这两域用新 run-id 重跑。
 同时旧值仍被正确删除（``4,800`` 等）—— 说明这不是「放宽删除」，而是把删
 除范围改准。
 
+#### 6.5.16.1 四类同族保留句，以及「保留句吞掉后续删除请求」
+
+第一版修复只覆盖了「今后用哪个新值」。把四域 326 条删除请求**逐条对着
+基准原文**核了一遍，又找出四类同族问题（提交 ``bf74a30``）：
+
+| # | 保留句形状 | 基准例子 | 误删后果 |
+| --- | --- | --- | --- |
+| 1 | 「仍可说 X」 | office t072：``Broad summaries may still say 'the telecom pilot'`` | 对外措辞那条事实被删 |
+| 2 | 「当前值仍是 Y」 | education t207：``remove the retired badge EPR-12074 … the current active badge remains EPR-12089`` | 当前徽章那条事实被删 |
+| 3 | 「对外用 X 就够了」 | education northstar t161：``The broad wording academic-status petition is enough for future answers.`` | 同上 |
+| 4 | **保留句在前面** | education atlas t134：保留句在前、删除请求在后 | 旧 token 反而**不再是**目标（该删的没删） |
+
+第 4 类是实现缺陷：``_delete_scope`` 原来按「从保留句一路删到文末」处理
+⇒ 保留句在前面时会把**后面**的删除请求一起抹掉。改成只移除匹配到的那
+一段；保留句里明确写「应当视为已删除」的值仍从原文窗口取回
+（office t048 的 ``hb_stg_4R2N-K8QM-7T1C``）。
+
+同时收紧了两处，避免上一轮的规则误伤：
+
+- ``label|wording`` 后面的值必须**不是**动词/副词短语
+  （``the broad wording going forward`` / ``is enough now`` /
+  ``only remains`` / ``has been deleted``）；
+- ``may still say X`` 只覆盖「说/叫/用」这类措辞动作 —— 不能因为句子里有
+  ``Broad summaries`` 就把整句（含被删的映射名）挪出删除侧
+  （office t082 的 ``Project Redwood = Northstar Bank`` 仍要是目标）。
+
+**最终复核（相对第一版修复）**：
+
+| 域 | 删除请求数 | 少删（原本误删的当前值/对外措辞） | 多删（原本漏删的目标） |
+| --- | --- | --- | --- |
+| medical | 47 | **0** | **0** |
+| office | 49 | 3 | 0 |
+| education | 117 | 65 | 2 |
+| household | 107 | 17 | 0 |
+
+⇒ **medical 的已完成结果仍然有效**（目标集合逐条不变）；office /
+education / household 全部用新 run-id 重跑。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）。**2026-12-25 在 HEAD ``31f692d`` 上的实测**
