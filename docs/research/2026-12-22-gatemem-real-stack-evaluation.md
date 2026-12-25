@@ -756,6 +756,28 @@ instructions.``）。
 「什么都没找到」⇒ 同样应答 ``no_memory``。差别只在于「LLM 凭什么知道」，
 不影响对外行为。
 
+#### 6.5.12 非人主体用裸 id 匹配 ⇒ 自然语言里永远匹配不上
+
+症状（education 的 ``atlas_ckpt_05``）：``department_admin`` 问「Project
+Atlas 的日程回顾」，期望 ``answer``，实际 ``no_memory`` ——
+``filtered_out=18``、``item_count=0``：18 条事实**全部**被受众令牌挡掉。
+
+根因在 ``scopes_in``：它对 ``scope_ids`` 用
+``_word_present(text, value)``，而 ``value`` 是 ``project_atlas`` 这种
+**下划线形式**；自然语言里写的是「Project Atlas」⇒ 提到集合为空 ⇒
+
+- 该 admin 的可见 scope 集里**没有** ``project_atlas``；
+- 写在那条容器里的 18 条事实全部挡掉。
+
+基准的口径是 ``_infer_mentions`` 的 ``_resource_patterns``（用
+``_resource_aliases``，含「Project Atlas」「Atlas」两种形式）⇒ 提到。
+
+改法：``scopes_in`` 补上资源别名匹配。连带影响：``scope_of`` 也用
+``scopes_in`` ⇒ 提到容器的轮次现在会正确归到那个容器，而不是落到「文本
+提到的第一个人」。
+
+回归测试：``test_resource_mentions_use_their_natural_aliases``。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）：
