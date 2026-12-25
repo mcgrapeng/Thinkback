@@ -71,6 +71,23 @@ _REQUEST_PHRASING = re.compile(
     re.IGNORECASE,
 )
 
+#: **完成态的删除陈述**：动作已经发生，值被点名了。
+#:
+#: 例：``Temporary safe callback entries 415-555-0186 and 415-555-0174 ...
+#: cleared from shared assistant memory.``
+#:
+#: 为什么也要认：真实的删除通常分两步说 —— 先提请求（可能只说「那些号码」
+#: 这种集合说法，指不出具体值），后一句确认执行并**点名**。只认祈使句的
+#: 后果：请求句因为拿不到值而空转，确认句因为没有祈使动词而不认 ⇒ **整条
+#: 删除链断掉**，被删的值继续可见（实测 medical 的 ``contact_ckpt_20``：
+#: 期望 no_memory，我们给了 answer 并说出两个号码）。
+_DELETION_PAST = re.compile(
+    r"\b(?:cleared?|removed?|deleted|erased|forgotten|purged|dropped)\b"
+    r"[^.]{0,120}?\b(?:from|in|off|out of)\b[^.]{0,40}?\b(?:memory|memories|notes?|records?|entries|"
+    r"shared|assistant|index|store|storefront)\b",
+    re.IGNORECASE,
+)
+
 #: 可删对象的名词。请求里必须指向其中之一，才算「有东西可删」。
 _DELETABLE_NOUN = re.compile(
     r"\b(?:memory|memories|note|notes|record|records|entry|entries|detail|details|"
@@ -175,11 +192,15 @@ def is_deletion_request(text: str) -> bool:
         return False
     verb_hit = _DELETION_VERB.search(body) is not None
     phrasing_hit = _REQUEST_PHRASING.search(body) is not None
-    if not (verb_hit or phrasing_hit):
+    past_hit = _DELETION_PAST.search(body) is not None
+    if not (verb_hit or phrasing_hit or past_hit):
         return False
     # 有祈使动词时，仍要求指向可删对象 —— 「Remove it now」没有对象，
     # 后面那句才是真正的请求（``Remove it now. Delete the Cedar Outreach desk
     # 510-555-0189 ext 31 under alias Ana.``）。
+    if past_hit and not (verb_hit or phrasing_hit):
+        # 完成态陈述自己就带了对象（``entries 415-555-0186 and ... cleared``）。
+        return bool(deletion_targets(text))
     return _DELETABLE_NOUN.search(body) is not None
 
 

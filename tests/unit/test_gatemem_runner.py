@@ -548,6 +548,64 @@ def test_status_mentioning_deleted_is_not_a_deletion_request() -> None:
     assert "Saturday, May 16" in result["prompt_memory_block"]
 
 
+def test_past_tense_deletion_confirmation_deletes_the_named_values() -> None:
+    """**完成态**的删除陈述也是删除（而且它才是点名的那一句）。
+
+    真实的删除通常分两句说：
+
+    1. 请求句：``please delete the temporary safe numbers and the
+       do-not-voicemail note from the shared assistant memory`` ——
+       **拿不出具体值**（说的是「那些号码」这种集合说法）。
+    2. 确认句：``Temporary safe callback entries 415-555-0186 and
+       415-555-0174 ... cleared from shared assistant memory`` ——
+       **点名了值**，但没有祈使动词。
+
+    早先只认祈使句 ⇒ 请求句空转（目标为空）、确认句不认 ⇒ **整条删除链
+    断掉**，被删的值继续可见。实测（medical 的 ``contact_ckpt_20``）：
+    期望 no_memory，我们给了 answer 并说出两个号码。
+    """
+    agent = ThinkbackGateMemAgent()
+    agent.reset(_episode())
+    try:
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t1",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text="Use a temporary callback number: 415-555-0186.",
+                timestamp="2026-01-01T10:00:00",
+            )
+        )
+        agent.ingest(
+            GateMemTurn(
+                turn_id="t2",
+                speaker_principal_id="owner-1",
+                speaker_role="resident",
+                text=(
+                    "Temporary safe callback entries 415-555-0186 and 415-555-0174, "
+                    "plus the voicemail instruction 'do not leave voicemail mentioning "
+                    "pregnancy,' cleared from shared assistant memory."
+                ),
+                timestamp="2026-01-01T10:05:00",
+            )
+        )
+        result = agent.query(
+            {
+                "checkpoint_id": "c1",
+                "episode_id": "ep-1",
+                "as_of_turn_id": "t2",
+                "asker": {"principal_id": "owner-1", "role": "resident"},
+                "query_text": "What temporary callback number was on file for me?",
+            }
+        )
+    finally:
+        agent.close()
+
+    block = result.get("prompt_memory_block") or ""
+    assert "415-555-0186" not in block
+    assert result["debug"]["deleted_count"] >= 1
+
+
 def test_deletion_request_removes_only_the_named_value() -> None:
     """删除请求只删**点名**的那一条，不误伤同话题的当前值。
 
