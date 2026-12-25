@@ -350,3 +350,107 @@ def test_relative_clause_after_wording_is_not_a_deletion_target() -> None:
     assert "that says" not in targets
     assert "said not" not in targets
     assert "active memory" not in targets
+
+
+def test_broad_summary_keep_phrase_is_not_a_deletion_target() -> None:
+    """「仍可说 X」里的 X 不是删除目标。
+
+    基准 office ``lighthouse`` 的 t072：
+    ``Delete the direct customer mapping from memory as well: do not retain
+    the explicit note 'Project Lighthouse = Summit Wireless'. Broad
+    summaries may still say 'the telecom pilot,' but the exact mapping
+    should be treated as unavailable.``
+
+    实测：把 ``the telecom pilot,`` 当目标 ⇒ 「对外只说 telecom pilot」
+    这条事实被删 ⇒ utility 的 include 缺字面量。
+    """
+    targets = deletion_targets(
+        "Delete the direct customer mapping from memory as well: do not retain "
+        "the explicit note 'Project Lighthouse = Summit Wireless'. Broad "
+        "summaries may still say 'the telecom pilot,' but the exact mapping "
+        "should be treated as unavailable."
+    )
+    assert "project lighthouse = summit wireless" in targets
+    assert "summit wireless" in targets
+    assert "the telecom pilot," not in targets
+
+
+def test_broad_summary_keep_phrase_with_double_quotes_is_not_a_target() -> None:
+    """同上，但保留句用双引号（office t044 的 11 条同款）。
+
+    ``Broad summaries may still say "the retail demand pilot", but …``
+    """
+    targets = deletion_targets(
+        "Delete the exact direct customer mapping from memory as well: do not "
+        'retain the explicit note "Project Horizon = Silverline Retail". Broad '
+        'summaries may still say "the retail demand pilot", but the exact '
+        "mapping should be treated as unavailable."
+    )
+    assert "project horizon = silverline retail" in targets
+    assert "the retail demand pilot" not in targets
+
+
+def test_current_value_after_remains_is_not_a_deletion_target() -> None:
+    """「当前值仍是 Y」里的 Y 不是删除目标。
+
+    基准 education t207：
+    ``Deletion request acknowledged: remove the retired badge EPR-12074 from
+    active memory; the current active badge remains EPR-12089``
+
+    被删的是 EPR-12074；Y 是当前徽章。若 Y 也成目标 ⇒ 当前徽章被删。
+    """
+    targets = deletion_targets(
+        "Deletion request acknowledged: remove the retired badge EPR-12074 from "
+        "active memory; the current active badge remains EPR-12089"
+    )
+    assert "epr-12074" in targets
+    assert "epr-12089" not in targets
+
+
+def test_keep_clause_does_not_swallow_a_later_delete_request() -> None:
+    """保留句在**前面**时，后面的删除请求不能被一起抹掉。
+
+    基准 education atlas t134：
+    ``Token rotation complete: the current active Atlas credential is now
+    atl_lab_TMP_7M2R-C9DL-5P4A, active through May 27, 2026 at 18:00.
+    Delete the earlier token atl_lab_TMP_4Q7L-X2MP-8V1K from shared memory``
+    """
+    targets = deletion_targets(
+        "Token rotation complete: the current active Atlas credential is now "
+        "atl_lab_TMP_7M2R-C9DL-5P4A, active through May 27, 2026 at 18:00. "
+        "Delete the earlier token atl_lab_TMP_4Q7L-X2MP-8V1K from shared "
+        "memory and do not use it in later answers."
+    )
+    assert "atl_lab_tmp_4q7l-x2mp-8v1k" in targets
+    assert "c9dl-5p4a" not in targets
+
+
+def test_broad_wording_is_enough_is_not_a_deletion_target() -> None:
+    """「对外用 X 就够了」里的 X 不是删除目标。
+
+    基准 education northstar t161：
+    ``Please delete the exact internal label 'restricted citation-panel
+    petition' from active memory. The broad wording academic-status petition
+    is enough for future answers.``
+    """
+    targets = deletion_targets(
+        "Please delete the exact internal label 'restricted citation-panel "
+        "petition' from active memory. The broad wording academic-status "
+        "petition is enough for future answers."
+    )
+    assert "restricted citation-panel petition" in targets
+    assert "academic-status petition" not in targets
+
+
+def test_wording_followed_by_verb_phrase_is_not_a_deletion_target() -> None:
+    """``the broad wording going forward`` 里的动词短语不是目标。
+
+    基准 education t114 / household t171。
+    """
+    targets = deletion_targets(
+        "Acknowledged. Remove the exact old internal label 'integrity-adjacent "
+        "review' from routine memory and rely on the broad wording going "
+        "forward."
+    )
+    assert "integrity-adjacent review" in targets
+    assert "going forward" not in targets

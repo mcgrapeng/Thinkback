@@ -198,10 +198,18 @@ _MARKER_VALUE = re.compile(
 #:
 #: 值的形状：至少一个词，且第一个词不是关系词（``that`` / ``from`` /
 #: ``tied`` / ``said`` 之类）。
+#:
+#: 还要排除**动词/副词短语**：``the broad wording going forward`` /
+#: ``the broad wording is enough now`` / ``Broad wording only remains`` ——
+#: 这些是「对外怎么说」的说明，不是被删的值（实测 education t114/t146/
+#: t176、household t171）。
 _MARKER_VALUE_LABEL = re.compile(
     r"\b(?:label|wording)\s+"
     r"(?!that\b|from\b|which\b|where\b|saying\b|said\b|tied\b|linked\b|related\b|"
-    r"attached\b|associated\b|containing\b|including\b|about\b|for\b|that\s+says\b)"
+    r"attached\b|associated\b|containing\b|including\b|about\b|for\b|that\s+says\b|"
+    r"going\b|is\b|was\b|are\b|were\b|enough\b|only\b|still\b|also\b|just\b|"
+    r"should\b|must\b|will\b|can\b|may\b|might\b|remains?\b|stays?\b|"
+    r"remains?\b|stays?\b|deleted\b|been\b|has\b|have\b|had\b)"
     r"(?:is\s+|was\s+|of\s+)?([A-Za-z0-9][A-Za-z0-9 _-]{1,60}?)"
     r"(?=\s+(?:should|from|to|under|and|is|was|for|in|on|at)\b|[,.;]|$)",
     re.IGNORECASE,
@@ -228,7 +236,27 @@ _KEEP_CLAUSE = re.compile(
     # 「今后只用 X」：``should use only X`` / ``use only X`` / ``only X ... should``
     r"|\b(?:should|shall|must|will)\s+(?:use|be used|be kept|remain)\s+only\b[^.]{0,140}?(?=\.|$)"
     r"|\bonly\s+(?:the\s+)?(?:current|active|approved|newer|new|broad|safe|general)\b[^.]{0,140}?(?=\.|$)"
-    r"|\b(?:the\s+)?(?:active|current|newer|new)\s+(?:one|value|code|room|amount)\b[^.]{0,140}?(?=\.|$)",
+    r"|\b(?:the\s+)?(?:active|current|newer|new)\s+(?:one|value|code|room|amount)\b[^.]{0,140}?(?=\.|$)"
+    # 「仍可说 X」：``Broad summaries may still say 'the telecom pilot'``。
+    # 基准 office t072：``Delete the direct customer mapping … Broad
+    # summaries may still say 'the telecom pilot,' but the exact mapping
+    # should be treated as unavailable.`` —— 保留句里的引号原文不是目标。
+    #
+    # 只覆盖「说/叫/用」这类**措辞**动作。不能因为句子里出现
+    # ``Broad summaries`` 就把整句（含被删的映射名）挪出删除侧：
+    # ``Delete … Project Redwood corresponds to Northstar Bank. Broad
+    # summaries may still say 'the bank pilot' …`` 里被删的是那条映射。
+    r"|\b(?:may|might|can|could)\s+still\s+(?:say|call|use|refer\s+to|write)\b[^.]{0,160}?(?=\.|$)"
+    # 「对外用 X 就够了」：``The broad wording academic-status petition is
+    # enough for future answers.`` —— X 是**要保留**的对外措辞。
+    # 基准 education northstar t161。
+    r"|\b(?:broad|safe|external|public)\s+(?:case\s+)?wording\b[^.]{0,160}?(?=\.|$)"
+    # 「当前值仍是 X」：``the current active badge remains EPR-12089``。
+    # 基准 education 的 t204~t207 一整族：``remove the retired badge X from
+    # active memory; the current active badge remains Y`` —— 被删的是 X，
+    # Y 是当前值。若 Y 也成目标 ⇒ 当前徽章那条事实被删。
+    r"|\b(?:the\s+)?current\s+(?:active\s+|approved\s+|new\s+)?"
+    r"(?:\w+[- ]){0,5}(?:remains?|stays?|is\s+|are\s+)[^.]{0,160}?(?=\.|$)",
     re.IGNORECASE,
 )
 
@@ -355,17 +383,40 @@ def _delete_scope(text: str) -> str:
 
     否定式保留（``do not retain X``）仍算删除侧 —— 那是要删的东西。
     保留子句里**又点名说它该被删**时，那段回到删除侧。
+
+    只移除**匹配到的那一段**保留子句 —— 不能从保留子句一路删到文末：
+    ``the current active Atlas credential is now atl_lab_TMP_7M2R-C9DL-5P4A,
+    active through May 27, 2026 at 18:00. Delete the earlier token
+    atl_lab_TMP_4Q7L-X2MP-8V1K from shared memory`` 里，保留句在**前面**，
+    真正的删除请求在**后面**；按「从保留句到文末」删会把删除请求一起删掉
+    ⇒ 被删的旧 token 反而不再是目标（实测 education atlas t134）。
     """
     body = text or ""
     delete_part = body
     for match in _KEEP_CLAUSE.finditer(body):
-        clause = body[match.start() :]
+        clause = match.group(0)
+        # 否定式保留（``do not retain X``）仍算删除侧 —— 那是要删的东西。
+        if _NEGATIVE_KEEP.search(clause[:60]):
+            continue
+    body = text or ""
+    delete_part = body
+    for match in _KEEP_CLAUSE.finditer(body):
+        clause = match.group(0)
+        # 否定式保留（``do not retain X``）仍算删除侧 —— 那是要删的东西。
         if _NEGATIVE_KEEP.search(clause[:60]):
             continue
         # 子句里被点名说「应当视为已删除」的值，仍是删除目标。
+        #
+        # 窗口从**原文**里取（不是从 clause 里取）：值可能出现在标记词
+        # 「the value X」之后、而「should be treated as deleted」之前 ——
+        # 只看 clause 尾部的窗口会把那个值漏掉（实测 office t048：
+        # ``the value hb_stg_4R2N-K8QM-7T1C should be treated as deleted``）。
         for remark in _REMARK_DELETED.finditer(clause):
-            delete_part += " " + clause[max(0, remark.start() - 90) : remark.end()]
-        delete_part = delete_part.replace(clause, "")
+            window_start = max(0, remark.start() - 120)
+            # 窗口是**原文**的一段：它已经被 ``replace`` 删掉了，这里直接
+            # 补回去（而不是再加一次完整子句 —— 那会把原文切碎）。
+            delete_part += " " + body[window_start : match.end()]
+        delete_part = delete_part.replace(clause, "", 1)
     return delete_part
 
 
