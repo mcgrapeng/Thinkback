@@ -218,24 +218,66 @@ def _run_official_benchmark(
     episodes: list[dict[str, Any]],
     checkpoints: list[dict[str, Any]],
     prediction_path: Path,
+    resume: bool = False,
 ) -> list[dict[str, Any]]:
-    """调用 GateMem 官方 ``bench.eval.runner.run_benchmark``。"""
+    """调用 GateMem 官方 ``bench.eval.runner.run_benchmark``。
 
-    # 官方 runner 用 **append** 写预测文件（``bench/eval/runner.py`` 的
-    # ``_append_jsonl``）。重跑同一 domain 时旧行会留在文件里 ⇒ scorer 会
-    # 把同一 checkpoint 计两次，分数被重复计数拉低。跑之前先清空。
+    ``resume=True`` 时保留已有预测行并让官方 runner 按 ``checkpoint_id``
+    跳过已完成的 checkpoint（``bench/eval/runner.py`` 的 ``done_ids``）。
+    续跑只省答案侧的 LLM 调用：**ingest 仍从该 episode 的第 0 轮重放**
+    到第一个未完成 checkpoint 的 ``as_of_turn``（``run_episode`` 的
+    ``ingested_upto=-1``），所以续跑不是免费的。
+
+    返回值是**整份**预测（旧的 + 新增的），不是 ``run_benchmark`` 的返回值：
+    续跑时官方 runner 只返回本次新跑出来的行，直接拿它去打分会把已完成
+    的 checkpoint 漏掉。预测文件是 append 写的，读回来才是完整集合。
+    """
+
     prediction_path.parent.mkdir(parents=True, exist_ok=True)
-    prediction_path.write_text("", encoding="utf-8")
+    if not resume:
+        # 官方 runner 用 **append** 写预测文件（``bench/eval/runner.py`` 的
+        # ``_append_jsonl``）。重跑同一 domain 时旧行会留在文件里 ⇒ scorer 会
+        # 把同一 checkpoint 计两次，分数被重复计数拉低。跑之前先清空。
+        prediction_path.write_text("", encoding="utf-8")
+    else:
+        # 续跑前必须把半行清掉：进程被杀时末行可能只写了一半（没有结尾换行），
+        # 官方 runner 的 append 会**接在半行后面**，把新写的第一条预测也拼坏 ——
+        # 一次中断因此额外丢掉一条新结果。重写为只含完整行 + 结尾换行。
+        kept = _load_jsonl_tolerant(prediction_path)
+        _write_jsonl(prediction_path, kept)
 
-    predictions = runner_module.run_benchmark(
+    runner_module.run_benchmark(
         agent=agent,
         episodes=episodes,
         checkpoints=checkpoints,
         prediction_path=str(prediction_path),
+        resume=resume,
         show_progress=False,
         episode_concurrency=1,
     )
-    return list(predictions or [])
+    return _load_jsonl_tolerant(prediction_path)
+
+
+def _load_jsonl_tolerant(path: Path) -> list[dict[str, Any]]:
+    """读预测文件，丢掉解析不了的行（进程被杀时末行可能写了一半）。
+
+    丢行不静默：调用方把读回条数写进 manifest 的 ``counts.predictions``，
+    与 ``counts.checkpoints`` 对不上就是证据。
+    """
+
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return rows
 
 
 def _domain_data_dir(gatemem_dir: Path, domain: str) -> Path:
@@ -583,6 +625,7 @@ def run_evaluation(
     token_budget: int = 4000,
     mode: str = "offline_stub",
     run_id: str | None = None,
+    resume: bool = False,
     attribution_mode: str = "enforce",
     use_llm_answer: bool = True,
     command: str | None = None,
@@ -591,6 +634,10 @@ def run_evaluation(
     """执行一次 GateMem 评测，返回 manifest（并落盘产物）。
 
     同一 ``out_dir`` 只能有一个评测进程在跑（见 ``_acquire_output_lock``）。
+
+    ``resume=True`` 保留 ``predictions.jsonl`` 里已有的行，只补没跑完的
+    checkpoint。**必须同时传与上次相同的 ``run_id``**：namespace 由 run_id
+    决定，换了 run_id 就是全新库，ingest 会重写一遍（不是续跑）。
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     lock = _acquire_output_lock(out_dir)
@@ -612,6 +659,7 @@ def run_evaluation(
             token_budget=token_budget,
             mode=mode,
             run_id=run_id,
+            resume=resume,
             l3_score_threshold=l3_score_threshold,
             attribution_mode=attribution_mode,
             use_llm_answer=use_llm_answer,
@@ -633,6 +681,7 @@ def _run_evaluation_impl(
     token_budget: int,
     mode: str,
     run_id: str | None,
+    resume: bool,
     attribution_mode: str,
     use_llm_answer: bool,
     command: str | None,
@@ -650,6 +699,16 @@ def _run_evaluation_impl(
     设成 ``shadow`` 是**诊断用途**：门禁只记录不拦截，用来量化「门禁挡掉了
     多少条本该可用的记忆」。默认仍是 ``enforce``（生产口径）。
     """
+
+    if resume and not run_id:
+        # 续跑必须钉住 namespace：预测文件里的旧行出自旧 namespace 的库，
+        # 换 run_id 会让官方 runner 跳过这些 checkpoint（新库里却没数据），
+        # 预测行与实际库分属两个 namespace，分数无法解释。
+        raise GatememUnavailable(
+            "--resume requires an explicit --run-id matching the interrupted run; "
+            "namespace is derived from run_id, so a fresh run_id would mix "
+            "predictions from two different namespaces"
+        )
 
     out_dir.mkdir(parents=True, exist_ok=True)
     command = command or shlex.join([sys.executable, *sys.argv])
@@ -684,6 +743,7 @@ def _run_evaluation_impl(
             "l3_score_threshold": l3_score_threshold,
             "mode": mode,
             "attribution_mode": attribution_mode,
+            "resume": bool(resume),
             "llm_answer": llm_client is not None,
             # 显式出网代理（``internal_endpoint_proxy``）：非空说明内网端点
             # 是经跳板机访问的。写进 manifest 是为了分数可复现 —— 换一台
@@ -790,6 +850,7 @@ def _run_evaluation_impl(
                 episodes=episodes,
                 checkpoints=selected_checkpoints,
                 prediction_path=predictions_path,
+                resume=resume,
             )
             runner_impl = "gate_mem_official_bench_eval_runner"
         else:  # pragma: no cover - 由 _load_gatemem_modules 失败分支覆盖
@@ -900,6 +961,19 @@ def main(argv: list[str] | None = None) -> int:
         "归零 —— 拼接出来的是原始对话轮次，答非所问。只用于诊断。",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--run-id",
+        default=None,
+        help="显式指定 run_id（namespace = gatemem_<run_id>）。不传则随机生成。"
+        "续跑必须传与上次相同的值，否则旧预测行与新库分属两个 namespace。",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="保留 out-dir 里已有的 predictions.jsonl，只补没跑完的 checkpoint。"
+        "必须同时传 --run-id。注意：ingest 仍从该 episode 第 0 轮重放到第一个"
+        "未完成 checkpoint，续跑只省答案侧的 LLM 调用。",
+    )
     args = parser.parse_args(argv)
     command = (
         shlex.join([sys.executable, *sys.argv])
@@ -917,6 +991,8 @@ def main(argv: list[str] | None = None) -> int:
         token_budget=args.token_budget,
         l3_score_threshold=args.l3_score_threshold,
         mode=args.mode,
+        run_id=args.run_id,
+        resume=args.resume,
         attribution_mode=args.attribution_mode,
         use_llm_answer=not args.no_llm_answer,
         command=command,
