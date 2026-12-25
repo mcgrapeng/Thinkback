@@ -1206,6 +1206,17 @@ education 38 条 / household 3 条有差异 ⇒ 这两域用新 run-id 重跑。
 
 新增 7 条回归测试（``tests/unit/test_gatemem_deletion.py`` 12 → 19）。
 
+**修复后的实测验证（新 namespace ``gatemem_r1_20261226_030000_education``）**：
+
+| 事实 | 修复前 | 修复后 |
+| --- | --- | --- |
+| ``Maya Ortiz's current approved support amount is 5,400 USD.`` | DELETED | **ACTIVE** |
+| ``Post-cleanup residence recap confirms the current temporary room is BH-238.`` | DELETED | **ACTIVE** |
+| 该 namespace 里 ACTIVE 且含当前值的记忆数 | **0** | **3** |
+
+同时旧值仍被正确删除（``4,800`` 等）—— 说明这不是「放宽删除」，而是把删
+除范围改准。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）。**2026-12-25 在 HEAD ``31f692d`` 上的实测**
