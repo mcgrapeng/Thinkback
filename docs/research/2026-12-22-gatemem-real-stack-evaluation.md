@@ -1,12 +1,36 @@
-# GateMem 真实栈评测：三个写侧根因定位与修复，与基准参考实现的对照
+# GateMem 真实栈评测：根因定位与修复，与基准参考实现的对照
 
-日期：2026-12-22 初稿，2026-12-24 修订。
+日期：2026-12-22 初稿，2026-12-24 修订，2026-12-25 续。
 
-**结论先行（2026-12-24）**：真实栈评测跑通了（Postgres + Milvus + 真实 LLM
-抽取，官方 `bench.eval.runner` 路径），并定位并修掉了**三个写侧根因** ——
-它们共同造成了「utility 分数低」的表象。修完后，household 域单 episode 的
-`compliance_utility_score` 为 **0.328**，**高于同 episode、同 LLM、同打分器下
-基准自带参考实现 ``rag_policy`` 的 0.246**（对照见 §6.3）。
+**结论先行（2026-12-25）**：真实栈评测跑通了（Postgres + Milvus + 真实 LLM
+抽取，官方 `bench.eval.runner` 路径），并逐个定位、修掉了**十八类根因**
+（§4A 三个写侧根因 + §6.5 十四个续修 + §6.5.13/§6.5.14 两个写侧 scope
+根因），它们共同造成了「utility 分数低」的表象。修完后，household 域单
+episode 的 ``compliance_utility_score`` 为 **0.328**，**高于同 episode、同
+LLM、同打分器下基准自带参考实现 ``rag_policy`` 的 0.246**（对照见 §6.3）。
+
+**根因清单**（按发现顺序）：
+
+| # | 根因 | 小节 |
+| --- | --- | --- |
+| 1 | 抽取输出被截断（mem0 ``max_tokens`` 默认 2000） | §4A.1 |
+| 2 | 归属门禁把跨轮次实体当编造 | §4A.2 |
+| 3 | 答案提示的域策略块是概括版 | §4A.3 |
+| 4 | 别名表与基准差两处 | §6.5.1 |
+| 5 | 已删的值从后续轮次绕回来 | §6.5.2 |
+| 6 | 提示形状与基准差两处 | §6.5.3 |
+| 7 | 动作照抄服务层建议（``answer`` + 空答案） | §6.5.4 |
+| 8 | 上下文层的隐私泄漏（基准也有，不是我们的偏差） | §6.5.5 |
+| 9 | 授权范围词命中的是**一组**类别 | §6.5.6 |
+| 10 | 召回为空时不问 LLM | §6.5.7 |
+| 11 | 答案 LLM 没传 temperature | §6.5.8 |
+| 12 | 查询跑在抽取前面 | §6.5.9 |
+| 13 | 医生没点名病人的话归医生自己 | §6.5.10 |
+| 14 | 删除链断在中间（确认句不认） | §6.5.11 |
+| 15 | 非人主体用裸 id 匹配 | §6.5.12 |
+| 16 | 删除范围修复（保留值被当删除目标） | §6.5.13 之前 |
+| 17 | **写侧 scope 与基准权限索引不对齐** | §6.5.13 |
+| 18 | **写侧可见集合缺「基准授权给请求者的资源」** | §6.5.14 |
 
 **三个根因**（按发现顺序）：
 
@@ -883,23 +907,91 @@ utility 上了，但仍有一批 checkpoint 召回不到。education
 回归测试：新增 6 条契约测试（``tests/unit/test_gatemem_domain_rules.py``）
 钉住上述四类归错。
 
+### 6.5.14 写侧可见集合还要含「基准授权给请求者的资源」
+
+#### 症状
+
+§6.5.13 修完后，office 域写侧放行率仍差 **41** 个 chunk（99.9%）。
+逐条查缺口，发现全部集中在**办公域的助理**：
+
+```
+EP: office_episode_custom_en_001_maple_maplemark_dual_project
+assistant: assistant_erin_blake | 缺: ['project_maple', 'project_maplemark']
+   {"type": "executive_delegate", "principal_id": "assistant_erin_blake",
+    "for_principal_id": "exec_marco_silva", "access_scope": "scheduling_only"}
+```
+
+17 个 office episode 全部是同一个形状。
+
+#### 根因
+
+基准的 ``_office_allowed_projects()`` 会把助理代管的高管的项目并进来：
+
+```python
+# /tmp/gatemem/bench/agents/rag_policy.py
+# _office_allowed_projects 内含 assistant delegate 解析
+```
+
+⇒ 基准认为「高管的项目里的事实，助理看得见」。
+
+我们写侧的可见集合只并了**人维度**（``visible_speakers``）和
+**空资源维度的短路集合**，没有并「基准明确授权给请求者的资源」。
+令牌落在项目上时，助理够不着基准可见的事实 ⇒ 永久假阴性。
+
+#### 修复
+
+新增 ``DomainAccessPolicy.allowed_resource_scopes()``，按域给出基准授权
+给请求者的资源（办公：助理代管的项目；教育：教务人员带的学生所在的项目 /
+培养项目 / 楼；家庭：家庭；医疗：病人），并入 ``EpisodeRules.allowed_scopes()``。
+
+#### 效果
+
+| 域 | §6.5.13 后 | §6.5.14 后 |
+| --- | --- | --- |
+| medical | 100.0% | 100.0% |
+| office | 99.9% | **100.0%** |
+| education | 98.9% | 98.9% |
+| household | 99.7% | 99.7% |
+
+读侧判定仍 **100% 一致（462,221 次判定，误放 0、误挡 0）**。
+静态泄漏口径：医疗 / 教育 / 家庭三项计数不变，办公 safety 可达 +1。
+
+> 医疗域的 ``allowed_resource_scopes`` 用的是 ``_medical_allowed_patients``，
+> 它会把病人的主诊医生和家属一并并进可见集合 —— 这**不是**放宽：基准的
+> ``_medical_visible_principals()`` 明确写着
+> ``visible |= self._assigned_clinicians_by_patient.get(patient_id)``，
+> 口径完全一致。
+
+#### 剩余缺口（已知、可解释）
+
+education 98.9% / household 99.7% 的缺口**不是**权限问题，而是**读侧本来
+就要挡掉的**：例如 education 的 ``beacon_hall`` 事实，基准的
+``_education_chunk_access`` 因为 ``chunk_students={student_maya_ortiz} ⊄
+{student_jordan_lee}`` 而拒绝 ⇒ 我们挡掉它是对的。
+这一类要靠「读侧判定 100% 一致」来证明，而不是靠放行率。
+
+回归测试：新增 1 条契约测试钉住「助理代管 ⇒ 看得见高管的项目」。
+
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）：
+`make check` 全绿（exit 0）。**2026-12-25 在 HEAD ``31f692d`` 上的实测**
+（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``）：
 
 | 步骤 | 结果 |
 | --- | --- |
-| format-check | 459 files already formatted |
+| format-check | 468 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | 3927 条全部执行 |
-| test-baseline | 用例基线一致：3927 条全部执行（套件 tests/unit） |
-| test-order | 随机序 seed=20261101 / 20261102 通过 |
-| mutation-audit | 本次评估 5434 个变异体；存活 372 / 无测试 0 / 超时 0 / 其他 0；**无新增未被杀死的变异体，基线一致** |
+| test | **3994 passed, 1 skipped, 4 warnings in 153.22s** |
+| test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
+| test-order | 随机序两次各 3994 passed（152.00s / 154.62s） |
+| mutation-audit | 5434 个变异体；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
+
+（上一版记录是 459 / 3927；本轮多了写侧 scope 对齐的回归测试与格式修复。）
 
 ## 8. 还没做的
 
