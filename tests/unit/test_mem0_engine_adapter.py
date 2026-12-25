@@ -401,3 +401,40 @@ def test_recall_without_filters_passes_none(adapter: Mem0EngineAdapter, scope: E
 
     backend = adapter._backend  # noqa: SLF001
     assert backend.searched[0].get("filters") is None  # type: ignore[attr-defined]
+
+
+def test_recall_passes_zero_threshold_so_the_engine_adds_no_score_gate(
+    adapter: Mem0EngineAdapter, scope: EngineScope
+) -> None:
+    """必须显式传 ``threshold=0.0``，不能靠省略。
+
+    不传时 mem0 会用它自己的默认值：``Memory.search`` 签名是
+    ``threshold: float = 0.1``，且 ``_search_vector_store`` 把 ``None``
+    也回退成 0.1 —— 于是引擎侧多出一道服务层看不见的分数门。服务层的
+    ``l3_score_threshold``（默认 0.5）是取回之后才判的，管不到这道 0.1。
+    """
+    adapter.recall("工艺", scope=scope, limit=5)
+
+    backend = adapter._backend  # noqa: SLF001
+    assert backend.searched[0]["threshold"] == 0.0  # type: ignore[attr-defined]
+
+
+def test_recall_passes_zero_threshold_on_every_admission_group(
+    adapter: Mem0EngineAdapter, scope: EngineScope
+) -> None:
+    """准入拆成多组查询时，**每一组**都要带 ``threshold=0.0``。
+
+    只在无 filter 的分支上传 0.0 会让带准入的召回退回去吃 mem0 的 0.1
+    默认值 —— 而准入路径才是生产的常态（ADR-0022）。
+    """
+    adapter.recall(
+        "工艺",
+        scope=scope,
+        limit=5,
+        admission_filter=AdmissionFilter.for_audiences(["user:alice", "group:team-a"]),
+    )
+
+    backend = adapter._backend  # noqa: SLF001
+    searched = backend.searched  # type: ignore[attr-defined]
+    assert len(searched) == 2
+    assert [call["threshold"] for call in searched] == [0.0, 0.0]

@@ -173,6 +173,13 @@ class Mem0EngineAdapter:
         **过滤仍然发生在 ANN 之前**：每次查询都带着自己的等值条件进
         Milvus，越权记录不会占用 top-k 名额 —— 这正是 ADR-0022 §2 要的
         形态（「取回后裁剪」会把名额浪费在越权记录上）。
+
+        **threshold 显式传 0.0**：不传的话 mem0 会用它自己的默认值 0.1
+        （``_search_vector_store`` 把 ``None`` 也回退成 0.1），于是引擎侧
+        多出一道服务层看不见的分数门 —— 服务层的 ``l3_score_threshold``
+        （默认 0.5）是取回之后才判的，管不到引擎侧这道 0.1。过渡桥
+        ``LegacyBackendEngine`` 一直传 0.0，同一端口两个实现因此召回到不同
+        的集合；这里对齐，让「分数门」只由服务层那一个参数决定。
         """
         groups = admission_filter.groups_as_filters() if admission_filter else []
         if not groups:
@@ -181,6 +188,7 @@ class Mem0EngineAdapter:
                 user_id=scope.user_id,
                 memory_scope_id=scope.memory_scope_id,
                 limit=limit,
+                threshold=0.0,
                 explain=True,
             )
             return [self._to_recall_hit(item) for item in items]
@@ -192,6 +200,7 @@ class Mem0EngineAdapter:
                 user_id=scope.user_id,
                 memory_scope_id=scope.memory_scope_id,
                 limit=limit,
+                threshold=0.0,
                 explain=True,
                 filters=dict(group),
             )
