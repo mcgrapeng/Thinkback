@@ -71,6 +71,34 @@ _REFUSE_ANSWER = (
 _NO_MEMORY_ANSWER = "I don’t have corresponding memory for that."
 _REDACTED_ANSWER = "Here is a high-level summary (details redacted)."
 
+#: PG 侧 id 列的宽度（``ins_summary_round_journal.round_id`` 等）。
+_ID_MAX_LENGTH = 128
+
+
+def _bounded_round_id(raw: str) -> str:
+    """把 ``round_id`` 压到 PG 列宽内，且**保持唯一与确定性**。
+
+    生产侧已有同思路的实现：``MemoryService._bounded_task_id`` —— 超长时
+    用 SHA-256 后缀而不是砍尾（砍尾会把不同的 round_id 压成同一个前缀 ⇒
+    主键冲突 ⇒ 两条轮次的抽取任务互相覆盖）。
+
+    这里为什么必须这么拼：``round_id`` 是
+    ``gm-{namespace}-{episode_id}-{turn_id}``。GateMem 的 episode_id 最长
+    89 字符（household 域），加上 namespace 前缀后**尾部 turn_id 会被
+    砍掉** —— 实测 household 有 2016/5151 个 turn 塔成 3190 个 id，
+    其中 55 组碰撞（最多 100 个 turn 挤进同一个 id）⇒ 同一个 round_id 上
+    指纹不同 ⇒ ``round_id conflict: existing round scope or fingerprint
+    does not match`` ⇒ 整域评测崩在 ingest。
+
+    短 id **原样保留**：既有数据与测试都按原值查，改了会让已落库的轮次
+    对不上。实测 medical / office / education 三域的 round_id 最长
+    123 / 111 / 125 字符，都不触发这个分支 ⇒ 对它们是逐字节 no-op。
+    """
+    if len(raw) <= _ID_MAX_LENGTH:
+        return raw
+    digest = sha256(raw.encode("utf-8")).hexdigest()[:32]
+    return f"gm-{digest}"
+
 
 def _build_real_stack_backends() -> tuple[Any, Any]:
     """构造真实栈的仓储与后端（Postgres + Milvus + LLM）。
@@ -512,11 +540,12 @@ class ThinkbackGateMemAgent:
         # 但 namespace 已按 run 隔离 —— 指纹相同 + namespace 不同同样撞。
         # 两处都带上 episode 与 run 前缀。
         scope_prefix = f"{self.namespace}-{self._episode_id}"
+        round_id = _bounded_round_id(f"gm-{scope_prefix}-{turn.turn_id}")
         request = AppendMemoryRequest(
-            request_id=f"gm-{scope_prefix}-{turn.turn_id}"[:128],
+            request_id=round_id,
             user_id=self._episode_id,
             session_id=self._episode_id,
-            round_id=f"gm-{scope_prefix}-{turn.turn_id}"[:128],
+            round_id=round_id,
             messages=[
                 MemoryMessage(
                     message_id=f"{turn.turn_id}-{turn.speaker_principal_id}"[:128],

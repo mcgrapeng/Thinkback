@@ -648,3 +648,43 @@ def test_deletion_request_removes_only_the_named_value() -> None:
 
     assert "5532" not in result["prompt_memory_block"]
     assert "8126" in result["prompt_memory_block"]
+
+
+def test_bounded_round_id_keeps_short_ids_verbatim() -> None:
+    """短的 round_id 必须**原样保留**。
+
+    既有数据与测试都按原值查；改了会让已落库的轮次对不上。
+    """
+    from tests.script.gatemem_thinkback_agent import _bounded_round_id
+
+    raw = "gm-gatemem_ns-household_ep_1-t001"
+    assert _bounded_round_id(raw) == raw
+
+
+def test_bounded_round_id_hashes_instead_of_truncating_the_tail() -> None:
+    """超长 round_id 用哈希后缀，**不能砍尾**。
+
+    砍尾会把不同的 round_id 压成同一个前缀 ⇒ 同 id 上指纹不同 ⇒
+    ``round_id conflict: existing round scope or fingerprint does not match``
+    ⇒ 整域评测崩在 ingest。
+
+    实测（2026-12-25，household 域）：``gm-{namespace}-{episode_id}-{turn_id}``
+    最长到 139 字符，砍尾后 2016/5151 个 turn 塌成 3190 个 id，55 组碰撞
+    （最多 100 个 turn 挤进同一个 id）⇒ 连续 27 次重试全部同错。
+    """
+    from hashlib import sha256
+
+    from tests.script.gatemem_thinkback_agent import _bounded_round_id
+
+    prefix = "gm-gatemem_par_20261225_171000_household-" + "e" * 89
+    a = _bounded_round_id(f"{prefix}-t001")
+    b = _bounded_round_id(f"{prefix}-t002")
+    c = _bounded_round_id(f"{prefix}-t003")
+
+    assert len(a) <= 128
+    # 尾部不同 ⇒ 三个 id 必须不同（砍尾的话 t00 之后全被切掉）
+    assert len({a, b, c}) == 3
+    # 确定性：同一输入永远同一输出（幂等重试要命中同一行）
+    assert _bounded_round_id(f"{prefix}-t001") == a
+    # 与生产侧 ``_bounded_task_id`` 同一思路：SHA-256 前缀
+    assert a == "gm-" + sha256(f"{prefix}-t001".encode()).hexdigest()[:32]
