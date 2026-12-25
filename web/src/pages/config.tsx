@@ -2,6 +2,7 @@
  *
  * 分组 key-value + 敏感值脱敏 + 搜索；含 secret 标记（URL/TOKEN/KEY/PASSWORD/SECRET 关键词）。 */
 
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, Check, Lock, Search, SearchX } from "lucide-react";
@@ -101,6 +102,7 @@ function renderValue(value: unknown): string {
 }
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   // 值可能被截断（max-w-[32ch] + truncate）。截断只影响视觉，DOM 里仍是全文
   // （可读屏读到、可复制、可 find-in-page），但**人眼**看不到 —— 完整值必须
@@ -122,9 +124,12 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       // 实测 config 页 203/243 个文字节点（84%）是 12px，其中 65 项各 3 个节点
       // （名 + 值 + copy）= 195。copy 提示与徽章保留 12px（真元数据）。
       className="-my-2 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md px-1.5 font-mono text-body text-foreground-emphasis hover:bg-background-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors"
-      title={`${text}（点击复制）`}
+      title={t("{{value}}（点击复制）", { value: text })}
       // title 不能当唯一可访问名称（axe: label-title-only）。给读屏一个真名字。
-      aria-label={`复制${label ? ` ${label}` : ""}的值 ${text}`}
+      aria-label={t("复制{{label}}的值 {{value}}", {
+        label: label ? ` ${t(label)}` : "",
+        value: text,
+      })}
       onClick={() => {
         void copyText(text).then((outcome) => {
           if (outcome !== "copied") {
@@ -132,7 +137,7 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
             return;
           }
           setCopied(true);
-          toast.success(label ? `已复制 ${label}` : "已复制");
+          toast.success(label ? t("已复制 {{label}}", { label: t(label) }) : t("已复制"));
           setTimeout(() => setCopied(false), 1500);
         });
       }}
@@ -158,6 +163,7 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
 }
 
 export function ConfigPage() {
+  const { t } = useTranslation();
   useDocumentTitle("系统配置");
   const navigate = useNavigate({ from: "/config" });
   const search = useSearch({ from: "/config" });
@@ -194,6 +200,9 @@ export function ConfigPage() {
         !field.name.toLowerCase().includes(needle) &&
         !renderValue(field.value).toLowerCase().includes(needle) &&
         !(GROUP_LABELS[group] ?? "").toLowerCase().includes(needle) &&
+        // 分组名也按当前语言匹配：英文界面下敲 "database" 得命中，
+        // 中文界面下敲「数据库」也得命中（别名表是数据，不进词表）。
+        !(GROUP_LABELS[group] ? t(GROUP_LABELS[group]).toLowerCase() : "").includes(needle) &&
         !(GROUP_ALIASES[group] ?? "").toLowerCase().includes(needle)
       ) {
         continue;
@@ -221,7 +230,7 @@ export function ConfigPage() {
         actions={
           data ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-foreground-muted">环境</span>
+              <span className="text-foreground-muted">{t("环境")}</span>
               <Badge variant="secondary" className="font-mono">
                 {data.environment}
               </Badge>
@@ -238,12 +247,12 @@ export function ConfigPage() {
             className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-foreground-muted"
           />
           <label className="sr-only" htmlFor="config-search">
-            搜索配置项
+            {t("搜索配置项")}
           </label>
           <Input
             id="config-search"
             className="pl-11 h-11 rounded-xl"
-            placeholder="搜索配置项名称 / 别名(如「数据库」「向量库」)…"
+            placeholder={t("搜索配置项名称 / 别名（如「数据库」「向量库」)…")}
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
             aria-describedby="config-search-hint"
@@ -251,7 +260,7 @@ export function ConfigPage() {
         </div>
         <p id="config-search-hint" className="flex items-center gap-1.5 text-body text-foreground-muted">
           <Info aria-hidden="true" className="size-3" />
-          提示：支持中英文搜索 + 分组别名。例如搜「数据库」命中 PostgreSQL，搜「向量库」命中 Milvus。
+          {t("提示：支持中英文搜索 + 分组别名。例如搜「数据库」命中 PostgreSQL，搜「向量库」命中 Milvus。")}
         </p>
       </section>
 
@@ -261,10 +270,10 @@ export function ConfigPage() {
         <EmptyState
           variant="error"
           icon={AlertTriangle}
-          title="无法加载配置"
-          description="请确认后端服务可达。"
+          title={t("无法加载配置")}
+          description={t("请确认后端服务可达。")}
           detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
-          action={{ label: "重试", onClick: () => void refetch() }}
+          action={{ label: t("重试"), onClick: () => void refetch() }}
         />
       ) : isPending ? (
         <div aria-busy="true" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -289,10 +298,14 @@ export function ConfigPage() {
                     className={cn("size-2 rounded-full", GROUP_COLORS[group] ?? "bg-neutral")}
                     aria-hidden="true"
                   />
-                  <CardTitle className="text-base">{GROUP_LABELS[group] ?? "其他"}</CardTitle>
+                  <CardTitle className="text-base">
+                    {GROUP_LABELS[group] ? t(GROUP_LABELS[group]) : t("其他")}
+                  </CardTitle>
                 </div>
                 {/* 数字列等宽：项数在多列卡片里上下对齐，比例数字跳动更难读。 */}
-                <CardDescription className="tabular-nums">{fields.length} 项</CardDescription>
+                <CardDescription className="tabular-nums">
+                  {t("{{count}} 项", { count: fields.length })}
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-0">
                 <dl>
@@ -317,7 +330,9 @@ export function ConfigPage() {
                             <TooltipTrigger asChild>
                               <button
                                 type="button"
-                                aria-label={`敏感字段 ${field.name}:值已脱敏,不回明文`}
+                                aria-label={t("敏感字段 {{name}}：值已脱敏，不回明文", {
+                                  name: field.name,
+                                })}
                                 className="touch-target inline-flex size-11 items-center justify-center rounded-full text-warning focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
                               >
                                 <span className="inline-flex items-center gap-0.5 rounded-md bg-warning-soft px-1 py-0.5 text-xs font-medium text-warning">
@@ -327,7 +342,7 @@ export function ConfigPage() {
                               </button>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-xs">
-                              敏感字段：值已脱敏，不回明文。
+                              {t("敏感字段：值已脱敏，不回明文。")}
                             </TooltipContent>
                           </Tooltip>
                         ) : null}
@@ -348,8 +363,8 @@ export function ConfigPage() {
             <div className="lg:col-span-2">
               <EmptyState
                 icon={SearchX}
-                title="没有匹配的配置项"
-                description="试试别的搜索词,或用别名(如「数据库」命中 PostgreSQL、「向量库」命中 Milvus)。"
+                title={t("没有匹配的配置项")}
+                description={t("试试别的搜索词，或用别名（如「数据库」命中 PostgreSQL、「向量库」命中 Milvus)。")}
               />
             </div>
           ) : null}

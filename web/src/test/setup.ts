@@ -28,6 +28,18 @@ if (!window.matchMedia) {
     }) as MediaQueryList;
 }
 
+// 测试固定跑中文界面：i18next 首次初始化读 navigator.language，而 jsdom 的默认值
+// 是 en-US —— 不钉住的话，整套断言中文文案的用例（status-badge / empty-state /
+// semantics-consistency …）都会变英文而红。必须在 import "@/lib/i18n" 之前设好。
+Object.defineProperty(window.navigator, "language", {
+  value: "zh-CN",
+  configurable: true,
+});
+// 每个用例都从「没选过语言」起步，避免 localStorage 在文件之间串。
+window.localStorage.removeItem("thinkback-admin-locale");
+// 初始化 i18next（resources 注册与 <html lang> 同步都在这份模块里）。
+await import("@/lib/i18n");
+
 afterEach(() => {
   cleanup();
 });

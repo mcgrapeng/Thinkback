@@ -46,7 +46,10 @@ describe("配置页长串可读性契约", () => {
   });
 
   it("配置项数走 tabular-nums（数字列等宽）", () => {
-    expect(CONFIG).toMatch(/<CardDescription className="tabular-nums">\{fields\.length\} 项<\/CardDescription>/);
+    // i18n 后文案走 t("{{count}} 项", { count })：仍要落在同一个 tabular-nums 的
+    // CardDescription 里（数字列等宽）。
+    expect(CONFIG).toMatch(/<CardDescription className="tabular-nums">/);
+    expect(CONFIG).toMatch(/t\("\{\{count\}\} 项", \{ count: fields\.length \}\)/);
   });
 });
 

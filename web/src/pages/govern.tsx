@@ -5,6 +5,7 @@
  * 操作中按钮 disabled + 骨架占位，toast 含\"查看任务\"跳转。
  */
 
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -51,6 +52,7 @@ import { AppLink } from "@/components/app-link";
 import { useDocumentTitle } from "@/lib/document-title";
 
 export function GovernPage() {
+  const { t } = useTranslation();
   // 与侧栏 label / H1 同名（实测不一致：H1 改为「治理操作」后这里仍写「治理操作台」，
   // 浏览器标签与页内标题叫同一个页面两个名字）。
   useDocumentTitle("治理操作");
@@ -207,15 +209,20 @@ export function GovernPage() {
       // 记忆浏览器看到的仍是旧列表（实测：提交删除后 /admin/api/memories 请求
       // 计数不变；staleTime 15s 内回去拿到的是旧数据）。
       void queryClient.invalidateQueries({ queryKey: ["admin", "memories"] });
-      toast.success(`${op.title} 已提交`, {
-        description: taskId ? `任务 ${taskId} · 后台执行中` : "已进入后台任务队列",
+      toast.success(t("{{title}} 已提交", { title: op.title }), {
+        description: taskId
+          ? t("任务 {{id}} · 后台执行中", { id: taskId })
+          : t("已进入后台任务队列"),
         action: taskId
-          ? { label: "查看任务", onClick: () => navigate({ to: "/tasks", search: { tab: "all" } }) }
+          ? {
+              label: t("查看任务"),
+              onClick: () => navigate({ to: "/tasks", search: { tab: "all" } }),
+            }
           : undefined,
         duration: 6000,
       });
     } catch (error) {
-      toast.error(`${op.title} 失败`, {
+      toast.error(t("{{title}} 失败", { title: op.title }), {
         description: errorDetail(error),
         duration: 8000,
       });
@@ -254,7 +261,9 @@ export function GovernPage() {
         >
           <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
           <p className="text-sm text-foreground-intense">
-            正在提交「{pendingTitleRef.current ?? "操作"}」· 请勿重复提交
+            {t("正在提交「{{title}}」· 请勿重复提交", {
+              title: pendingTitleRef.current ?? t("操作"),
+            })}
           </p>
         </div>
       ) : null}
@@ -263,8 +272,12 @@ export function GovernPage() {
         <div className="flex items-start gap-3 rounded-2xl border border-warning-strong/30 bg-warning-soft p-4 animate-editorial-fade-up">
           <ShieldAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div>
-            <p className="text-sm font-medium text-foreground-intense">移动端仅可查看</p>
-            <p className="mt-0.5 text-body text-foreground-muted">治理操作请在桌面端执行</p>
+            <p className="text-sm font-medium text-foreground-intense">
+              {t("移动端仅可查看")}
+            </p>
+            <p className="mt-0.5 text-body text-foreground-muted">
+              {t("治理操作请在桌面端执行")}
+            </p>
           </div>
         </div>
       ) : null}
@@ -275,7 +288,7 @@ export function GovernPage() {
       <div
         className="flex flex-wrap items-center gap-2 sm:gap-3"
         role="group"
-        aria-label="治理操作类型"
+        aria-label={t("治理操作类型")}
       >
         <p className="section-label label-latin mr-2" aria-hidden="true">
           OPERATION
@@ -315,10 +328,10 @@ export function GovernPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Trash2 aria-hidden="true" className="size-4 text-error" />
-              删除记忆
+              {t("删除记忆")}
             </CardTitle>
             <CardDescription>
-              按范围删除指定用户的记忆并留下删除屏障；用户全局删除不可逆。
+              {t("按范围删除指定用户的记忆并留下删除屏障；用户全局删除不可逆。")}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -339,7 +352,7 @@ export function GovernPage() {
               <FormField
                 label="删除范围"
                 htmlFor="del-scope"
-                hint="单条=精准删除一条记忆;会话=删一个 session 的所有记忆;用户全局=删该用户所有记忆且不可逆。"
+                hint="单条=精准删除一条记忆；会话=删一个 session 的所有记忆；用户全局=删该用户所有记忆且不可逆。"
               >
                 <Select
                   value={deleteForm.scope}
@@ -351,9 +364,9 @@ export function GovernPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="memory">单条记忆</SelectItem>
-                    <SelectItem value="session">整个会话</SelectItem>
-                    <SelectItem value="all">用户全局（不可逆）</SelectItem>
+                    <SelectItem value="memory">{t("单条记忆")}</SelectItem>
+                    <SelectItem value="session">{t("整个会话")}</SelectItem>
+                    <SelectItem value="all">{t("用户全局（不可逆）")}</SelectItem>
                   </SelectContent>
                 </Select>
               </FormField>
@@ -363,7 +376,7 @@ export function GovernPage() {
               <FormField
                 label="记忆 ID"
                 htmlFor="del-memory"
-                hint="从记忆浏览器可复制;模糊匹配将精确到单条。"
+                hint="从记忆浏览器可复制；模糊匹配将精确到单条。"
               >
                 <Input
                   id="del-memory"
@@ -400,8 +413,10 @@ export function GovernPage() {
                     <FormField
                       label="复述该用户 ID 以确认（不可逆操作）"
                       htmlFor="del-confirm"
-                      hint={`输入 ${deleteForm.user_id || "用户 ID"} 后按钮才会启用。`}
-                      error={mismatch ? "与上方用户 ID 不一致，请重新输入。" : undefined}
+                      hint={t("输入 {{user}} 后按钮才会启用。", {
+                        user: deleteForm.user_id || t("用户 ID"),
+                      })}
+                      error={mismatch ? t("与上方用户 ID 不一致，请重新输入。") : undefined}
                     >
                       <Input
                         id="del-confirm"
@@ -416,14 +431,14 @@ export function GovernPage() {
                 })()}
                 <p className="flex items-center gap-1.5 text-xs text-error">
                   <AlertTriangle aria-hidden="true" className="size-3.5" />
-                  用户全局删除将抹除该用户全部记忆，且审计记录中标记为不可恢复。
+                  {t("用户全局删除将抹除该用户全部记忆，且审计记录中标记为不可恢复。")}
                 </p>
               </div>
             ) : null}
             <FormField
               label="操作 ID"
               htmlFor="del-op"
-              hint="幂等键。同一份表单内容重复提交会复用同一个任务不会重复执行;改内容才换新键。留空自动生成。"
+              hint="幂等键。同一份表单内容重复提交会复用同一个任务不会重复执行；改内容才换新键。留空自动生成。"
             >
               <Input
                 id="del-op"
@@ -436,7 +451,7 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              执行后进入后台任务队列，结果可在任务监控页跟踪。
+              {t("执行后进入后台任务队列，结果可在任务监控页跟踪。")}
             </p>
             <Button
               variant="destructive"
@@ -444,10 +459,15 @@ export function GovernPage() {
               onClick={() =>
                 setPending({
                   kind: "delete",
-                  title: "删除",
+                  title: t("删除"),
                   description: deleteIsAll
-                    ? `将删除 ${deleteForm.user_id} 的全部记忆并留下删除屏障,操作不可逆。`
-                    : `将对 ${deleteForm.user_id} 执行 ${deleteForm.scope === "memory" ? "单条" : "会话"}删除。`,
+                    ? t("将删除 {{user}} 的全部记忆并留下删除屏障，操作不可逆。", {
+                        user: deleteForm.user_id,
+                      })
+                    : t("将对 {{user}} 执行 {{scope}}删除。", {
+                        user: deleteForm.user_id,
+                        scope: deleteForm.scope === "memory" ? t("单条") : t("会话"),
+                      }),
                   run: () =>
                     api.deleteMemory({
                       request_id: request_id(),
@@ -479,7 +499,7 @@ export function GovernPage() {
               {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
-              执行删除
+              {t("执行删除")}
             </Button>
           </div>
         </Card>
@@ -491,9 +511,11 @@ export function GovernPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Wrench aria-hidden="true" className="size-4 text-info" />
-              更新记忆正文
+              {t("更新记忆正文")}
             </CardTitle>
-            <CardDescription>覆写指定记忆的文本内容，原内容进入审计留痕。</CardDescription>
+            <CardDescription>
+              {t("覆写指定记忆的文本内容，原内容进入审计留痕。")}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -524,7 +546,7 @@ export function GovernPage() {
             <FormField
               label="新的记忆正文"
               htmlFor="upd-content"
-              hint="将完整替换原内容;原内容会进审计可恢复。"
+              hint="将完整替换原内容；原内容会进审计可恢复。"
             >
               <Textarea
                 id="upd-content"
@@ -537,7 +559,7 @@ export function GovernPage() {
             <FormField
               label="操作 ID"
               htmlFor="upd-op"
-              hint="幂等键。同一份表单内容重复提交会复用同一个任务;留空自动生成。"
+              hint="幂等键。同一份表单内容重复提交会复用同一个任务；留空自动生成。"
             >
               <Input
                 id="upd-op"
@@ -550,15 +572,17 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              执行后进入后台任务队列，结果可在任务监控页跟踪。
+              {t("执行后进入后台任务队列，结果可在任务监控页跟踪。")}
             </p>
             <Button
               disabled={!updateReady || isMobile || running}
               onClick={() =>
                 setPending({
                   kind: "update",
-                  title: "更新",
-                  description: `将更新记忆 ${updateForm.memory_id} 的正文。`,
+                  title: t("更新"),
+                  description: t("将更新记忆 {{id}} 的正文。", {
+                    id: updateForm.memory_id,
+                  }),
                   run: () =>
                     api.updateMemory({
                       request_id: request_id(),
@@ -581,7 +605,7 @@ export function GovernPage() {
               {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
-              执行更新
+              {t("执行更新")}
             </Button>
           </div>
         </Card>
@@ -598,9 +622,11 @@ export function GovernPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <RefreshCw aria-hidden="true" className="size-4 text-neutral" />
-              重建记忆索引
+              {t("重建记忆索引")}
             </CardTitle>
-            <CardDescription>从 journal 原文重放，重建 L2 摘要与 L3 长期索引。</CardDescription>
+            <CardDescription>
+              {t("从 journal 原文重放，重建 L2 摘要与 L3 长期索引。")}
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -616,7 +642,7 @@ export function GovernPage() {
               <FormField
                 label="会话 ID（可选）"
                 htmlFor="rb-session"
-                hint="留空重建该用户所有会话;填写则仅重建该会话。"
+                hint="留空重建该用户所有会话；填写则仅重建该会话。"
               >
                 <Input
                   id="rb-session"
@@ -629,7 +655,7 @@ export function GovernPage() {
               <FormField
                 label="重建 L2 摘要"
                 htmlFor="rb-l2"
-                hint="L2 是记忆的浓缩摘要;开启会重新生成。"
+                hint="L2 是记忆的浓缩摘要；开启会重新生成。"
               >
                 <Select
                   value={rebuildForm.rebuild_l2 ? "yes" : "no"}
@@ -641,15 +667,15 @@ export function GovernPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="yes">是</SelectItem>
-                    <SelectItem value="no">否</SelectItem>
+                    <SelectItem value="yes">{t("是")}</SelectItem>
+                    <SelectItem value="no">{t("否")}</SelectItem>
                   </SelectContent>
                 </Select>
               </FormField>
               <FormField
                 label="重建 L3 索引"
                 htmlFor="rb-l3"
-                hint="L3 是长期向量索引;开启会重新嵌入并入库。"
+                hint="L3 是长期向量索引；开启会重新嵌入并入库。"
               >
                 <Select
                   value={rebuildForm.rebuild_l3 ? "yes" : "no"}
@@ -667,7 +693,7 @@ export function GovernPage() {
                 </Select>
               </FormField>
             </div>
-            <FormField label="操作 ID" htmlFor="rb-op" hint="幂等键。同一份表单内容重复提交会复用同一个任务;留空自动生成。">
+            <FormField label="操作 ID" htmlFor="rb-op" hint="幂等键。同一份表单内容重复提交会复用同一个任务；留空自动生成。">
               <Input
                 id="rb-op"
                 value={rebuildForm.operation_id}
@@ -679,19 +705,22 @@ export function GovernPage() {
           </CardContent>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-5">
             <p className="text-body text-foreground-muted">
-              重建耗时与用户记忆量成正比，结果可在任务监控页跟踪。
+              {t("重建耗时与用户记忆量成正比，结果可在任务监控页跟踪。")}
             </p>
             <Button
               disabled={!rebuildReady || isMobile || running}
               onClick={() =>
                 setPending({
                   kind: "rebuild",
-                  title: "重建",
-                  description: `将对 ${rebuildForm.user_id}${
-                    rebuildForm.session_id ? ` 会话 ${rebuildForm.session_id}` : ""
-                  } 执行重建（L2: ${rebuildForm.rebuild_l2 ? "是" : "否"}，L3: ${
-                    rebuildForm.rebuild_l3 ? "是" : "否"
-                  }）。`,
+                  title: t("重建"),
+                  description: t("将对 {{user}}{{session}} 执行重建（L2: {{l2}}，L3: {{l3}}）。", {
+                    user: rebuildForm.user_id,
+                    session: rebuildForm.session_id
+                      ? t(" 会话 {{session}}", { session: rebuildForm.session_id })
+                      : "",
+                    l2: rebuildForm.rebuild_l2 ? t("是") : t("否"),
+                    l3: rebuildForm.rebuild_l3 ? t("是") : t("否"),
+                  }),
                   run: () =>
                     api.rebuildMemory({
                       request_id: request_id(),
@@ -716,7 +745,7 @@ export function GovernPage() {
               {running ? (
                 <Skeleton aria-hidden="true" className="size-4 rounded-sm" />
               ) : null}
-              执行重建
+              {t("执行重建")}
             </Button>
           </div>
         </Card>
@@ -735,23 +764,25 @@ export function GovernPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>确认执行：{pending?.title}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t("确认执行：{{title}}", { title: pending?.title ?? "" })}
+            </AlertDialogTitle>
             <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
             <AlertDialogAction
               variant={pending?.kind === "delete" ? "destructive" : "default"}
               onClick={() => pending && void runOp(pending)}
             >
-              确认执行
+              {t("确认执行")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       <p className="text-sm text-foreground-muted">
-        提交后可在{" "}
+        {t("提交后可在")}{" "}
         <AppLink
           to="/tasks"
           search={{ tab: "all" }}
@@ -761,7 +792,7 @@ export function GovernPage() {
         >
           任务监控
         </AppLink>{" "}
-        跟踪执行状态。
+        {t("跟踪执行状态。")}
       </p>
     </div>
   );

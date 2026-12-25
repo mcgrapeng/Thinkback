@@ -7,6 +7,8 @@
  *
  * 这里统一成「永不抛错、永远给出结果」：调用方据返回值决定 toast。
  */
+import i18n from "@/lib/i18n";
+
 export type CopyOutcome = "copied" | "unavailable" | "denied";
 
 /** 把文本写进剪贴板。永不抛错。 */
@@ -25,6 +27,6 @@ export async function copyText(text: string): Promise<CopyOutcome> {
 /** 失败时的用户可读原因。 */
 export function copyFailureMessage(outcome: CopyOutcome): string {
   return outcome === "unavailable"
-    ? "复制失败：当前浏览器不支持剪贴板"
-    : "复制失败：浏览器拒绝访问剪贴板";
+    ? i18n.t("复制失败：当前浏览器不支持剪贴板")
+    : i18n.t("复制失败：浏览器拒绝访问剪贴板");
 }

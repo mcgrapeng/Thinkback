@@ -8,6 +8,7 @@ import {
   expectNestedArray,
   expectObject,
 } from "./guards";
+import i18n from "@/lib/i18n";
 
 export { ApiShapeError };
 
@@ -56,7 +57,7 @@ export function subscribeServingFromCache(listener: (value: boolean) => void): (
 /** 超时错误：与 HTTP 错误同构，便于页面统一处理。 */
 export class ApiTimeoutError extends ApiError {
   constructor(path: string) {
-    super(408, `请求超时（${REQUEST_TIMEOUT_MS / 1000}s）:${path}`);
+    super(408, i18n.t("请求超时（{{seconds}}s）:{{path}}", { seconds: REQUEST_TIMEOUT_MS / 1000, path }));
     this.name = "ApiTimeoutError";
   }
 }
@@ -325,7 +326,7 @@ function guardHealthDetail(raw: unknown): HealthDetailResponse {
   }
   const flags = expectNested(data, "flags", "health/detail");
   if (!Array.isArray(flags.memory_p0_slots)) {
-    throw new ApiShapeError("health/detail.flags.memory_p0_slots 应为数组");
+    throw new ApiShapeError(i18n.t("health/detail.flags.memory_p0_slots 应为数组"));
   }
   return data as unknown as HealthDetailResponse;
 }

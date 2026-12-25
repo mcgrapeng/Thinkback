@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText, Cable } from "lucide-react";
@@ -43,6 +44,7 @@ const PAGES: PageItem[] = [
 const KEY_HINTS = "↑↓ 选择 · ↵ 跳转 · esc 关闭";
 
 export function CommandPalette() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -93,9 +95,17 @@ export function CommandPalette() {
     }
   }, [open]);
 
+  // 搜索同时匹配中文原文与译文：英文界面下用户不会去敲汉字，中文界面下也不会
+  // 去敲英文 —— 两边都得能搜到。
   const results = useMemo(
-    () => PAGES.filter((p) => !needle || p.label.toLowerCase().includes(needle)),
-    [needle],
+    () =>
+      PAGES.filter(
+        (p) =>
+          !needle ||
+          p.label.toLowerCase().includes(needle) ||
+          t(p.label).toLowerCase().includes(needle),
+      ),
+    [needle, t],
   );
 
   // 筛选结果变少时把活动项夹回合法范围（否则 Enter 会指向不存在的项）
@@ -137,9 +147,9 @@ export function CommandPalette() {
         className="max-w-[560px] gap-0 p-0 rounded-3xl border-border shadow-lg"
         aria-describedby="command-palette-hint"
       >
-        <DialogTitle className="sr-only">命令面板</DialogTitle>
+        <DialogTitle className="sr-only">{t("命令面板")}</DialogTitle>
         <DialogDescription id="command-palette-hint" className="sr-only">
-          输入页面名筛选，方向键选择，回车跳转，Esc 关闭。
+          {t("输入页面名筛选，方向键选择，回车跳转，Esc 关闭。")}
         </DialogDescription>
         <div className="flex items-center gap-3 border-b border-border-muted px-5 py-4">
           <Search aria-hidden="true" className="size-5 text-foreground-muted" />
@@ -148,9 +158,9 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
-            placeholder="跳转到页面..."
+            placeholder={t("跳转到页面...")}
             className="flex-1 bg-transparent text-base outline-none placeholder:text-foreground-soft"
-            aria-label="命令面板搜索"
+            aria-label={t("命令面板搜索")}
             role="combobox"
             aria-expanded="true"
             aria-controls="command-palette-list"
@@ -166,11 +176,11 @@ export function CommandPalette() {
           id="command-palette-list"
           ref={listRef}
           role="listbox"
-          aria-label="可跳转的页面"
+          aria-label={t("可跳转的页面")}
           className="max-h-80 overflow-y-auto p-2"
         >
           {results.length === 0 ? (
-            <li className="px-4 py-8 text-center text-sm text-foreground-muted">没有匹配的页面</li>
+            <li className="px-4 py-8 text-center text-sm text-foreground-muted">{t("没有匹配的页面")}</li>
           ) : (
             results.map((item, i) => (
               <li key={item.to} role="none">
@@ -200,7 +210,7 @@ export function CommandPalette() {
                   ) : null}
                   <item.icon aria-hidden="true" className="size-4 text-foreground-muted" />
                   <span className="flex-1 truncate text-sm text-foreground-emphasis">
-                    {item.label}
+                    {t(item.label)}
                   </span>
                 </button>
               </li>
@@ -209,7 +219,7 @@ export function CommandPalette() {
         </ul>
         <div className="border-t border-border-muted px-5 py-2.5 flex items-center justify-between text-xs text-foreground-muted">
           <span>QUICK NAVIGATION</span>
-          <span>{KEY_HINTS}</span>
+          <span>{t(KEY_HINTS)}</span>
         </div>
       </DialogContent>
     </Dialog>

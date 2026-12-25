@@ -140,16 +140,21 @@ describe("C2 路由切换后焦点移入主区", () => {
   });
 });
 
+/** 桌面侧栏 <nav> 开标签：aria-label 走 i18n（t("主导航")）后仍要能定位到同一个
+ *  节点，两种写法（字面量 / 译文调用）都认。 */
+const DESKTOP_NAV = /<nav[\s\S]*?aria-label=(?:"主导航"|\{t\("主导航"\)\})[\s\S]*?>/;
+const DESKTOP_NAV_FULL = /<nav[\s\S]*?aria-label=(?:"主导航"|\{t\("主导航"\)\})[\s\S]*?<\/nav>/;
+
 describe("C5 桌面侧栏 sticky", () => {
   it("nav 有 md:sticky + md:top-0", () => {
-    const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?>/)?.[0] ?? "";
+    const nav = LAYOUT.match(DESKTOP_NAV)?.[0] ?? "";
     expect(nav).not.toBe("");
     expect(nav).toContain("md:sticky");
     expect(nav).toContain("md:top-0");
   });
 
   it("nav 有 md:h-[100dvh] + 自滚动（内容超长时可滚，且不撑破页面）", () => {
-    const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?>/)?.[0] ?? "";
+    const nav = LAYOUT.match(DESKTOP_NAV)?.[0] ?? "";
     expect(nav).toContain("md:h-[100dvh]");
     expect(nav).toContain("md:overflow-y-auto");
   });
@@ -163,7 +168,7 @@ describe("C5 桌面侧栏 sticky", () => {
   });
 
   it("sticky 只在 md 以上（移动端侧栏在 Sheet 里，不受影响）", () => {
-    const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?>/)?.[0] ?? "";
+    const nav = LAYOUT.match(DESKTOP_NAV)?.[0] ?? "";
     // 桌面 nav 本身带 hidden md:flex，sticky 也必须带 md: 前缀
     expect(nav).toMatch(/md:sticky/);
     // 不得出现裸 sticky（会作用到移动端）
@@ -227,13 +232,13 @@ describe("C6 onboarding 重新打开不再是死代码", () => {
     // 引导 / 主题 / 侧栏收放三个控件现在都在侧栏尾部（SidebarControl），
     // 展开态文字就是可访问名，不再用 aria-label；收起态由 tooltip 提供名字。
     expect(LAYOUT).toContain("openOnboarding");
-    expect(LAYOUT).toMatch(/label="产品引导"/);
+    expect(LAYOUT).toMatch(/label=(?:"产品引导"|\{t\("产品引导"\)\})/);
   });
 
   it("侧栏收放开关在侧栏自己身上，不在主区顶栏", () => {
     // 旧实现：开关跟引导 / 主题并排挂在主区右上角一条独立工具栏里 ——
     // 那一行只为图标而存在，开关也离开了被它控制的东西。
-    const nav = LAYOUT.match(/<nav[\s\S]*?aria-label="主导航"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    const nav = LAYOUT.match(DESKTOP_NAV_FULL)?.[0] ?? "";
     expect(nav).not.toBe("");
     expect(nav).toContain("toggleSidebar");
     // aria-expanded 在抽出的小组件里（三个控件共用同一套属性映射）。

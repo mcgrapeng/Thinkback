@@ -9,6 +9,7 @@
  */
 
 import { TextAnimate } from "@appica/ui-react/text-animate";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { motionTokens } from "@/lib/motion-tokens";
 
@@ -23,6 +24,9 @@ export function PageHeader({
   actions?: React.ReactNode;
   className?: string;
 }) {
+  // 入参是中文原文（与侧栏 label 同名），翻译在组件内做 —— 调用点不必包 t()，
+  // 源码扫描型契约测试（semantics-consistency）也照旧能比对两侧同名。
+  const { t } = useTranslation();
   return (
     <div className={cn("flex flex-wrap items-end justify-between gap-4 pb-6", className)}>
       <div className="min-w-0 space-y-2">
@@ -36,12 +40,12 @@ export function PageHeader({
             duration={motionTokens().editorial}
             stagger={0.45}
           >
-            {title}
+            {t(title)}
           </TextAnimate>
         </h1>
         {description ? (
           <p className="max-w-2xl text-base text-foreground-muted leading-relaxed">
-            {description}
+            {t(description)}
           </p>
         ) : null}
       </div>

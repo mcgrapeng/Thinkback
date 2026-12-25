@@ -27,6 +27,7 @@ export const CATEGORICAL = [
   "bg-cat-6",
 ] as const;
 
+import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +81,7 @@ export function DistributionBars({
    *  不再和并排的其他三张长得一样 —— 它本来就是总览里权重最大的分布。 */
   variant?: "default" | "hero";
 }) {
+  const { t } = useTranslation();
   const known = rows.reduce((sum, row) => sum + (counts[row.key] ?? 0), 0);
   const unknown = Object.entries(counts).reduce(
     (sum, [k, v]) => (rows.some((r) => r.key === k) ? sum : sum + v),
@@ -96,15 +98,15 @@ export function DistributionBars({
         bar: row.bar,
         value: counts[row.key] ?? 0,
       })),
-      ...(unknown > 0 ? [{ key: "__unknown", label: "其他", bar: "bg-neutral", value: unknown }] : []),
+      ...(unknown > 0 ? [{ key: "__unknown", label: t("其他"), bar: "bg-neutral", value: unknown }] : []),
     ].filter((segment) => segment.value > 0);
     return (
       <Card variant="elevated" className={className}>
         <CardHeader className="border-b border-border-muted pb-3">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div>
-              <CardTitle className="text-base">{title}</CardTitle>
-              <CardDescription className="text-body">{description}</CardDescription>
+              <CardTitle className="text-base">{t(title)}</CardTitle>
+              <CardDescription className="text-body">{t(description)}</CardDescription>
             </div>
             {/* hero 的总数用展示字号：这是整页最大的分布，数字应该撑得起那块宽度。 */}
             <p className="text-display-md text-foreground-intense leading-none">
@@ -140,7 +142,7 @@ export function DistributionBars({
                     aria-hidden="true"
                     className={cn("block size-2 shrink-0 rounded-full", row.bar)}
                   />
-                  <span className="text-body text-foreground-muted">{row.label}</span>
+                  <span className="text-body text-foreground-muted">{t(row.label)}</span>
                   <span className="ml-auto min-w-[9ch] text-right font-mono text-xs tabular-nums text-foreground-emphasis">
                     {value.toLocaleString()}{" "}
                     <span className="text-foreground-muted">({pct}%)</span>
@@ -158,14 +160,14 @@ export function DistributionBars({
     <Card className={className}>
       <CardHeader className="pb-2">
         <div className="flex items-baseline justify-between gap-3">
-          <CardTitle className="text-sm">{title}</CardTitle>
+          <CardTitle className="text-sm">{t(title)}</CardTitle>
           <p className="text-2xl font-semibold tabular-nums text-foreground-intense">
             {total.toLocaleString()}
           </p>
         </div>
         {/* 说明正文升 15px：旧实现 text-xs(12px)，这是完整的一句话而不是
             表格轴标签，12px 在 1x 视口下已低于舒适阅读下限。 */}
-        <CardDescription className="text-body">{description}</CardDescription>
+        <CardDescription className="text-body">{t(description)}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="space-y-2.5">
@@ -181,7 +183,7 @@ export function DistributionBars({
               >
                 {/* 行标签是主体信息（15px）；括号里的百分比是辅助，保留 12px。 */}
                 <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">
-                  {row.label}
+                  {t(row.label)}
                 </span>
                 <span
                   aria-hidden="true"
@@ -203,7 +205,7 @@ export function DistributionBars({
           })}
           {unknown > 0 ? (
             <li className="flex flex-wrap items-center gap-3">
-              <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">其他</span>
+              <span className="min-w-[6ch] shrink-0 text-body text-foreground-muted">{t("其他")}</span>
               <span
                 aria-hidden="true"
                 className="h-1 min-w-[2rem] flex-1 overflow-hidden rounded-full bg-background-strong"

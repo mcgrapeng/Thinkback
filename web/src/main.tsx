@@ -18,6 +18,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { OverviewPage } from "@/pages/overview";
 import { SkeletonLines } from "@/components/ui/skeleton";
 import { parsePage, parseStatus, parseString, parseTab } from "@/lib/search-params";
+// 副作用导入：初始化 i18next（语言来自 localStorage 或 navigator.language）并同步
+// <html lang>。必须在任何组件渲染之前完成，否则首屏会先按中文渲染再跳变。
+import "@/lib/i18n";
 import { scrollKeyFor } from "@/lib/scroll-key";
 import {
   MAX_RESTORE_ATTEMPTS,

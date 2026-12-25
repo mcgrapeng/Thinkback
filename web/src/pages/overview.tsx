@@ -2,6 +2,7 @@
  * 设计原则与历史决策见 docs/admin/overview.md */
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Activity,
   AlertTriangle,
@@ -41,6 +42,7 @@ import { OverviewHero } from "@/components/overview-hero";
 import { QueueMeter } from "@/components/queue-meter";
 import { BorderBeam } from "@appica/ui-react/border-beam";
 import { useDocumentTitle } from "@/lib/document-title";
+import { currentLocale } from "@/lib/i18n";
 
 type OverviewSnapshot = { ACTIVE: number; running: number; failed: number };
 
@@ -68,6 +70,7 @@ type PulseTile = {
 const REFETCH_SECONDS = 30;
 
 export function OverviewPage() {
+  const { t } = useTranslation();
   useDocumentTitle("总览");
   const { data, isPending, isError, error, refetch, dataUpdatedAt } = useOverview();
   const health = useHealthDetail();
@@ -123,10 +126,10 @@ export function OverviewPage() {
         <EmptyState
           variant="error"
           icon={AlertTriangle}
-          title="无法加载总览数据"
-          description="请确认后端服务可达。"
+          title={t("无法加载总览数据")}
+          description={t("请确认后端服务可达。")}
           detail={errMsg.slice(0, 240)}
-          action={{ label: "重试", onClick: () => void refetch() }}
+          action={{ label: t("重试"), onClick: () => void refetch() }}
         />
       </div>
     );
@@ -158,7 +161,7 @@ export function OverviewPage() {
     {
       label: "RUNNING",
       value: String(data.tasks.running ?? 0),
-      suffix: "个任务",
+      suffix: t("个任务"),
       tone: "neutral" as const,
       delta: prevValues?.running !== undefined ? (data.tasks.running ?? 0) - prevValues.running : undefined,
       polarity: "lower-better" as DeltaPolarity,
@@ -171,7 +174,7 @@ export function OverviewPage() {
       // "text-error"` —— 数字是 error 红（实测 rgb(194,38,27)），紧邻的「需关注」
       // 徽章是 warning 橙，同一状态两种色。统一成 error。
       tone: failed > 0 ? ("error" as const) : ("neutral" as const),
-      suffix: failed > 0 ? "需关注" : "全部正常",
+      suffix: failed > 0 ? t("需关注") : t("全部正常"),
       delta: prevValues ? failed - prevValues.failed : undefined,
       polarity: "lower-better" as DeltaPolarity,
       trend: data.trends?.failed_24h ?? [],
@@ -179,7 +182,7 @@ export function OverviewPage() {
     {
       label: "L3 QUEUE",
       value: `${queueUsed}/${data.l3.max_pending_tasks}`,
-      suffix: `已用 ${queuePct}%`,
+      suffix: t("已用 {{pct}}%", { pct: queuePct }),
       tone: "neutral" as const,
       delta: undefined,
       polarity: "lower-better" as DeltaPolarity,
@@ -194,7 +197,7 @@ export function OverviewPage() {
     {
       label: "UPTIME",
       value: formatUptime(health.data?.uptime_seconds ?? 0),
-      suffix: health.data ? "稳定运行" : "—",
+      suffix: health.data ? t("稳定运行") : "—",
       tone: "neutral" as const,
       delta: undefined,
       polarity: "higher-better" as DeltaPolarity,
@@ -214,13 +217,13 @@ export function OverviewPage() {
         >
           <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
           <p className="min-w-0 flex-1 text-sm text-foreground-emphasis">
-            刷新失败，下面是上一次成功的数据。
+            {t("刷新失败，下面是上一次成功的数据。")}
             <span className="ml-1 break-words font-mono text-xs text-warning">
               {error instanceof Error ? error.message.slice(0, 160) : ""}
             </span>
           </p>
           <Button variant="outline" size="sm" onClick={() => void refetch()}>
-            <RefreshCw aria-hidden="true" /> 重试
+            <RefreshCw aria-hidden="true" /> {t("重试")}
           </Button>
         </div>
       ) : null}
@@ -229,9 +232,13 @@ export function OverviewPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="sr-only" aria-live="polite">
-              {unhealthy ? "存在需关注项" : "状态正常"}
+              {unhealthy ? t("存在需关注项") : t("状态正常")}
             </span>
-            {unhealthy ? <Badge variant="warning">需关注</Badge> : <Badge variant="secondary">正常</Badge>}
+            {unhealthy ? (
+              <Badge variant="warning">{t("需关注")}</Badge>
+            ) : (
+              <Badge variant="secondary">{t("正常")}</Badge>
+            )}
             <RefreshCountdown
               startedAt={dataUpdatedAt || Date.now()}
               intervalSeconds={REFETCH_SECONDS}
@@ -246,9 +253,9 @@ export function OverviewPage() {
                 refetch();
                 void health.refetch();
               }}
-              aria-label="立即刷新"
+              aria-label={t("立即刷新")}
             >
-              <RefreshCw aria-hidden="true" /> 刷新
+              <RefreshCw aria-hidden="true" /> {t("刷新")}
             </Button>
             <Button
               variant="outline"
@@ -258,18 +265,24 @@ export function OverviewPage() {
                   onSuccess: (result) => {
                     toast.success(
                       result.reclaimed_count === 0
-                        ? "没有需要回收的孤儿任务"
-                        : `回收了 ${result.reclaimed_count} 个孤儿任务`,
+                        ? t("没有需要回收的孤儿任务")
+                        : t("回收了 {{count}} 个孤儿任务", {
+                            count: result.reclaimed_count,
+                          }),
                     );
                   },
                   onError: (err) =>
-                    toast.error(`回收失败：${err instanceof Error ? err.message : String(err)}`),
+                    toast.error(
+                      t("回收失败：{{message}}", {
+                        message: err instanceof Error ? err.message : String(err),
+                      }),
+                    ),
                 })
               }
               disabled={reclaim.isPending}
-              aria-label="回收孤儿 running 任务"
+              aria-label={t("回收孤儿 running 任务")}
             >
-              <ShieldAlert aria-hidden="true" /> 回收孤儿
+              <ShieldAlert aria-hidden="true" /> {t("回收孤儿")}
             </Button>
           </div>
         }
@@ -291,7 +304,7 @@ export function OverviewPage() {
       {/* SYSTEM PULSE: 4 个 48px 副 KPI，各自一张仪表瓦片（不用卡片阴影，只用细边框
           + 左上角的微渐变，让数字像刻在面板上）。 */}
       <section className="animate-editorial-fade-up" style={{ animationDelay: "60ms" }}>
-        <p className="section-label mb-5">SYSTEM PULSE · 系统脉搏</p>
+        <p className="section-label mb-5">{t("SYSTEM PULSE · 系统脉搏")}</p>
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           {pulses.map((pulse, index) => (
             <div
@@ -320,7 +333,7 @@ export function OverviewPage() {
                   smooth
                   strokeClass={pulse.tone === "error" ? "stroke-error" : "stroke-foreground-emphasis"}
                   endClass={pulse.tone === "error" ? "fill-error" : "fill-foreground-intense"}
-                  ariaLabel={`${pulse.label} 过去 24h 趋势`}
+                  ariaLabel={t("{{label}} 过去 24h 趋势", { label: t(pulse.label) })}
                 />
               ) : null}
               <p className="flex items-center gap-2 text-sm text-foreground-muted">
@@ -332,7 +345,9 @@ export function OverviewPage() {
                       deltaToneClass(deltaTone(pulse.delta, pulse.polarity)),
                     )}
                     aria-label={
-                      pulse.delta > 0 ? `增加 ${pulse.delta}` : `减少 ${-pulse.delta}`
+                      pulse.delta > 0
+                        ? t("增加 {{delta}}", { delta: pulse.delta })
+                        : t("减少 {{delta}}", { delta: -pulse.delta })
                     }
                   >
                     {pulse.delta > 0 ? (
@@ -362,7 +377,7 @@ export function OverviewPage() {
         >
           <section className="rounded-[inherit] border border-error/30 border-l-[3px] border-l-error bg-error-soft/15 py-4 pl-5 pr-4">
           <div className="mb-4 flex items-baseline justify-between">
-            <p className="section-label text-error">NEEDS ATTENTION · 需关注</p>
+            <p className="section-label text-error">{t("NEEDS ATTENTION · 需关注")}</p>
             <AppLink
               to="/tasks"
               search={{
@@ -372,7 +387,7 @@ export function OverviewPage() {
               // 远低于 44px 触达指引。
               className="inline-flex min-h-11 items-center text-sm text-foreground-emphasis hover:underline"
             >
-              {failed} 项 →
+              {failed} →
             </AppLink>
           </div>
           <ul className="divide-y divide-border-muted border-y border-border-muted">
@@ -427,9 +442,11 @@ export function OverviewPage() {
       <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "140ms" }}>
         <CardHeader className="border-b border-border-muted pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Server aria-hidden="true" className="size-4" /> 服务身份
+            <Server aria-hidden="true" className="size-4" /> {t("服务身份")}
           </CardTitle>
-          <CardDescription className="text-body">版本 / 环境 / 关键开关（运行时只读视图）</CardDescription>
+          <CardDescription className="text-body">
+            {t("版本 / 环境 / 关键开关（运行时只读视图）")}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {health.isPending ? (
@@ -438,7 +455,7 @@ export function OverviewPage() {
               <Skeleton className="h-4 w-1/3" />
             </div>
           ) : health.isError ? (
-            <p className="text-body text-foreground-muted">无法加载服务身份</p>
+            <p className="text-body text-foreground-muted">{t("无法加载服务身份")}</p>
           ) : health.data ? (
             <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
               <Row label="应用版本">
@@ -471,19 +488,19 @@ export function OverviewPage() {
                 <span className="font-mono tabular-nums">
                   {health.data.grpc.enabled
                     ? `${health.data.grpc.host}:${health.data.grpc.port}`
-                    : "未启用"}
+                    : t("未启用")}
                 </span>
               </Row>
               <Row label="关键开关">
                 <div className="flex flex-wrap gap-1">
                   <Badge variant={health.data.flags.memory_l2_llm_enabled ? "secondary" : "outline"}>
-                    L2 LLM {health.data.flags.memory_l2_llm_enabled ? "开" : "关"}
+                    L2 LLM {health.data.flags.memory_l2_llm_enabled ? t("开") : t("关")}
                   </Badge>
                   <Badge variant={health.data.flags.memory_decay_enabled ? "secondary" : "outline"}>
-                    Decay {health.data.flags.memory_decay_enabled ? "开" : "关"}
+                    Decay {health.data.flags.memory_decay_enabled ? t("开") : t("关")}
                   </Badge>
                   <Badge variant="outline">
-                    抽取 {health.data.flags.memory_infer_facts ? "开" : "关"}
+                    {t("抽取")} {health.data.flags.memory_infer_facts ? t("开") : t("关")}
                   </Badge>
                 </div>
               </Row>
@@ -497,7 +514,7 @@ export function OverviewPage() {
                     ))}
                   </div>
                 ) : (
-                  <span className="text-foreground-muted">空 · 全部 slot 可见</span>
+                  <span className="text-foreground-muted">{t("空 · 全部 slot 可见")}</span>
                 )}
               </Row>
             </dl>
@@ -527,9 +544,9 @@ export function OverviewPage() {
         <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "200ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
-              <ListTodo aria-hidden="true" className="size-4" /> L3 后台写
+              <ListTodo aria-hidden="true" className="size-4" /> {t("L3 后台写")}
             </CardTitle>
-            <CardDescription className="text-body">执行器与队列</CardDescription>
+            <CardDescription className="text-body">{t("执行器与队列")}</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="grid grid-cols-2 gap-3">
@@ -548,10 +565,12 @@ export function OverviewPage() {
             <div className="flex items-start justify-between">
               <div>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Activity aria-hidden="true" className="size-4" /> 5min 吞吐
+                  <Activity aria-hidden="true" className="size-4" /> {t("5min 吞吐")}
                 </CardTitle>
                 <CardDescription className="text-body">
-                  滑动窗口（{totalOps} 次操作）· 失败率仅统计 append
+                  {t("滑动窗口（{{total}} 次操作）· 失败率仅统计 append", {
+                    total: totalOps,
+                  })}
                 </CardDescription>
               </div>
               <dl className="hidden sm:grid grid-cols-4 gap-3 text-right">
@@ -585,7 +604,7 @@ export function OverviewPage() {
           <CardContent>
             {totalOps === 0 ? (
               <p className="py-6 text-center text-sm text-foreground-muted">
-                过去 5min 无 append / recall 调用
+                {t("过去 5min 无 append / recall 调用")}
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -593,13 +612,13 @@ export function OverviewPage() {
                     旧实现在这种情况下把整张卡 80% 的面积留成两个「过去 5min 无数据」。
                     有 timeline 就画热力图；没有就回落到每分钟速率（那是真有数据的）。 */}
                 <div>
-                  <p className="section-label mb-2">append 写入</p>
+                  <p className="section-label mb-2">{t("append 写入")}</p>
                   {throughput.append_ok.timeline?.length ? (
                     <Heatmap
                       data={throughput.append_ok.timeline}
                       rows={5}
                       cols={12}
-                      ariaLabel="过去 5 分钟 append 写入分布"
+                      ariaLabel={t("过去 5 分钟 append 写入分布")}
                       cellClassName="bg-success"
                     />
                   ) : (
@@ -607,21 +626,21 @@ export function OverviewPage() {
                       <span className="font-mono text-lg tabular-nums text-foreground-emphasis">
                         {throughput.append_ok.per_minute}
                       </span>{" "}
-                      次 / 分钟
+                      {t("次 / 分钟")}
                       <span className="block text-xs text-foreground-soft">
-                        后端未提供逐格分布
+                        {t("后端未提供逐格分布")}
                       </span>
                     </p>
                   )}
                 </div>
                 <div>
-                  <p className="section-label mb-2">recall 检索</p>
+                  <p className="section-label mb-2">{t("recall 检索")}</p>
                   {throughput.recall_ok.timeline?.length ? (
                     <Heatmap
                       data={throughput.recall_ok.timeline}
                       rows={5}
                       cols={12}
-                      ariaLabel="过去 5 分钟 recall 检索分布"
+                      ariaLabel={t("过去 5 分钟 recall 检索分布")}
                       cellClassName="bg-info"
                     />
                   ) : (
@@ -646,14 +665,14 @@ export function OverviewPage() {
         <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "280ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base">最近治理动作</CardTitle>
+              <CardTitle className="text-base">{t("最近治理动作")}</CardTitle>
               {/* min-h-11：旧实现是纯文本链接，实测 60.7×16px，触屏上点不准。 */}
               <AppLink
                 to="/audit"
                 search={{ action: "all" }}
                 className="inline-flex min-h-11 items-center px-2 text-xs text-foreground-intense hover:underline"
               >
-                查看全部 →
+                {t("查看全部 →")}
               </AppLink>
             </div>
             <CardDescription className="flex items-center gap-2 text-body">
@@ -667,7 +686,12 @@ export function OverviewPage() {
                 {/* 圆点用 bg-neutral（对卡面 10.30:1）；bg-neutral-strong 亮色实测
                     2.58:1，低于 WCAG 1.4.11 的 3:1（暗色同 token 7.45:1 达标）。 */}
                 const tone = action.action === "delete" ? "bg-error" : action.action === "update" ? "bg-info" : "bg-neutral";
-                const label = action.action === "delete" ? "删除" : action.action === "update" ? "更新" : "重建";
+                const label =
+                  action.action === "delete"
+                    ? t("删除")
+                    : action.action === "update"
+                      ? t("更新")
+                      : t("重建");
                 return (
                   <li
                     key={action.audit_id}
@@ -692,7 +716,7 @@ export function OverviewPage() {
                     </AppLink>
                     <span className="text-xs text-foreground-muted tabular-nums">
                       {action.created_at
-                        ? new Date(action.created_at).toLocaleString("zh-CN", {
+                        ? new Date(action.created_at).toLocaleString(currentLocale(), {
                             month: "2-digit",
                             day: "2-digit",
                             hour: "2-digit",

@@ -20,6 +20,7 @@
  * 指针位置用 left 百分比，色走 token（亮暗两套自动切换）。
  */
 
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 /** 警戒线位置（与 overview.tsx 的分档一致）。 */
@@ -36,6 +37,7 @@ export function QueueMeter({
   level: "ok" | "warning" | "error";
   className?: string;
 }) {
+  const { t } = useTranslation();
   // 夹在 0–100：并发写入可能超过 max_pending_tasks，指针不能跑出轨道。
   const clamped = Math.max(0, Math.min(100, pct));
   const needleColor =
@@ -46,7 +48,10 @@ export function QueueMeter({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(clamped)}
-      aria-valuetext={`队列已用 ${Math.round(clamped)}%${level === "error" ? "，即将溢出" : level === "warning" ? "，逼近上限" : ""}`}
+      aria-valuetext={
+        t("队列已用 {{pct}}%", { pct: Math.round(clamped) }) +
+        (level === "error" ? t("，即将溢出") : level === "warning" ? t("，逼近上限") : "")
+      }
       className={cn("relative h-4 w-full", className)}
     >
       {/* 轨道 */}

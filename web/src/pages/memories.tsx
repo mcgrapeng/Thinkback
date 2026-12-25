@@ -4,6 +4,7 @@
  * Editorial Premium 重做：hero KPI + editorial card 列表 + 分页器。
  */
 
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -55,6 +56,7 @@ const STATUS_CHIPS: Array<{ value: StatusValue; label: string; dot: string }> = 
 const PAGE_SIZE = 50;
 
 export function MemoriesPage() {
+  const { t } = useTranslation();
   useDocumentTitle("记忆浏览器");
   const navigate = useNavigate({ from: "/memories" });
   // 桌面行与移动卡片是**同一批数据的两种排版**。以前两边都渲染、靠 CSS
@@ -273,7 +275,7 @@ export function MemoriesPage() {
 
       {/* HERO: 总数大字 + 搜索 + 状态 chip */}
       <section className="animate-editorial-fade-up">
-        <p className="section-label mb-3">INDEXED MEMORIES · 索引记忆总数</p>
+        <p className="section-label mb-3">{t("INDEXED MEMORIES · 索引记忆总数")}</p>
         <p className="text-display-md text-foreground-intense tabular-nums">
           {(data?.total ?? 0).toLocaleString()}
         </p>
@@ -294,7 +296,7 @@ export function MemoriesPage() {
           }}
         >
           <label className="sr-only" htmlFor="filter-user">
-            用户 ID
+            {t("用户 ID")}
           </label>
           <div className="relative flex-1">
             <Search
@@ -309,13 +311,13 @@ export function MemoriesPage() {
               // /admin/api/memories?user_id=memory-0007-… → 0 行）。后端
               // admin_list_memories 没有 memory_id 参数，写着「记忆 ID」是假承诺。
               // 改成与实际能力一致。
-              placeholder="用户 ID"
+              placeholder={t("用户 ID")}
               value={userIdInput}
               onChange={(event) => setUserIdInput(event.target.value)}
             />
           </div>
           <label className="sr-only" htmlFor="filter-scope">
-            范围
+            {t("范围")}
           </label>
           <div className="relative flex-1">
             <Search
@@ -325,13 +327,13 @@ export function MemoriesPage() {
             <Input
               id="filter-scope"
               className="pl-11 h-11 rounded-xl"
-              placeholder="范围(默认全部)"
+              placeholder={t("范围（默认全部）")}
               value={scopeInput}
               onChange={(event) => setScopeInput(event.target.value)}
             />
           </div>
           <Button type="submit" className="lg:w-28">
-            <Search aria-hidden="true" /> 检索
+            <Search aria-hidden="true" /> {t("检索")}
           </Button>
           <button
             type="button"
@@ -350,7 +352,7 @@ export function MemoriesPage() {
         <div className="flex items-center justify-end gap-3">
           <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
           <Button variant="outline" size="sm" onClick={() => void refetch()}>
-            刷新
+            {t("刷新")}
           </Button>
         </div>
 
@@ -362,7 +364,7 @@ export function MemoriesPage() {
         <div
           className="flex flex-wrap items-center gap-2 sm:gap-3"
           role="group"
-          aria-label="记忆状态筛选"
+          aria-label={t("记忆状态筛选")}
         >
           <p className="section-label label-latin mr-2" aria-hidden="true">
             STATUS
@@ -393,7 +395,7 @@ export function MemoriesPage() {
                 )}
               >
                 <span className={cn("size-1.5 rounded-full", chip.dot)} aria-hidden="true" />
-                {chip.label}
+                {t(chip.label)}
               </button>
             );
           })}
@@ -403,7 +405,7 @@ export function MemoriesPage() {
               onClick={clearFilters}
               className="text-xs text-foreground-muted underline-offset-2 hover:underline"
             >
-              清空
+              {t("清空")}
             </button>
           ) : null}
         </div>
@@ -415,10 +417,10 @@ export function MemoriesPage() {
         <EmptyState
           variant="error"
           icon={AlertTriangle}
-          title="无法加载记忆列表"
-          description="请确认后端服务可达、且在内网可访问。"
+          title={t("无法加载记忆列表")}
+          description={t("请确认后端服务可达、且在内网可访问。")}
           detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
-          action={{ label: "重试", onClick: () => void refetch() }}
+          action={{ label: t("重试"), onClick: () => void refetch() }}
         />
       ) : null}
 
@@ -434,27 +436,32 @@ export function MemoriesPage() {
           旧实现把 aria-live="polite" 放在列表容器上，50 行记忆正文全在播报区里，
           每次数据变化读屏会朗读整份列表。 */}
       <p className="sr-only" aria-live="polite">
-        {data ? `已加载 ${data.items.length} 条记忆，共 ${data.total} 条` : ""}
+        {data
+          ? t("已加载 {{count}} 条记忆，共 {{total}} 条", {
+              count: data.items.length,
+              total: data.total,
+            })
+          : ""}
       </p>
 
       {/* 行主体的动作提示（F9）：行主 button 的可访问名是它内部的内容（记忆正文 /
           用户 / scope / 状态），动作语义挂在这里的描述上。
           不用 aria-label：那会整体覆盖内部文本，读屏只读标签。 */}
       <p id="memory-row-hint" className="sr-only">
-        按回车或空格打开详情
+        {t("按回车或空格打开详情")}
       </p>
 
       <div ref={resultsRef} aria-busy={isFetching} className="scroll-mt-[calc(var(--header-h)+1rem)] md:scroll-mt-6">
         {data && data.items.length === 0 ? (
           <EmptyState
             icon={SearchX}
-            title={hasActiveFilter ? "没有匹配的记忆" : "还没有记忆"}
+            title={hasActiveFilter ? t("没有匹配的记忆") : t("还没有记忆")}
             description={
               hasActiveFilter
-                ? "试试放宽筛选条件，或用「清空」回到全量视图。"
-                : "记忆会在对话抽取后出现在这里。"
+                ? t("试试放宽筛选条件，或用「清空」回到全量视图。")
+                : t("记忆会在对话抽取后出现在这里。")
             }
-            action={hasActiveFilter ? { label: "清空筛选", onClick: clearFilters } : undefined}
+            action={hasActiveFilter ? { label: t("清空筛选"), onClick: clearFilters } : undefined}
           />
         ) : null}
         {data && data.items.length > 0 ? (
@@ -469,19 +476,19 @@ export function MemoriesPage() {
               id="memories-keyboard-hint"
               className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-foreground-muted"
             >
-              <span>键盘：</span>
+              <span>{t("键盘：")}</span>
               <span className="flex items-center gap-1">
                 <kbd className="rounded-md border border-border bg-background-muted px-1.5 py-0.5 font-mono text-xs">J</kbd>
                 <kbd className="rounded-md border border-border bg-background-muted px-1.5 py-0.5 font-mono text-xs">K</kbd>
-                移动
+                {t("移动")}
               </span>
               <span className="flex items-center gap-1">
                 <kbd className="rounded-md border border-border bg-background-muted px-1.5 py-0.5 font-mono text-xs">X</kbd>
-                选中
+                {t("选中")}
               </span>
               <span className="flex items-center gap-1">
                 <kbd className="rounded-md border border-border bg-background-muted px-1.5 py-0.5 font-mono text-xs">Enter</kbd>
-                打开详情
+                {t("打开详情")}
               </span>
             </p>
             {/* 桌面：editorial card 列表。
@@ -531,7 +538,7 @@ export function MemoriesPage() {
                         type="button"
                         role="checkbox"
                         aria-checked={isSelected}
-                        aria-label={`选择记忆 ${memory.memory_id} 以便对比`}
+                        aria-label={t("选择记忆 {{id}} 以便对比", { id: memory.memory_id })}
                         className="touch-target inline-flex size-11 shrink-0 cursor-pointer select-none items-center justify-center text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                         onClick={() =>
                           setSelectedIds((prev) => {
@@ -569,10 +576,15 @@ export function MemoriesPage() {
                           MEMORY · {memory.memory_id.slice(-3)}
                         </span>
                         <span className="font-mono text-xs text-foreground-soft">
-                          {memory.last_recalled_at ? formatTime(memory.last_recalled_at) : "从未召回"}
+                          {memory.last_recalled_at
+                            ? formatTime(memory.last_recalled_at)
+                            : t("从未召回")}
                         </span>
                         <span className="ml-auto text-sm text-foreground-muted tabular-nums">
-                          召回 <strong className="font-semibold text-foreground-intense">{memory.recall_count}×</strong>
+                          {t("召回")}{" "}
+                          <strong className="font-semibold text-foreground-intense">
+                            {memory.recall_count}×
+                          </strong>
                         </span>
                       </span>
                       <span className="block text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
@@ -624,7 +636,7 @@ export function MemoriesPage() {
                         type="button"
                         role="checkbox"
                         aria-checked={isSelected}
-                        aria-label={`选择记忆 ${item.memory_id} 以便对比`}
+                        aria-label={t("选择记忆 {{id}} 以便对比", { id: item.memory_id })}
                         className="touch-target inline-flex size-11 shrink-0 items-center justify-center text-xs text-foreground-soft hover:text-info focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                         onClick={() =>
                           setSelectedIds((prev) => {
@@ -654,7 +666,7 @@ export function MemoriesPage() {
                               移动端漏了。 */}
                           <span className="font-mono">{item.user_id}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{item.conflict_slot ?? "无槽位"}</span>
+                          <span>{item.conflict_slot ?? t("无槽位")}</span>
                           <span aria-hidden="true">·</span>
                           <span>{formatTime(item.valid_at)}</span>
                           <span aria-hidden="true">·</span>
@@ -671,14 +683,21 @@ export function MemoriesPage() {
             {/* 分页器。flex-wrap：200% 根字号下（390px 视口 → 有效宽度不足）
                 「第 1 / 5 页 · 共 250 条」+ 两个 44px 按钮排不开，整页横向溢出
                 （实测 scrollWidth 438 > 390）。允许换行即可。 */}
-            <nav className="flex flex-wrap items-center justify-between gap-2 pt-4" aria-label="分页">
+            <nav
+              className="flex flex-wrap items-center justify-between gap-2 pt-4"
+              aria-label={t("分页")}
+            >
               <p className="flex items-center gap-2 text-sm tabular-nums text-foreground-muted">
                 {isFetching ? (
                   <Skeleton aria-hidden="true" className="h-3.5 w-3.5 rounded-sm" />
                 ) : null}
                 {totalPages > 1
-                  ? `第 ${applied.page} / ${totalPages} 页 · 共 ${data.total.toLocaleString()} 条`
-                  : `共 ${data.total.toLocaleString()} 条`}
+                  ? t("第 {{page}} / {{pages}} 页 · 共 {{total}} 条", {
+                      page: applied.page,
+                      pages: totalPages,
+                      total: data.total.toLocaleString(),
+                    })
+                  : t("共 {{total}} 条", { total: data.total.toLocaleString() })}
               </p>
               {totalPages > 1 ? (
                 <div className="flex gap-2">
@@ -688,7 +707,7 @@ export function MemoriesPage() {
                     disabled={applied.page <= 1}
                     onClick={() => setApplied((prev) => ({ ...prev, page: prev.page - 1 }))}
                   >
-                    <ChevronLeft aria-hidden="true" /> 上一页
+                    <ChevronLeft aria-hidden="true" /> {t("上一页")}
                   </Button>
                   <Button
                     variant="outline"
@@ -696,7 +715,7 @@ export function MemoriesPage() {
                     disabled={applied.page >= totalPages}
                     onClick={() => setApplied((prev) => ({ ...prev, page: prev.page + 1 }))}
                   >
-                    下一页 <ChevronRight aria-hidden="true" />
+                    {t("下一页")} <ChevronRight aria-hidden="true" />
                   </Button>
                 </div>
               ) : null}
@@ -733,13 +752,13 @@ export function MemoriesPage() {
             <span className="font-mono tabular-nums text-foreground-emphasis">
               {selectedIds.size}
             </span>
-            条已选
+            {t("条已选")}
             <button
               type="button"
               onClick={clearSelection}
               className="min-h-11 px-2 text-xs text-foreground-soft hover:text-foreground-emphasis underline-offset-2 hover:underline"
             >
-              清除
+              {t("清除")}
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -755,11 +774,11 @@ export function MemoriesPage() {
                   if (items.length === 2) setCompareItems([items[0]!, items[1]!]);
                 }}
               >
-                <Columns2 aria-hidden="true" className="size-3.5" /> 对比
+                <Columns2 aria-hidden="true" className="size-3.5" /> {t("对比")}
               </Button>
             ) : null}
             {selectedIds.size > 2 ? (
-              <span className="text-body text-foreground-muted">请选择恰好 2 条以对比</span>
+              <span className="text-body text-foreground-muted">{t("请选择恰好 2 条以对比")}</span>
             ) : null}
             <Button
               variant="outline"
@@ -767,7 +786,7 @@ export function MemoriesPage() {
               onClick={selectAll}
               disabled={selectableCount === 0 || selectedIds.size === selectableCount}
             >
-              全选
+              {t("全选")}
             </Button>
           </div>
         </div>

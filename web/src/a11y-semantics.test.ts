@@ -67,7 +67,9 @@ describe("选择框是真 checkbox（D4）", () => {
   });
 
   it("有可访问名称", () => {
-    expect(MEMORIES).toMatch(/aria-label=\{`选择记忆/);
+    // i18n 后改为 t("选择记忆 {{id}} 以便对比", { id })。断言放宽到两种写法都认，
+    // 但仍要求名字里带「选择记忆」语义（防止有人退回成无名称或只写 ID）。
+    expect(MEMORIES).toMatch(/aria-label=\{(?:`选择记忆|t\("选择记忆)/);
   });
 
   it("title 不再承诺未实现的 Shift+Click", () => {

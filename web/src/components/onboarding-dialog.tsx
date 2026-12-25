@@ -5,6 +5,7 @@
 
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
   Brain,
@@ -83,6 +84,7 @@ const KNOWLEDGE = [
 ];
 
 export function OnboardingDialog() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -193,9 +195,12 @@ export function OnboardingDialog() {
           <button
             type="button"
             onClick={close}
-            aria-label="关闭引导"
+            aria-label={t("关闭引导")}
             // 旧实现只有 28×28px（p-1.5 + 16px 图标），远低于 44px 触达指引。
-            className="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-full text-foreground-muted hover:bg-background-muted transition-colors"
+            // z-10：按钮是 absolute 定位在滚动容器上，而头部那块
+            // BackgroundPattern（点阵底纹 + 指针高光）是 relative —— 后绘制，
+            // 天然盖住按钮 → 点不到。抬一层 z-index 让按钮浮到装饰层之上。
+            className="absolute right-2 top-2 z-10 flex min-h-11 min-w-11 items-center justify-center rounded-full text-foreground-muted hover:bg-background-muted transition-colors"
           >
             <X className="size-4" />
           </button>
@@ -216,11 +221,11 @@ export function OnboardingDialog() {
                 duration={motionTokens().editorial}
                 stagger={0.4}
               >
-                记忆治理台 · 快速上手
+                {t("记忆治理台 · 快速上手")}
               </TextAnimate>
             </h2>
             <p id="onboarding-desc" className="mt-2 text-sm text-foreground-muted leading-relaxed">
-              Thinkback 帮你管理 AI 从对话中自动抽取的「记忆」。以下是 6 个核心页面和你需要知道的概念。
+              {t("Thinkback 帮你管理 AI 从对话中自动抽取的「记忆」。以下是 6 个核心页面和你需要知道的概念。")}
             </p>
           </BackgroundPattern>
 
@@ -235,11 +240,11 @@ export function OnboardingDialog() {
                 >
                   <div className="flex items-center gap-2">
                     <page.icon aria-hidden="true" className="size-4 text-foreground-emphasis" />
-                    <p className="text-sm font-semibold text-foreground-intense">{page.title}</p>
+                    <p className="text-sm font-semibold text-foreground-intense">{t(page.title)}</p>
                   </div>
-                  <p className="text-xs text-foreground-muted leading-relaxed">{page.desc}</p>
+                  <p className="text-xs text-foreground-muted leading-relaxed">{t(page.desc)}</p>
                   <p className="text-xs text-foreground-soft leading-relaxed border-l-2 border-border-warm pl-2">
-                    {page.tip}
+                    {t(page.tip)}
                   </p>
                 </div>
               ))}
@@ -252,8 +257,8 @@ export function OnboardingDialog() {
           <div className="px-8 pb-6 space-y-3">
             {KNOWLEDGE.map((k) => (
               <div key={k.q} className="rounded-2xl border border-border p-4">
-                <p className="text-sm font-semibold text-foreground-intense">{k.q}</p>
-                <p className="mt-1 text-xs text-foreground-muted leading-relaxed">{k.a}</p>
+                <p className="text-sm font-semibold text-foreground-intense">{t(k.q)}</p>
+                <p className="mt-1 text-xs text-foreground-muted leading-relaxed">{t(k.a)}</p>
               </div>
             ))}
           </div>
@@ -263,7 +268,7 @@ export function OnboardingDialog() {
         {step === 2 ? (
           <div className="px-8 pb-6 space-y-3">
             <div className="rounded-2xl border border-border p-4">
-              <p className="text-sm font-semibold text-foreground-intense mb-2">键盘快捷键</p>
+              <p className="text-sm font-semibold text-foreground-intense mb-2">{t("键盘快捷键")}</p>
               <div className="space-y-1.5 text-xs text-foreground-muted">
                 {/* 引用 ShortcutsDialog 的清单（唯一真源）。
                     旧实现在这里手写了一份表，其中列着「? 打开快捷键列表」——
@@ -276,9 +281,11 @@ export function OnboardingDialog() {
                       {shortcut.keys}
                     </kbd>
                     <span>
-                      {shortcut.desc}
+                      {t(shortcut.desc)}
                       {shortcut.scope ? (
-                        <span className="text-foreground-soft">（{shortcut.scope}）</span>
+                        <span className="text-foreground-soft">
+                          {t("（{{scope}}）", { scope: t(shortcut.scope) })}
+                        </span>
                       ) : null}
                     </span>
                   </div>
@@ -295,7 +302,7 @@ export function OnboardingDialog() {
               <button
                 key={i}
                 onClick={() => setStep(i)}
-                aria-label={`步骤 ${i + 1}`}
+                aria-label={t("步骤 {{index}}", { index: i + 1 })}
                 // 旧实现是 24×6 / 6×6px 的小点：触屏根本点不中。
                 // 用 min-h-11 扩热区，视觉尺寸仍由内层 span 决定。
                 className="flex min-h-11 min-w-11 items-center justify-center"
@@ -310,15 +317,15 @@ export function OnboardingDialog() {
           </div>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" onClick={close}>
-              跳过
+              {t("跳过")}
             </Button>
             {step < 2 ? (
               <Button size="sm" onClick={() => setStep((s) => s + 1)}>
-                下一步 <ArrowRight aria-hidden="true" className="size-3.5" />
+                {t("下一步")} <ArrowRight aria-hidden="true" className="size-3.5" />
               </Button>
             ) : (
               <Button size="sm" onClick={close}>
-                开始使用
+                {t("开始使用")}
               </Button>
             )}
           </div>

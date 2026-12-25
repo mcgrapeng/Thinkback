@@ -2,6 +2,7 @@
  *
  * 每条记录是一条时间轴节点：左侧时间（竖向刻度） + 右侧操作内容（操作者/动作/目标/详情）。 */
 
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, ScrollText } from "lucide-react";
@@ -25,6 +26,7 @@ import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { copyText, copyFailureMessage } from "@/lib/clipboard";
 import { useDocumentTitle } from "@/lib/document-title";
+import { currentLocale } from "@/lib/i18n";
 
 const ACTION_OPTIONS = [
   { value: "all", label: "全部动作" },
@@ -82,18 +84,19 @@ export function filterByAction<T extends { action: string }>(
 const PAGE_SIZE = 50;
 
 function FieldHint({ text }: { text: string }) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label="字段说明"
+          aria-label={t("字段说明")}
           className="touch-target inline-flex size-11 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         >
           <Info aria-hidden="true" className="size-3" />
         </button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{text}</TooltipContent>
+      <TooltipContent className="max-w-xs">{t(text)}</TooltipContent>
     </Tooltip>
   );
 }
@@ -113,8 +116,9 @@ function TimelineNode({
   detail: Record<string, unknown>;
   isLast: boolean;
 }) {
+  const { t } = useTranslation();
   const tone = ACTION_TONE[action] ?? "neutral";
-  const label = ACTION_LABELS[action] ?? action;
+  const label = ACTION_LABELS[action] ? t(ACTION_LABELS[action]) : action;
   return (
     <li
       // 不逐条 stagger：实测「加载更多」后每条节点重放入场动画（30ms 步进、
@@ -124,7 +128,7 @@ function TimelineNode({
       {/* 左侧：时间 + 时间轴竖线 */}
       <div className="flex w-20 shrink-0 flex-col items-end pt-0.5">
         <time className="font-mono text-xs tabular-nums text-foreground-emphasis" dateTime={createdAt}>
-          {new Date(createdAt).toLocaleTimeString("zh-CN", {
+          {new Date(createdAt).toLocaleTimeString(currentLocale(), {
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
@@ -132,7 +136,7 @@ function TimelineNode({
           })}
         </time>
         <time className="text-xs text-foreground-muted tabular-nums" dateTime={createdAt}>
-          {new Date(createdAt).toLocaleDateString("zh-CN", {
+          {new Date(createdAt).toLocaleDateString(currentLocale(), {
             month: "2-digit",
             day: "2-digit",
           })}
@@ -168,7 +172,7 @@ function TimelineNode({
             </Badge>
             {/* 说明性文字升正文 15px；时间戳 / 徽章 / 代码块保留 12px。 */}
             <span className="text-body text-foreground-muted">
-              由{" "}
+              {t("由")}{" "}
               {/* inline-block：max-w-[16ch] 对 inline 元素不生效（max-width
                   不适用于非替换元素的 inline 盒），所以 truncate 也不会生效 ——
                   实测 200% 根字号下 admin@thinkback.io 撑到 right=637，
@@ -179,10 +183,10 @@ function TimelineNode({
               <span className="break-all font-mono text-foreground-emphasis">
                 {operator}
               </span>{" "}
-              执行
+              {t("执行")}
             </span>
             <span className="ml-auto">
-              <FieldHint text="审计日志是只读留痕,所有治理操作都会自动记录到这里,不可篡改。" />
+              <FieldHint text="审计日志是只读留痕，所有治理操作都会自动记录到这里，不可篡改。" />
             </span>
           </div>
           {/* min-h-11：复制目标是排查问题的高频操作，旧实现 `block` 无高度声明，
@@ -191,11 +195,11 @@ function TimelineNode({
           <button
             type="button"
             className="flex min-h-11 w-full items-center truncate text-left font-mono text-sm text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-            title={`${target}（点击复制）`}
-            aria-label={`复制目标 ID ${target}`}
+            title={t("{{target}}（点击复制）", { target })}
+            aria-label={t("复制目标 ID {{target}}", { target })}
             onClick={() => {
               void copyText(target).then((outcome) => {
-                if (outcome === "copied") toast.success("已复制目标 ID");
+                if (outcome === "copied") toast.success(t("已复制目标 ID"));
                 else toast.error(copyFailureMessage(outcome));
               });
             }}
@@ -208,7 +212,10 @@ function TimelineNode({
                   1154×24），远低于 44px 触达指引，且这是审计页唯一的详情入口。
                   inline-flex + items-center 让文字在 44px 盒里垂直居中。 */}
               <summary className="flex min-h-11 cursor-pointer items-center text-body text-foreground-muted hover:text-foreground-emphasis select-none">
-                详情 <span className="text-foreground-soft">（{Object.keys(detail).length} 字段）</span>
+                {t("详情")}{" "}
+                <span className="text-foreground-soft">
+                  {t("（{{count}} 字段）", { count: Object.keys(detail).length })}
+                </span>
               </summary>
               <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-background-muted p-3 font-mono text-xs text-foreground-emphasis">
                 {JSON.stringify(detail, null, 2)}
@@ -222,6 +229,7 @@ function TimelineNode({
 }
 
 export function AuditPage() {
+  const { t } = useTranslation();
   useDocumentTitle("审计日志");
   const navigate = useNavigate({ from: "/audit" });
   const search = useSearch({ from: "/audit" });
@@ -263,19 +271,19 @@ export function AuditPage() {
               value={action}
               onValueChange={(value) => setAction(value as (typeof ACTION_OPTIONS)[number]["value"])}
             >
-              <SelectTrigger className="w-40" aria-label="动作筛选">
+              <SelectTrigger className="w-40" aria-label={t("动作筛选")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {ACTION_OPTIONS.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {t(opt.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Button variant="outline" size="sm" onClick={() => refetch()}>
-              刷新
+              {t("刷新")}
             </Button>
           </div>
         }
@@ -284,7 +292,13 @@ export function AuditPage() {
       <section className="animate-editorial-fade-up flex flex-wrap items-baseline gap-3">
         <p className="section-label label-latin">FILTERED BY</p>
         <p className="text-sm text-foreground-emphasis">
-          {action === "all" ? "全部动作" : action === "write" ? "写操作" : ACTION_LABELS[action] ?? action}
+          {action === "all"
+            ? t("全部动作")
+            : action === "write"
+              ? t("写操作")
+              : ACTION_LABELS[action]
+                ? t(ACTION_LABELS[action])
+                : action}
         </p>
       </section>
 
@@ -294,10 +308,10 @@ export function AuditPage() {
         <EmptyState
           variant="error"
           icon={AlertTriangle}
-          title="无法加载审计日志"
-          description="请确认后端服务可达。"
+          title={t("无法加载审计日志")}
+          description={t("请确认后端服务可达。")}
           detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
-          action={{ label: "重试", onClick: () => void refetch() }}
+          action={{ label: t("重试"), onClick: () => void refetch() }}
         />
       ) : isPending ? (
         <div aria-busy="true" className="space-y-4 pl-24">
@@ -310,7 +324,7 @@ export function AuditPage() {
         </div>
       ) : visibleItems.length > 0 ? (
         <>
-          <ol className="relative" aria-label="审计时间轴">
+          <ol className="relative" aria-label={t("审计时间轴")}>
             {visibleItems.map((item, i) => (
               <TimelineNode
                 key={item.audit_id}
@@ -328,19 +342,21 @@ export function AuditPage() {
             aria-live="polite"
           >
             <span>
-              已显示 <span className="font-mono tabular-nums">{visibleItems.length}</span> 条
-              {isFull ? " · 可能还有更多" : " · 已到底"}
+              {t("已显示 {{count}} 条", { count: visibleItems.length })}
+              {isFull ? t(" · 可能还有更多") : t(" · 已到底")}
             </span>
             <div className="flex items-center gap-3">
-              {isFetching ? <span className="text-foreground-soft">加载中…</span> : null}
+              {isFetching ? (
+                <span className="text-foreground-soft">{t("加载中…")}</span>
+              ) : null}
               {isFull ? (
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setLimit((n) => n + 50)}
-                  aria-label="加载更多审计记录"
+                  aria-label={t("加载更多审计记录")}
                 >
-                  加载更多（+50）
+                  {t("加载更多（+50）")}
                 </Button>
               ) : null}
             </div>
@@ -349,8 +365,8 @@ export function AuditPage() {
       ) : (
         <EmptyState
           icon={ScrollText}
-          title="暂无审计记录"
-          description="该筛选条件下还没有任何操作记录。试试切换动作类型或扩大时间范围。"
+          title={t("暂无审计记录")}
+          description={t("该筛选条件下还没有任何操作记录。试试切换动作类型或扩大时间范围。")}
         />
       )}
     </div>

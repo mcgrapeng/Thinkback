@@ -2,6 +2,7 @@
  * 用于总览 5min 吞吐可视化。底部带色带图例 + 时间轴标注。 */
 
 import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 /** 非零格的最低不透明度。
@@ -37,6 +38,7 @@ export function Heatmap({
   emptyHint?: string;
   showLegend?: boolean;
 }) {
+  const { t } = useTranslation();
   const [hover, setHover] = useState<number | null>(null);
   const summaryId = useId();
   // 后端可能不返回 timeline（真实 metrics.snapshot() 只有 count / per_minute）。
@@ -46,7 +48,7 @@ export function Heatmap({
   if (flat.length === 0) {
     return (
       <div className={cn("text-center text-sm text-foreground-muted", className)}>
-        {emptyHint}
+        {t(emptyHint)}
       </div>
     );
   }
@@ -118,12 +120,12 @@ export function Heatmap({
       </div>
       {/* 数值摘要（读屏可读；键 / 触屏拿不到 hover 的数值）。 */}
       <p id={summaryId} className="sr-only">
-        每格次数（从旧到新）：{summary}
+        {t("每格次数（从旧到新）：{{summary}}", { summary })}
       </p>
       {/* 图例：色带 + 少→多 + 时间轴 */}
       {showLegend ? (
         <div className="flex items-center gap-2 text-xs text-foreground-soft">
-          <span>少</span>
+          <span>{t("少")}</span>
           <div className="flex h-2 flex-1 gap-px overflow-hidden rounded-full">
             {LEGEND_STEPS.map((o) => (
               <div
@@ -133,15 +135,15 @@ export function Heatmap({
               />
             ))}
           </div>
-          <span>多</span>
-          <span className="ml-auto tabular-nums">-5min ← 现在</span>
+          <span>{t("多")}</span>
+          <span className="ml-auto tabular-nums">{t("-5min ← 现在")}</span>
         </div>
       ) : null}
       {/* 悬停读数：预留固定高度，旧实现是条件渲染 —— 实测 hover 时下方内容被推下 22px
           （布局跳动）。 */}
       <p className="h-4 text-xs text-foreground-muted tabular-nums" aria-hidden="true">
         {hover !== null && flat[hover] !== undefined
-          ? `第 ${hover + 1} 格 · ${flat[hover]} 次`
+          ? t("第 {{index}} 格 · {{count}} 次", { index: hover + 1, count: flat[hover] })
           : ""}
       </p>
     </div>

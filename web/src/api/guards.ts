@@ -12,10 +12,12 @@
  *      同样保留导航。
  */
 
+import i18n from "@/lib/i18n";
+
 /** 响应形状与预期不符。`detail` 指出缺的是哪个字段。 */
 export class ApiShapeError extends Error {
   constructor(detail: string) {
-    super(`响应格式与预期不符:${detail}`);
+    super(i18n.t("响应格式与预期不符：{{detail}}", { detail }));
     this.name = "ApiShapeError";
   }
 }
@@ -26,13 +28,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 断言顶层是对象。 */
 export function expectObject(value: unknown, what: string): Record<string, unknown> {
-  if (!isRecord(value)) throw new ApiShapeError(`${what} 应为对象`);
+  if (!isRecord(value)) throw new ApiShapeError(i18n.t("{{what}} 应为对象", { what }));
   return value;
 }
 
 /** 断言顶层是数组。 */
 export function expectArray(value: unknown, what: string): unknown[] {
-  if (!Array.isArray(value)) throw new ApiShapeError(`${what} 应为数组`);
+  if (!Array.isArray(value)) throw new ApiShapeError(i18n.t("{{what}} 应为数组", { what }));
   return value;
 }
 
@@ -44,7 +46,9 @@ export function expectKeys(
 ): void {
   const missing = keys.filter((key) => !(key in value));
   if (missing.length > 0) {
-    throw new ApiShapeError(`${what} 缺少字段 ${missing.join(", ")}`);
+    throw new ApiShapeError(
+      i18n.t("{{what}} 缺少字段 {{missing}}", { what, missing: missing.join(", ") }),
+    );
   }
 }
 
@@ -55,7 +59,8 @@ export function expectNested(
   what: string,
 ): Record<string, unknown> {
   const nested = value[key];
-  if (!isRecord(nested)) throw new ApiShapeError(`${what}.${key} 应为对象`);
+  if (!isRecord(nested))
+    throw new ApiShapeError(i18n.t("{{what}}.{{key}} 应为对象", { what, key }));
   return nested;
 }
 
@@ -66,6 +71,7 @@ export function expectNestedArray(
   what: string,
 ): unknown[] {
   const nested = value[key];
-  if (!Array.isArray(nested)) throw new ApiShapeError(`${what}.${key} 应为数组`);
+  if (!Array.isArray(nested))
+    throw new ApiShapeError(i18n.t("{{what}}.{{key}} 应为数组", { what, key }));
   return nested;
 }

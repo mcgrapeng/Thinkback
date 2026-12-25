@@ -5,10 +5,12 @@
  * 已删除额外加删除线与中性档区分。
  */
 
+import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const STATUS_LABELS: Record<string, string> = {
+/** 状态 → key（词表在 locales/，中文原文即 key；未译语言回退到中文）。 */
+const STATUS_LABEL_KEYS: Record<string, string> = {
   ACTIVE: "有效",
   DELETED: "已删除",
   SUPERSEDED: "已取代",
@@ -41,14 +43,16 @@ export function StatusBadge({
   status: string;
   size?: "default" | "sm";
 }) {
+  const { t } = useTranslation();
   const tone = STATUS_TONES[status] ?? "neutral";
+  const labelKey = STATUS_LABEL_KEYS[status];
   return (
     <Badge
       variant={tone}
       size={size}
       className={cn(status === "DELETED" && "line-through decoration-foreground-soft")}
     >
-      {STATUS_LABELS[status] ?? status}
+      {labelKey ? t(labelKey) : status}
     </Badge>
   );
 }

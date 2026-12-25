@@ -7,17 +7,19 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { currentLocale } from "@/lib/i18n";
 
-/** 秒数 → 中文相对时间。 */
-function formatElapsed(seconds: number): string {
-  if (seconds < 5) return "刚刚";
-  if (seconds < 60) return `${seconds} 秒前`;
+/** 秒数 → 相对时间（中文原文即 key，切语言时跟着 t 走）。 */
+function formatElapsed(seconds: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  if (seconds < 5) return t("刚刚");
+  if (seconds < 60) return t("{{seconds}} 秒前", { seconds });
   const m = Math.floor(seconds / 60);
-  if (m < 60) return `${m} 分钟前`;
+  if (m < 60) return t("{{minutes}} 分钟前", { minutes: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小时前`;
-  return `${Math.floor(h / 24)} 天前`;
+  if (h < 24) return t("{{hours}} 小时前", { hours: h });
+  return t("{{days}} 天前", { days: Math.floor(h / 24) });
 }
 
 export function StaleIndicator({
@@ -38,9 +40,12 @@ export function StaleIndicator({
   // React 对相同值（Object.is）的 setState 会直接 bail out，不重渲染。
   // 效果：「刚刚 → N 秒前」阶段每秒变一次（有意义的更新）；
   // 进入「N 分钟前」后粒度变粗，只在跨过分钟边界时重渲染一次。
+  const { t } = useTranslation();
   const [label, setLabel] = useState<string | null>(null);
   const updatedAtRef = useRef(updatedAt);
   updatedAtRef.current = updatedAt;
+  const tRef = useRef(t);
+  tRef.current = t;
   useEffect(() => {
     const compute = () => {
       const ts = updatedAtRef.current;
@@ -49,7 +54,7 @@ export function StaleIndicator({
         return;
       }
       const elapsed = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-      const next = formatElapsed(elapsed);
+      const next = formatElapsed(elapsed, tRef.current);
       setLabel((prev) => (prev === next ? prev : next));
     };
     compute();
@@ -67,7 +72,7 @@ export function StaleIndicator({
         isStale ? "text-warning" : "text-foreground-muted",
         className,
       )}
-      title={new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })}
+      title={new Date(updatedAt).toLocaleString(currentLocale(), { hour12: false })}
     >
       <span
         aria-hidden="true"
@@ -76,7 +81,7 @@ export function StaleIndicator({
           isStale ? "bg-warning" : "bg-success",
         )}
       />
-      {prefix} {label}
+      {t(prefix)} {label}
     </span>
   );
 }

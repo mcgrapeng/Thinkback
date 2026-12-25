@@ -7,6 +7,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+// 类组件拿不到 hook：直接读 i18n 单例。错误页停留短暂，语言切换时不必重渲染。
+import i18n from "@/lib/i18n";
 
 interface Props {
   children: ReactNode;
@@ -38,13 +40,13 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="mx-auto max-w-md p-6">
           <Alert variant="destructive">
             <AlertTriangle aria-hidden="true" />
-            <AlertTitle>页面出现错误</AlertTitle>
+            <AlertTitle>{i18n.t("页面出现错误")}</AlertTitle>
             <AlertDescription>
               <p className="mb-3 break-words text-sm">
-                {this.state.error.message.slice(0, 300) || "未知错误"}
+                {this.state.error.message.slice(0, 300) || i18n.t("未知错误")}
               </p>
               <Button variant="outline" size="sm" onClick={this.handleReload}>
-                <RefreshCw aria-hidden="true" /> 重试
+                <RefreshCw aria-hidden="true" /> {i18n.t("重试")}
               </Button>
             </AlertDescription>
           </Alert>

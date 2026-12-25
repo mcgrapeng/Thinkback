@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { CircleAlert, CircleCheck } from "lucide-react";
 
 import type { AdminMemoryItem } from "@/api/client";
@@ -25,6 +26,7 @@ export function MemoryCompareSheet({
   // 关闭后把焦点还给触发按钮：面板是受控 state 打开的，Radix triggerRef 为空，
   // 旧实现关闭后焦点掉到 body（实测）。记忆详情抽屉已有同样的回焦逻辑，
   // 两处行为必须一致。
+  const { t } = useTranslation();
   const returnFocus = useReturnFocus();
   const wasOpenRef = useRef(false);
 
@@ -54,8 +56,8 @@ export function MemoryCompareSheet({
         {items ? (
           <div className="space-y-6">
             <div>
-              <p className="section-label mb-1">COMPARISON · 记忆对比</p>
-              <h2 className="text-2xl font-semibold">并排比较</h2>
+              <p className="section-label mb-1">{t("COMPARISON · 记忆对比")}</p>
+              <h2 className="text-2xl font-semibold">{t("并排比较")}</h2>
             </div>
             <div className="grid grid-cols-2 gap-4">
               {[items[0], items[1]].map((item, idx) => {
@@ -81,7 +83,7 @@ export function MemoryCompareSheet({
                         const isDiff = v !== otherV;
                         return (
                           <div key={String(k)} className="flex justify-between gap-2 overflow-hidden">
-                            <dt className="shrink-0 text-foreground-muted">{k}</dt>
+                            <dt className="shrink-0 text-foreground-muted">{t(String(k))}</dt>
                             <dd
                               className={cn(
                                 "min-w-0 truncate text-right font-mono",
@@ -101,7 +103,7 @@ export function MemoryCompareSheet({
             </div>
             {/* 差异高亮 */}
             <div className="rounded-xl bg-background-muted p-4 text-xs">
-              <p className="font-medium text-foreground-emphasis mb-2">差异摘要</p>
+              <p className="font-medium text-foreground-emphasis mb-2">{t("差异摘要")}</p>
               <div className="space-y-1">
                 {/* 「不同」不是「错误」。旧实现把每一项差异都染成 text-error，
                     而这个面板的用途是**对比两条记忆**（人工核验哪条对），
@@ -129,8 +131,8 @@ export function MemoryCompareSheet({
                         <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-success" />
                       )}
                       <span>
-                        {label}
-                        {isDiff ? "不同" : "一致"}
+                        {t(label)}
+                        {isDiff ? t("不同") : t("一致")}
                         {isDiff ? `：${left} vs ${right}` : ""}
                       </span>
                     </p>

@@ -13,6 +13,7 @@
  * 中间一条 1px 竖线隔开。窄屏退回单列纵向。
  */
 
+import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { BorderBeam } from "@appica/ui-react/border-beam";
 import { AuroraBackdrop } from "@/components/aurora-backdrop";
@@ -42,6 +43,7 @@ export function OverviewHero({
   normalCount: number;
   personalCount: number;
 }) {
+  const { t } = useTranslation();
   const trendDelta = trend && trend.length > 1 ? activeMemories - trend[0]! : null;
   return (
     // 「暗舱」：给 hero 挂上 .dark —— 作用域内的 token 全部切到暗色一套
@@ -73,7 +75,7 @@ export function OverviewHero({
             <div className="relative grid gap-8 p-6 md:grid-cols-[minmax(0,1fr)_252px] md:gap-0 md:p-10">
               {/* ── 左舱：主数字 ─────────────────────────────── */}
               <div className="min-w-0">
-                <p className="section-label mb-6">ACTIVE MEMORIES · 实时索引</p>
+                <p className="section-label mb-6">{t("ACTIVE MEMORIES · 实时索引")}</p>
                 <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
                   <span className="text-display-xl text-foreground-intense leading-none">
                     <Odometer value={activeMemories} />
@@ -85,7 +87,11 @@ export function OverviewHero({
                         // 有效记忆变多是好事 → higher-better（旧实现这里染成红色）
                         deltaToneClass(deltaTone(activeDelta, "higher-better")),
                       )}
-                      aria-label={activeDelta > 0 ? `增加 ${activeDelta}` : `减少 ${-activeDelta}`}
+                      aria-label={
+                        activeDelta > 0
+                          ? t("增加 {{delta}}", { delta: activeDelta })
+                          : t("减少 {{delta}}", { delta: -activeDelta })
+                      }
                     >
                       {activeDelta > 0 ? (
                         <ArrowUp aria-hidden="true" className="size-4" />
@@ -93,14 +99,19 @@ export function OverviewHero({
                         <ArrowDown aria-hidden="true" className="size-4" />
                       )}
                       {Math.abs(activeDelta)}
-                      <span className="text-sm text-foreground-muted">较上次刷新</span>
+                      <span className="text-sm text-foreground-muted">{t("较上次刷新")}</span>
                     </span>
                   ) : null}
                 </div>
                 <p className="mt-6 max-w-xl text-base text-foreground-muted leading-relaxed">
-                  当前已索引 {activeMemories.toLocaleString()} 条有效记忆，覆盖{" "}
-                  {normalCount.toLocaleString()} 条普通记忆与 {personalCount.toLocaleString()}{" "}
-                  条个人偏好。
+                  {t(
+                    "当前已索引 {{total}} 条有效记忆，覆盖 {{normal}} 条普通记忆与 {{personal}} 条个人偏好。",
+                    {
+                      total: activeMemories.toLocaleString(),
+                      normal: normalCount.toLocaleString(),
+                      personal: personalCount.toLocaleString(),
+                    },
+                  )}
                 </p>
               </div>
 
@@ -118,37 +129,40 @@ export function OverviewHero({
                       smooth
                       strokeClass="stroke-foreground-intense"
                       endClass="fill-foreground-intense"
-                      ariaLabel="过去 24 小时有效记忆数趋势"
+                      ariaLabel={t("过去 24 小时有效记忆数趋势")}
                     />
                     <p className="mt-2 flex items-center justify-between text-xs text-foreground-muted">
-                      <span>过去 24h</span>
-                      <span className="tabular-nums">起 {trend[0]!.toLocaleString()}</span>
+                      <span>{t("过去 24h")}</span>
+                      <span className="tabular-nums">
+                        {t("起 {{value}}", { value: trend[0]!.toLocaleString() })}
+                      </span>
                     </p>
                     {trendDelta !== null ? (
                       <p className="mt-1 text-sm text-foreground-emphasis tabular-nums">
-                        24h 净增 {trendDelta > 0 ? "+" : ""}
-                        {trendDelta.toLocaleString()}
+                        {t("24h 净增 {{delta}}", {
+                          delta: `${trendDelta > 0 ? "+" : ""}${trendDelta.toLocaleString()}`,
+                        })}
                       </p>
                     ) : null}
                   </div>
                 ) : (
                   <p className="text-sm text-foreground-muted">
-                    后端未提供 24h 趋势数据
+                    {t("后端未提供 24h 趋势数据")}
                     <span className="block text-xs text-foreground-soft">
-                      下方为当前快照值，30s 刷新一次
+                      {t("下方为当前快照值，30s 刷新一次")}
                     </span>
                   </p>
                 )}
 
                 <div className="flex flex-col gap-1 text-sm text-foreground-muted">
                   <span>
-                    下次刷新 ·{" "}
+                    {t("下次刷新 ·")}{" "}
                     <RefreshCountdown
                       startedAt={dataUpdatedAt || Date.now()}
                       intervalSeconds={refetchSeconds}
                       className="inline"
                     />{" "}
-                    秒
+                    {t("秒")}
                   </span>
                   <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
                 </div>

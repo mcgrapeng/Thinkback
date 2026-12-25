@@ -2,6 +2,7 @@
  * 暗色切换、跳过链接、顶部 fetch 进度条。 */
 
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useLocation } from "@tanstack/react-router";
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import {
@@ -9,6 +10,7 @@ import {
   Cable,
   Database,
   HelpCircle,
+  Languages,
   ListTodo,
   Menu,
   Moon,
@@ -36,6 +38,7 @@ import { OfflineBanner } from "@/components/offline-banner";
 import { useModalScrollLock } from "@/lib/use-modal-scroll-lock";
 import { LayoutGroup } from "motion/react";
 import { NavLink } from "@/components/nav-link";
+import { currentLocale, setLocale, type Locale } from "@/lib/i18n";
 
 const NAV_GROUPS = [
   {
@@ -166,6 +169,8 @@ function SidebarControl({
   onClick,
   pressed,
   expanded,
+  text,
+  lang,
 }: {
   icon: typeof Sun;
   label: string;
@@ -174,6 +179,9 @@ function SidebarControl({
   pressed?: boolean;
   /** 伸缩型控件（侧栏收放）的展开态。 */
   expanded?: boolean;
+  /** 语言切换按钮上的可见文字（目标语言名）。 */
+  text?: string;
+  lang?: string;
 }) {
   return (
     <Tooltip>
@@ -187,7 +195,13 @@ function SidebarControl({
           aria-pressed={pressed}
           aria-expanded={expanded}
         >
-          <Icon aria-hidden="true" />
+          {text ? (
+            <span lang={lang} className="text-xs font-medium leading-none">
+              {text}
+            </span>
+          ) : (
+            <Icon aria-hidden="true" />
+          )}
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
@@ -202,12 +216,38 @@ function ThemeButton({
   dark: boolean;
   toggle: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <SidebarControl
       icon={dark ? Sun : Moon}
-      label={dark ? "切到浅色" : "切到暗色"}
+      label={t(dark ? "切到浅色" : "切到暗色")}
       pressed={dark}
       onClick={toggle}
+    />
+  );
+}
+
+/** 语言切换：简体中文 ↔ English。
+ *
+ * 两态按钮而不是下拉：只有两种语言，多一次点击换不来任何东西。
+ * 按钮上写的是**目标语言**的短码（中文界面写 EN，英文界面写 中）——
+ * 44px 的按钮装不下 "English" / "简体中文" 全名，全名放 tooltip 与 aria-label。
+ * `lang` 让读屏用目标语言的发音念那个字。
+ * 收起成图标栏时连短码也放不下，退回 Languages 图标（名字仍由 aria-label 给）。 */
+const NEXT_LOCALE: Record<Locale, Locale> = { "zh-CN": "en", en: "zh-CN" };
+
+export function LocaleButton({ collapsed = false }: { collapsed?: boolean }) {
+  const { t } = useTranslation();
+  const locale = currentLocale();
+  const next = NEXT_LOCALE[locale];
+  const nextName = next === "en" ? "English" : "简体中文";
+  return (
+    <SidebarControl
+      icon={Languages}
+      label={t("切换语言到 {{language}}", { language: nextName })}
+      text={collapsed ? undefined : t(next === "en" ? "EN" : "ZH")}
+      lang={collapsed ? undefined : next}
+      onClick={() => setLocale(next)}
     />
   );
 }
@@ -216,6 +256,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   // 模态期间锁住 html 滚动 + 给背景加 aria-hidden。
   // Radix 只锁 body，真正滚动的 html 仍是 visible → 背景在抽屉后继续滚。
   useModalScrollLock();
+  const { t } = useTranslation();
   const { dark, toggle } = useDarkMode();
   const { collapsed, toggle: toggleSidebar } = useSidebarCollapsed();
   const location = useLocation();
@@ -268,14 +309,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
               收起时隐藏（64px 装不下，且图标已靠 tooltip 说明）。 */}
           {isCollapsed ? null : (
             <p className="px-2 pb-1 text-xs font-medium text-foreground-soft">
-              {group.label}
+              {t(group.label)}
             </p>
           )}
           {group.items.map(({ to, label, icon }) => (
             <NavLink
               key={to}
               to={to}
-              label={label}
+              label={t(label)}
               icon={icon}
               active={active(to)}
               collapsed={isCollapsed}
@@ -316,7 +357,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground"
       >
-        跳到主内容
+        {t("跳到主内容")}
       </a>
       <div className="flex min-h-[100dvh] flex-col md:flex-row">
         {/* 移动顶栏：汉堡 + 标题 + 主题切换 */}
@@ -326,7 +367,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               variant="ghost"
               size="icon"
               className="size-11 shrink-0 text-foreground-muted"
-              aria-label="打开导航菜单"
+              aria-label={t("打开导航菜单")}
               aria-expanded={navOpen}
               onClick={() => setNavOpen(true)}
             >
@@ -339,7 +380,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         {/* 桌面侧边栏 */}
         <nav
-          aria-label="主导航"
+          aria-label={t("主导航")}
           // 旧实现是 position: static：滚到 scrollY=588 后整个侧栏滚出视口
           // （nav.top = -588），主题切换按钮靠 flex 勉强留在 top:736，视口再矮就掉出去。
           // sticky + 视口高 + 自滚动：导航始终可见，mt-auto 的主题按钮留在底部。
@@ -371,18 +412,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div
             className={cn(
               "mt-auto flex gap-1 border-t border-border pt-3",
-              collapsed ? "flex-col items-center" : "items-center justify-between",
+              // 展开态内容区 144px：只装得下 3 个 44px 按钮（140px）。
+              // 加了语言切换后是 4 个，必须允许换行，否则横向溢出。
+              collapsed ? "flex-col items-center" : "flex-wrap items-center justify-between",
             )}
           >
             <ThemeButton dark={dark} toggle={toggle} />
+            <LocaleButton collapsed={collapsed} />
             <SidebarControl
               icon={HelpCircle}
-              label="产品引导"
+              label={t("产品引导")}
               onClick={openOnboarding}
             />
             <SidebarControl
               icon={collapsed ? PanelLeftOpen : PanelLeftClose}
-              label={collapsed ? "展开侧栏" : "收起侧栏"}
+              label={t(collapsed ? "展开侧栏" : "收起侧栏")}
               expanded={!collapsed}
               onClick={toggleSidebar}
             />
@@ -393,20 +437,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Sheet open={navOpen} onOpenChange={setNavOpen}>
           <SheetContent side="left" className="w-72 gap-0 p-0 sm:max-w-72">
             <SheetHeader className="border-b border-border pb-3">
-              <SheetTitle className="sr-only">Thinkback 治理台</SheetTitle>
-              <SheetDescription className="sr-only">主导航</SheetDescription>
+              <SheetTitle className="sr-only">{t("Thinkback 记忆治理台")}</SheetTitle>
+              <SheetDescription className="sr-only">{t("主导航")}</SheetDescription>
               <BrandMark />
             </SheetHeader>
-            <nav aria-label="移动导航" className="flex flex-col gap-4 overflow-y-auto p-3">
+            <nav aria-label={t("移动导航")} className="flex flex-col gap-4 overflow-y-auto p-3">
               {navList(() => setNavOpen(false), false, "mobile")}
             </nav>
             <div className="mt-auto flex items-center justify-between gap-1 border-t border-border px-3 py-2">
               {/* 抽屉里也只用图标：与桌面侧栏底部保持同一形态（带文字的行看着像
                   多了三个导航项，正是这次改掉的）。 */}
               <ThemeButton dark={dark} toggle={toggle} />
+              <LocaleButton />
               <SidebarControl
                 icon={HelpCircle}
-                label="产品引导"
+                label={t("产品引导")}
                 onClick={openOnboarding}
               />
             </div>

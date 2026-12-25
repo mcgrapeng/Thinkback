@@ -2,6 +2,7 @@ import * as React from "react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import i18n from "@/lib/i18n";
 
 const Sheet = SheetPrimitive.Root;
 const SheetTrigger = SheetPrimitive.Trigger;
@@ -71,7 +72,7 @@ const SheetContent = React.forwardRef<
       {/* 关闭按钮：图标只有 16×16px，用 p-3 -m-2 扩出 44px 热区而不撑开布局 */}
       <SheetPrimitive.Close className="touch-target absolute right-4 top-4 flex size-11 items-center justify-center rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:pointer-events-none">
         <X aria-hidden="true" className="size-4" />
-        <span className="sr-only">关闭</span>
+        <span className="sr-only">{i18n.t("关闭")}</span>
       </SheetPrimitive.Close>
     </SheetPrimitive.Content>
   </SheetPortal>

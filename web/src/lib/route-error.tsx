@@ -9,9 +9,11 @@
  * 且渲染在 Layout 里 —— 侧栏仍可用，用户不必刷新整页。
  */
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
 export function RouteError({ error, reset }: { error: Error; reset: () => void }) {
+  const { t } = useTranslation();
   return (
     <div
       role="alert"
@@ -20,19 +22,19 @@ export function RouteError({ error, reset }: { error: Error; reset: () => void }
       <div className="flex items-start gap-3">
         <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-error" />
         <div className="min-w-0 space-y-3">
-          <h2 className="text-base font-semibold text-foreground-intense">页面出现错误</h2>
+          <h2 className="text-base font-semibold text-foreground-intense">{t("页面出现错误")}</h2>
           <p className="text-sm text-foreground-muted leading-relaxed">
-            这个页面的数据格式与预期不符，或渲染过程中抛错。导航仍然可用，可以先重试。
+            {t("这个页面的数据格式与预期不符，或渲染过程中抛错。导航仍然可用，可以先重试。")}
           </p>
           <p className="break-words font-mono text-xs text-error">
-            {(error?.message || "未知错误").slice(0, 300)}
+            {(error?.message || t("未知错误")).slice(0, 300)}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={reset}>
-              <RefreshCw aria-hidden="true" /> 重试
+              <RefreshCw aria-hidden="true" /> {t("重试")}
             </Button>
             <Button asChild variant="ghost" size="sm">
-              <a href="/">回到总览</a>
+              <a href="/">{t("回到总览")}</a>
             </Button>
           </div>
         </div>

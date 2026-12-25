@@ -1,6 +1,7 @@
 /** P3 任务监控：Editorial Premium 重做。
  *
  * 布局：Hero KPI 4 卡（运行中/失败/死信/pending，带 sparkline）→ Tab 长条（全部/运行中/失败/死信） → 任务卡片列表（每行可展开） */
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -47,6 +48,7 @@ function retryTone(retry: number): "neutral" | "warning" | "violet" {
 }
 
 function TaskDetail({ task }: { task: TaskItem }) {
+  const { t } = useTranslation();
   return (
     <div className="grid grid-cols-1 gap-4 px-5 pb-5 pt-1 sm:grid-cols-2">
       <div className="space-y-1">
@@ -75,7 +77,7 @@ function TaskDetail({ task }: { task: TaskItem }) {
           </p>
           {task.last_error.includes("reclaimed") ? (
             <p className="text-xs text-foreground-muted">
-              此任务由回收机制收敛 · 非业务错误
+              {t("此任务由回收机制收敛 · 非业务错误")}
             </p>
           ) : null}
         </div>
@@ -93,6 +95,7 @@ function TaskCard({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation();
   const retry = task.retry_count ?? 0;
   const tone = retryTone(retry);
   return (
@@ -111,7 +114,11 @@ function TaskCard({
           // 详情是这一行唯一的操作，28px 远低于 44px 触达指引。
           className="min-h-11 min-w-11 shrink-0"
           aria-expanded={expanded}
-          aria-label={expanded ? `收起 ${task.task_id} 详情` : `展开 ${task.task_id} 详情`}
+          aria-label={
+            expanded
+              ? t("收起 {{id}} 详情", { id: task.task_id })
+              : t("展开 {{id}} 详情", { id: task.task_id })
+          }
           onClick={onToggle}
         >
           {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
@@ -127,12 +134,12 @@ function TaskCard({
               // （实测：复制按钮最底行 3 个采样点被徽章抢走，9×9 采样 4% 命中区
               // 落到别人身上）。触达高度由 min-h-11 给足，不再需要负 margin 撑。
               className="inline-flex min-h-11 min-w-11 max-w-full items-center justify-center truncate font-mono text-xs text-foreground-emphasis hover:text-foreground-intense hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-              title={`${task.task_id}（点击复制）`}
-              aria-label={`复制任务 ID ${task.task_id}`}
+              title={t("{{id}}（点击复制）", { id: task.task_id })}
+              aria-label={t("复制任务 ID {{id}}", { id: task.task_id })}
               onClick={(e) => {
                 e.stopPropagation();
                 void copyText(task.task_id).then((outcome) => {
-                  if (outcome === "copied") toast.success("已复制任务 ID");
+                  if (outcome === "copied") toast.success(t("已复制任务 ID"));
                   else toast.error(copyFailureMessage(outcome));
                 });
               }}
@@ -143,7 +150,7 @@ function TaskCard({
             <span className="text-xs text-foreground-muted">·</span>
             <span className="text-body text-foreground-emphasis">{task.op_type}</span>
             <span className="ml-auto flex items-center gap-2 text-body">
-              <span className="shrink-0 text-foreground-muted">用户</span>
+              <span className="shrink-0 text-foreground-muted">{t("用户")}</span>
               <span className="max-w-[12ch] truncate font-mono text-foreground-emphasis" title={scopeUser(task.scope)}>
                 {scopeUser(task.scope)}
               </span>
@@ -157,7 +164,7 @@ function TaskCard({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={`已重试 ${retry} 次，5 次后进入死信`}
+                    aria-label={t("已重试 {{count}} 次，5 次后进入死信", { count: retry })}
                     // 本体保持内容尺寸（不占 44×44 的方块），触屏热区由
                     // .touch-target 的伪元素补足。旧实现用 size-11 让它变成
                     // 44×44 的大方块，向下溢出压到错误文本行。
@@ -171,11 +178,13 @@ function TaskCard({
                         tone === "neutral" && "bg-background-muted text-foreground-muted",
                       )}
                     >
-                      重试 <span className="font-mono tabular-nums">{retry}</span>
+                      {t("重试")} <span className="font-mono tabular-nums">{retry}</span>
                     </span>
                   </button>
                 </TooltipTrigger>
-                <TooltipContent>已重试 {retry} 次 · 5 次后进入死信</TooltipContent>
+                <TooltipContent>
+                  {t("已重试 {{count}} 次 · 5 次后进入死信", { count: retry })}
+                </TooltipContent>
               </Tooltip>
             ) : null}
             {task.last_error ? (
@@ -186,7 +195,7 @@ function TaskCard({
                 {task.last_error}
               </p>
             ) : (
-              <p className="flex-1 text-foreground-muted">无错误</p>
+              <p className="flex-1 text-foreground-muted">{t("无错误")}</p>
             )}
           </div>
         </div>
@@ -221,6 +230,7 @@ function TaskCard({
 }
 
 export function TasksPage() {
+  const { t } = useTranslation();
   useDocumentTitle("任务监控");
   const navigate = useNavigate({ from: "/tasks" });
   // 类型由路由的 validateSearch 保证（见 main.tsx）。
@@ -298,7 +308,7 @@ export function TasksPage() {
           <div className="flex flex-wrap items-center gap-3">
             <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
             <Button variant="outline" size="sm" onClick={() => refetch()}>
-              <RefreshCw aria-hidden="true" /> 刷新
+              <RefreshCw aria-hidden="true" /> {t("刷新")}
             </Button>
           </div>
         }
@@ -335,9 +345,9 @@ export function TasksPage() {
                 {value}
               </p>
               {value > 0 && (kpi.tone === "error" || kpi.tone === "violet") ? (
-                <p className="text-body text-warning">需关注</p>
+                <p className="text-body text-warning">{t("需关注")}</p>
               ) : value > 0 ? (
-                <p className="text-body text-foreground-muted">正常</p>
+                <p className="text-body text-foreground-muted">{t("正常")}</p>
               ) : (
                 <p className="text-body text-foreground-soft">—</p>
               )}
@@ -353,19 +363,19 @@ export function TasksPage() {
       <div
         className="flex flex-wrap items-center gap-2 sm:gap-3"
         role="group"
-        aria-label="任务状态筛选"
+        aria-label={t("任务状态筛选")}
       >
         <p className="section-label label-latin mr-2" aria-hidden="true">
           STATUS
         </p>
-        {TABS.map((t) => {
-          const active = tab === t.value;
+        {TABS.map((option) => {
+          const active = tab === option.value;
           return (
             <button
-              key={t.value}
+              key={option.value}
               type="button"
               aria-pressed={active}
-              onClick={() => switchTab(t.value)}
+              onClick={() => switchTab(option.value)}
               className={cn(
                 "relative min-h-11 rounded-xl border px-4 text-sm font-medium transition-colors",
                 active
@@ -377,7 +387,7 @@ export function TasksPage() {
                 active && "shadow-[inset_0_-1px_0_0_var(--foreground-intense)]",
               )}
             >
-              {t.label}
+              {t(option.label)}
             </button>
           );
         })}
@@ -400,22 +410,22 @@ export function TasksPage() {
         <EmptyState
           variant="error"
           icon={AlertTriangle}
-          title="无法加载任务列表"
-          description="请确认后端服务可达、且在内网可访问。"
+          title={t("无法加载任务列表")}
+          description={t("请确认后端服务可达、且在内网可访问。")}
           detail={error instanceof Error ? error.message.slice(0, 240) : undefined}
-          action={{ label: "重试", onClick: () => void refetch() }}
+          action={{ label: t("重试"), onClick: () => void refetch() }}
         />
       ) : rows.length === 0 ? (
         <EmptyState
           icon={Inbox}
-          title="当前筛选下没有任务"
-          description="试试切换到其他状态（全部/运行中/失败/死信），或刷新等待新任务。"
+          title={t("当前筛选下没有任务")}
+          description={t("试试切换到其他状态（全部/运行中/失败/死信），或刷新等待新任务。")}
         />
       ) : (
         <>
           <p className="text-sm text-foreground-muted tabular-nums">
-            第 {page} 页 · 本页 {rows.length} 个任务
-            {hasMore ? " · 还有更多" : " · 已到底"}
+            {t("第 {{page}} 页 · 本页 {{count}} 个任务", { page, count: rows.length })}
+            {hasMore ? t(" · 还有更多") : t(" · 已到底")}
           </p>
           <ul
             className={cn(
@@ -434,14 +444,14 @@ export function TasksPage() {
               />
             ))}
           </ul>
-          <nav className="flex items-center justify-end gap-2 pt-4" aria-label="分页">
+          <nav className="flex items-center justify-end gap-2 pt-4" aria-label={t("分页")}>
             <Button
               variant="outline"
               size="sm"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
-              <ChevronLeft aria-hidden="true" /> 上一页
+              <ChevronLeft aria-hidden="true" /> {t("上一页")}
             </Button>
             <Button
               variant="outline"
@@ -449,7 +459,7 @@ export function TasksPage() {
               disabled={!hasMore}
               onClick={() => setPage((p) => p + 1)}
             >
-              下一页 <ChevronRight aria-hidden="true" />
+              {t("下一页")} <ChevronRight aria-hidden="true" />
             </Button>
           </nav>
         </>

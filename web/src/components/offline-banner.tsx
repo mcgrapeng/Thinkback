@@ -11,10 +11,12 @@
  *   - 正常在线：不显示。
  */
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { WifiOff, Database } from "lucide-react";
 import { isServingFromCache, subscribeServingFromCache } from "@/api/client";
 
 export function OfflineBanner() {
+  const { t } = useTranslation();
   const [offline, setOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
@@ -44,9 +46,9 @@ export function OfflineBanner() {
       >
         <WifiOff aria-hidden="true" className="size-4 shrink-0 text-warning" />
         <span>
-          网络已断开
-          {fromCache ? " · 当前显示的是最后一次成功获取的数据" : ""}
-          ，恢复连接后会自动刷新。
+          {t("网络已断开")}
+          {fromCache ? t(" · 当前显示的是最后一次成功获取的数据") : ""}
+          {t("，恢复连接后会自动刷新。")}
         </span>
       </div>
     );
@@ -59,7 +61,7 @@ export function OfflineBanner() {
       className="flex items-center gap-2 border-b border-info/30 bg-info-soft px-4 py-2 text-sm text-foreground-emphasis"
     >
       <Database aria-hidden="true" className="size-4 shrink-0 text-info" />
-      <span>部分数据来自离线缓存（本次请求未走通），网络恢复后会自动刷新为最新值。</span>
+      <span>{t("部分数据来自离线缓存（本次请求未走通），网络恢复后会自动刷新为最新值。")}</span>
     </div>
   );
 }

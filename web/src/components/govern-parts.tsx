@@ -5,6 +5,7 @@
  */
 
 import type * as React from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Info, RefreshCw, Trash2, Wrench } from "lucide-react";
 import { ApiError } from "@/api/client";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -47,25 +48,26 @@ export function FormField({
   error?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1.5">
       <label
         htmlFor={htmlFor}
         className="flex items-center gap-1.5 text-sm font-medium text-foreground-emphasis"
       >
-        <span>{label}</span>
+        <span>{t(label)}</span>
         {hint ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label={`${label} 字段说明`}
+                aria-label={t("{{label}} 字段说明", { label: t(label) })}
                 className="touch-target inline-flex size-11 items-center justify-center rounded-full text-foreground-soft hover:text-foreground-emphasis hover:bg-background-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
               >
                 <Info aria-hidden="true" className="size-3" />
               </button>
             </TooltipTrigger>
-            <TooltipContent className="max-w-xs">{hint}</TooltipContent>
+            <TooltipContent className="max-w-xs">{t(hint)}</TooltipContent>
           </Tooltip>
         ) : null}
       </label>

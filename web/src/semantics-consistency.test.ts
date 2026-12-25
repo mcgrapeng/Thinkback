@@ -101,7 +101,11 @@ describe("F9 行主体 button 的可访问名不吞正文", () => {
   });
 
   it("checkbox 仍保留 aria-label（它没有内容，必须有名字）", () => {
-    expect(MEMORIES).toContain("aria-label={`选择记忆 ${memory.memory_id} 以便对比`}");
+    // i18n 后是 t("选择记忆 {{id}} 以便对比", { id: memory.memory_id })：
+    // 仍是「选择记忆 … 以便对比」这条语义，只是走词表。
+    expect(MEMORIES).toMatch(/aria-label=\{/);
+    expect(MEMORIES).toMatch(/选择记忆/);
+    expect(MEMORIES).toMatch(/以便对比/);
   });
 
   it("行主体仍可拖选文字（select-text 不回归）", () => {

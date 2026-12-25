@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
+import { currentLocale } from "@/lib/i18n";
 
 /**
  * 告诉 twMerge：`text-display-*` 是**字号**工具类，不是颜色。
@@ -19,7 +20,6 @@ import { extendTailwindMerge } from "tailwind-merge";
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      // `body` 是 index.css @theme 里的 --text-body（15px 正文），同属字号组：
       // 不登记的话 `cn("text-body text-foreground-muted")` 会把 text-body 当颜色删掉。
       "font-size": [
         { text: ["display-xl", "display-lg", "display-md", "display-md-grid", "body"] },
@@ -33,12 +33,12 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/** 时间戳统一展示（zh-CN）。无效值返回占位符，不抛错。 */
+/** 时间戳统一展示（跟随当前界面语言）。无效值返回占位符，不抛错。 */
 export function formatTime(value: string | number | Date | null | undefined): string {
   if (value === null || value === undefined || value === "") return "—";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("zh-CN", {
+  return new Intl.DateTimeFormat(currentLocale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

@@ -29,10 +29,12 @@
     "@tanstack/react-router": "^1.90.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "i18next": "^25.0.0",
     "lucide-react": "^0.470.0",
     "motion": "14.14.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-i18next": "^16.0.0",
     "sonner": "2.0.8",
     "tailwind-merge": "^3.0.0"
   },

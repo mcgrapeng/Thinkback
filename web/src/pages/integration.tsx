@@ -9,6 +9,7 @@
  * src/thinkback/api/errors_standard.py（错误码）。
  */
 
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -130,6 +131,7 @@ const ADMIN_CURL = `# 管理面：内网直连，无鉴权头
 curl -X GET https://thinkback.internal/admin/api/overview`;
 
 function CopyButton({ text, label = "已复制" }: { text: string; label?: string }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -141,13 +143,13 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
             return;
           }
           setCopied(true);
-          toast.success(label);
+          toast.success(t(label));
           setTimeout(() => setCopied(false), 1500);
         });
       }}
       // 旧实现只有 26px 高（px-2 py-1 + 10px 字号），远低于 44px 触达指引。
       className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground-emphasis hover:bg-background-muted transition-colors"
-      aria-label="复制代码"
+      aria-label={t("复制代码")}
     >
       {copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3 text-foreground-soft" />}
       copy
@@ -165,6 +167,7 @@ function EndpointTable({
   /** 表格的可访问名称（旧实现没有 <caption>，读屏只报「表格」）。 */
   caption: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Card className="border-border-muted overflow-hidden p-0">
       {/* 滚动容器必须可聚焦：旧实现 tabindex=null，窄屏下键盘滚不动表格（实测）。
@@ -178,9 +181,9 @@ function EndpointTable({
             <tr className="border-b border-border-muted">
               {/* 表头是中文：uppercase 对汉字无效，tracking-wider 会把汉字拉散
                   （实测 0.96px）。拉丁表头才用 .label-latin。 */}
-              <th scope="col" className="min-w-[4.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">方法</th>
-              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">路径</th>
-              <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">说明</th>
+              <th scope="col" className="min-w-[4.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">{t("方法")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">{t("路径")}</th>
+              <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">{t("说明")}</th>
             </tr>
           </thead>
           <tbody>
@@ -196,26 +199,27 @@ function EndpointTable({
                 <td className="whitespace-nowrap px-4 py-2.5">
                   <code className="font-mono text-xs text-foreground-intense">{ep.path}</code>
                 </td>
-                <td className="px-4 py-2.5 text-foreground-muted">{ep.desc}</td>
+                <td className="px-4 py-2.5 text-foreground-muted">{t(ep.desc)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p className="border-t border-border-muted bg-background-subtle px-4 py-2 text-body text-foreground-muted">
-        {authNote}
+        {t(authNote)}
       </p>
     </Card>
   );
 }
 
 function CodeBlock({ title, code }: { title: string; code: string }) {
+  const { t } = useTranslation();
   return (
     <Card className="border-border-muted">
       <CardContent className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-3">
           <p className="flex items-center gap-2 text-sm font-medium text-foreground-emphasis">
-            <Terminal className="size-4" /> {title}
+            <Terminal className="size-4" /> {t(title)}
           </p>
           <CopyButton text={code} />
         </div>
@@ -223,7 +227,7 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
           className="min-w-0 overflow-x-auto rounded-xl bg-foreground-intense p-4 font-mono text-xs text-background"
           tabIndex={0}
           role="region"
-          aria-label={`${title} 代码示例`}
+          aria-label={t("{{title}} 代码示例", { title: t(title) })}
         >
           <pre className="whitespace-pre">{code}</pre>
         </div>
@@ -233,6 +237,7 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
 }
 
 export function IntegrationPage() {
+  const { t } = useTranslation();
   useDocumentTitle("接入协议");
   return (
     <div className="space-y-6">
@@ -241,8 +246,8 @@ export function IntegrationPage() {
         description="业务面 /v2/memory/* · 管理面 /admin/api/* · 内网部署，全部端点免鉴权"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="info">业务面免鉴权</Badge>
-            <Badge variant="info">管理面免鉴权</Badge>
+            <Badge variant="info">{t("业务面免鉴权")}</Badge>
+            <Badge variant="info">{t("管理面免鉴权")}</Badge>
           </div>
         }
       />
@@ -252,26 +257,26 @@ export function IntegrationPage() {
           （DESIGN.md：卡片只在「浮起」表达层级时用）。 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <ShieldCheck className="size-4" /> 信任边界
+          <ShieldCheck className="size-4" /> {t("信任边界")}
         </h2>
         <div className="space-y-3 text-sm leading-relaxed text-foreground-muted">
           <p>
-            业务端点 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code>{" "}
-            <span className="font-medium text-foreground-emphasis">不做调用方鉴权</span>
-            ：没有 API Key、没有 Scope、没有{" "}
-            <code className="font-mono">X-Tenant-Id</code>。服务假定调用方位于受控内网，
-            <span className="font-medium text-foreground-emphasis">信任边界就是网络边界</span>
-            （k8s NetworkPolicy 默认拒绝 + 服务不对公网暴露）。
+            {t(
+              "业务端点 {{path}} 不做调用方鉴权：没有 API Key、没有 Scope、没有 {{tenant}}。服务假定调用方位于受控内网，信任边界就是网络边界（k8s NetworkPolicy 默认拒绝 + 服务不对公网暴露）。",
+              { path: "/v2/memory/*", tenant: "X-Tenant-Id" },
+            )}
           </p>
           <p>
-            管理端点 <code className="font-mono text-foreground-emphasis">/admin/api/*</code>{" "}
-            <span className="font-medium text-foreground-emphasis">同样不做调用方鉴权</span>
-            ：没有 Bearer token，也没有 fail-closed 的 503。
-            它能删任意用户全部记忆、触发重建，因此必须由网络边界兜住。
+            {t(
+              "管理端点 {{path}} 同样不做调用方鉴权：没有 Bearer token，也没有 fail-closed 的 503。它能删任意用户全部记忆、触发重建，因此必须由网络边界兜住。",
+              { path: "/admin/api/*" },
+            )}
           </p>
           <p>
-            v1 公开 API（<code className="font-mono">/v1/memory/*</code>、API Key、Scope、租户头）
-            已下线，本页只描述当前契约，不提供任何写操作。
+            {t(
+              "v1 公开 API（{{path}}、API Key、Scope、租户头）已下线，本页只描述当前契约，不提供任何写操作。",
+              { path: "/v1/memory/*" },
+            )}
           </p>
         </div>
       </section>
@@ -287,8 +292,10 @@ export function IntegrationPage() {
             >
               <item.icon className="size-3.5 shrink-0 text-foreground-emphasis" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="truncate text-body font-medium text-foreground-intense">{item.title}</p>
-                <p className="truncate text-xs text-foreground-muted">{item.desc}</p>
+                <p className="truncate text-body font-medium text-foreground-intense">
+                  {t(item.title)}
+                </p>
+                <p className="truncate text-xs text-foreground-muted">{t(item.desc)}</p>
               </div>
             </div>
           ))}
@@ -300,14 +307,16 @@ export function IntegrationPage() {
       {/* 业务端点 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <BookOpen className="size-4" /> 业务端点
+          <BookOpen className="size-4" /> {t("业务端点")}
           <span className="text-sm font-normal text-foreground-muted">
             ({BUSINESS_ENDPOINTS.length})
           </span>
         </h2>
         <EndpointTable
           rows={BUSINESS_ENDPOINTS}
-          caption={`业务端点清单（${BUSINESS_ENDPOINTS.length} 个）`}
+          caption={t("业务端点清单（{{count}} 个）", {
+            count: BUSINESS_ENDPOINTS.length,
+          })}
           authNote="鉴权：无。业务面不做调用方鉴权，靠内网可达性约束调用方。"
         />
       </section>
@@ -317,14 +326,14 @@ export function IntegrationPage() {
       {/* 管理端点 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <ListChecks className="size-4" /> 管理端点
+          <ListChecks className="size-4" /> {t("管理端点")}
           <span className="text-sm font-normal text-foreground-muted">
             ({ADMIN_ENDPOINTS.length})
           </span>
         </h2>
         <EndpointTable
           rows={ADMIN_ENDPOINTS}
-          caption={`管理端点清单（${ADMIN_ENDPOINTS.length} 个）`}
+          caption={t("管理端点清单（{{count}} 个）", { count: ADMIN_ENDPOINTS.length })}
           authNote="鉴权：无。管理面同样只靠内网可达性约束调用方。"
         />
       </section>
@@ -337,45 +346,49 @@ export function IntegrationPage() {
           单列比 2 列更能表达「清单」而非「并列模块」，长文本也好读。 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <Zap className="size-4" /> 写入语义与幂等
+          <Zap className="size-4" /> {t("写入语义与幂等")}
         </h2>
         <dl className="divide-y divide-border-muted border-y border-border-muted">
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">异步写入（默认）</dt>
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+              {t("异步写入（默认）")}
+            </dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
               <code className="whitespace-nowrap font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
-              返回 <code className="font-mono text-foreground-emphasis">status="accepted"</code>
-              ，L3 抽取在后台执行。轮询{" "}
+              {t("返回")}{" "}
+              <code className="font-mono text-foreground-emphasis">status="accepted"</code>
+              {t("，L3 抽取在后台执行。轮询")}{" "}
               <code className="whitespace-nowrap font-mono text-foreground-emphasis">
                 {"GET /v2/memory/tasks/{task_id}"}
               </code>{" "}
-              取终态：completed / failed / dead_letter。
+              {t("取终态：completed / failed / dead_letter。")}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
             <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
-              同步写入（memory_l3_write_mode=sync）
+              {t("同步写入（memory_l3_write_mode=sync）")}
             </dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
-              返回 <code className="font-mono text-foreground-emphasis">status="completed"</code>
-              ，L3 已落盘，无需再轮询任务。其余状态（already_done / running / failed）按响应体
-              <code className="font-mono">status</code> 字段判断。
+              {t("返回")}{" "}
+              <code className="font-mono text-foreground-emphasis">status="completed"</code>
+              {t("，L3 已落盘，无需再轮询任务。其余状态（already_done / running / failed）按响应体")}
+              <code className="font-mono">status</code> {t("字段判断。")}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
             <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
-              Idempotency-Key（仅写操作）
+              {t("Idempotency-Key（仅写操作）")}
             </dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
-              只对 <code className="font-mono text-foreground-emphasis">/v2/memory/*</code> 的写操作生效，
-              缓存 24h：同 key 同 body 回放上次响应（带{" "}
-              <code className="font-mono">X-Idempotent-Replay</code>），同 key 不同 body → 409。
-              <code className="font-mono text-foreground-emphasis">/v2/memory/recall</code>{" "}
-              是读路径，不进缓存，也不接受幂等键。
+              {t(
+                "只对 /v2/memory/* 的写操作生效，缓存 24h：同 key 同 body 回放上次响应（带 X-Idempotent-Replay），同 key 不同 body → 409。/v2/memory/recall 是读路径，不进缓存，也不接受幂等键。",
+              )}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">擦除后不可重写</dt>
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+              {t("擦除后不可重写")}
+            </dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
               某轮被 <code className="font-mono text-foreground-emphasis">erase</code>{" "}
               物理擦除后，重放同一 <code className="font-mono">round_id</code> 会返回 409
@@ -384,7 +397,7 @@ export function IntegrationPage() {
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">限流（429）</dt>
+            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">{t("限流（429）")}</dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
               业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带{" "}
               <code className="font-mono">Retry-After</code> 头，调用方应退避重试。
@@ -392,7 +405,7 @@ export function IntegrationPage() {
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
             <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
-              业务级幂等键 operation_id
+              {t("业务级幂等键 operation_id")}
             </dt>
             <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
               删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带{" "}
@@ -420,9 +433,11 @@ export function IntegrationPage() {
             根字号下不换行会把页面撑出横向滚动条（实测 scrollWidth 564 >
             clientWidth 326，整页 sw=596 > 390）。 */}
         <p className="break-words text-body text-foreground-muted">
-          必填字段：request_id、user_id、session_id、event[event_id, source, role, payload,
-          occurred_at]；namespace、memory_type 与 metadata 可选。event_id 即幂等锚点，必须全局唯一。完整 schema 见{" "}
-          <code className="font-mono">src/thinkback/memory/schemas.py</code>，接口文档见{" "}
+          {t(
+            "必填字段：request_id、user_id、session_id、event[event_id, source, role, payload, occurred_at]；namespace、memory_type 与 metadata 可选。event_id 即幂等锚点，必须全局唯一。完整 schema 见",
+          )}{" "}
+          <code className="font-mono">src/thinkback/memory/schemas.py</code>
+          {t("，接口文档见")}{" "}
           <code className="font-mono">/docs</code>。
         </p>
       </section>
@@ -432,17 +447,19 @@ export function IntegrationPage() {
       {/* 错误码 */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <AlertTriangle className="size-4" /> 错误码
+          <AlertTriangle className="size-4" /> {t("错误码")}
         </h2>
         <Card className="border-border-muted overflow-hidden p-0">
-          <div className="max-h-[70vh] min-w-0 overflow-auto" tabIndex={0} role="region" aria-label="标准化错误码">
+          <div className="max-h-[70vh] min-w-0 overflow-auto" tabIndex={0} role="region" aria-label={t("标准化错误码")}>
             <table className="w-full text-sm">
-              <caption className="sr-only">标准化错误码：错误码 / HTTP 状态 / 语义</caption>
+              <caption className="sr-only">
+                {t("标准化错误码：错误码 / HTTP 状态 / 语义")}
+              </caption>
               <thead className="sticky top-0 z-10 bg-background-subtle">
                 <tr className="border-b border-border-muted">
-                  <th scope="col" className="min-w-[5.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">错误码</th>
+                  <th scope="col" className="min-w-[5.5rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">{t("错误码")}</th>
                   <th scope="col" className="min-w-[4rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium label-latin text-foreground-muted">HTTP</th>
-                  <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">语义</th>
+                  <th scope="col" className="min-w-[12rem] whitespace-nowrap px-4 py-2.5 text-left text-xs font-medium text-foreground-muted">{t("语义")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -452,7 +469,7 @@ export function IntegrationPage() {
                       <code className="font-mono text-xs font-medium text-foreground-intense">{e.code}</code>
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-foreground-muted">{e.http}</td>
-                    <td className="px-4 py-2.5 text-foreground-muted">{e.desc}</td>
+                    <td className="px-4 py-2.5 text-foreground-muted">{t(e.desc)}</td>
                   </tr>
                 ))}
               </tbody>

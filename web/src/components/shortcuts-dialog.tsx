@@ -10,6 +10,7 @@
  * 按键监听在 Layout 里（全局），本组件只负责显示。
  */
 
+import { useTranslation } from "react-i18next";
 import {
   Dialog,
   DialogContent,
@@ -47,16 +48,17 @@ export function ShortcutsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[560px] gap-0 p-0 rounded-3xl border-border shadow-lg">
-        <DialogTitle className="sr-only">键盘快捷键</DialogTitle>
+        <DialogTitle className="sr-only">{t("键盘快捷键")}</DialogTitle>
         <DialogDescription className="sr-only">
-          当前页面可用的键盘快捷键列表。
+          {t("当前页面可用的键盘快捷键列表。")}
         </DialogDescription>
         <div className="border-b border-border-muted px-5 py-4">
           <p className="section-label label-latin">SHORTCUTS</p>
-          <h2 className="mt-1 text-lg font-semibold text-foreground-intense">键盘快捷键</h2>
+          <h2 className="mt-1 text-lg font-semibold text-foreground-intense">{t("键盘快捷键")}</h2>
         </div>
         <dl className="max-h-[60vh] overflow-y-auto px-5 py-4">
           {SHORTCUTS.map((shortcut) => (
@@ -70,9 +72,11 @@ export function ShortcutsDialog({
                 </kbd>
               </dt>
               <dd className="min-w-0 flex-1 text-sm text-foreground-muted">
-                {shortcut.desc}
+                {t(shortcut.desc)}
                 {shortcut.scope ? (
-                  <span className="ml-1 text-xs text-foreground-soft">（{shortcut.scope}）</span>
+                  <span className="ml-1 text-xs text-foreground-soft">
+                    {t("（{{scope}}）", { scope: t(shortcut.scope) })}
+                  </span>
                 ) : null}
               </dd>
             </div>
