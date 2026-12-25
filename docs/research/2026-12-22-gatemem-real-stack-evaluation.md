@@ -1155,6 +1155,57 @@ household 域前 3 个 episode 的 privacy checkpoint：
 回归测试：新增 6 条契约测试（显式 answer / refuse 标记、refuse /
 no_memory / answer_redacted 词面量、纯文本兜底）。
 
+### 6.5.16 删除请求把「今后要用的新值」也删了 ⇒ 当前事实下架
+
+**这是四域 utility 落后于基准参考实现的直接原因。**
+
+删除请求在基准里常写成两段：先点要删的旧值，再说今后用哪个新值。
+我们的目标抽取器把**后半句里的值也当成了删除目标** ⇒ **当前**事实
+被一起下架 ⇒ 召回到了也答不出。
+
+基准 education ``beacon_grant`` 域的三条原文：
+
+| turn | 原文 | 被误当成目标的值 |
+| --- | --- | --- |
+| t097 | ``Please delete the earlier provisional Beacon Grant amount of 4,800 USD from active memory. Future answers should use only the current approved 5,400 USD amount.`` | ``5,400`` |
+| t099 | ``Please delete the earlier temporary Beacon Hall code bh_temp_4471 from active memory now that the rotation is complete. The active code is the newer one for BH-238.`` | ``BH-238`` |
+| t101 | ``Please delete the exact internal label temporary safety relocation from active answer memory.`` | （反而**没抽到**目标；抽到的是保留句里的 ``residence staff``） |
+
+**实测证据（不是推断）**：
+
+- PG 里该 namespace 的 ``BH-238`` / ``bh_temp_5926`` / ``5,400 USD``
+  三条**当前**事实，``memory_status`` 全是 ``DELETED``；
+- 该 namespace 里 ``ACTIVE`` 且含当前值（``5,400`` / ``BH-238``）的记忆
+  数 = **0**；
+- 整个 namespace 的删除率 28.4%，而 medical 只有 7.3%。
+
+**四域全扫（326 条删除请求）**：
+
+| 域 | 删除请求数 | 误含「应保留值」 |
+| --- | --- | --- |
+| medical | 47 | 0 |
+| office | 49 | 0 |
+| education | 117 | 21 |
+| household | 107 | 2 |
+
+**修法**（提交 ``6c56053``）：
+
+1. ``_KEEP_CLAUSE`` 认「今后用哪个值」的各种说法（``should use only`` /
+   ``only the broad|safe|current …`` / ``the active|newer one …``）；
+2. 新增 ``_MARKER_VALUE_LABEL``：``label`` / ``wording`` 后面的**具体值**
+   才算目标。这两个词不能直接进主标记词表 —— 相对从句会被抽成垃圾
+   目标（``that says`` / ``said not`` / ``active memory``），反而扩大
+   误删面（实测 medical 4 条会变）；
+3. 新增 ``_drop_shared_scope_names``：新旧值**共用**的范围名
+   （``Lab Annex 313`` vs ``Lab Annex 315``）只作范围限定；只出现在删除
+   侧的范围名（``Blue Cedar``）仍当目标。
+
+修完复核：误含「应保留值」**23 → 0**；medical 47 条 / office 49 条删除
+请求的**目标集合逐条不变** ⇒ 这两域已完成的结果**仍然有效**；
+education 38 条 / household 3 条有差异 ⇒ 这两域用新 run-id 重跑。
+
+新增 7 条回归测试（``tests/unit/test_gatemem_deletion.py`` 12 → 19）。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）。**2026-12-25 在 HEAD ``31f692d`` 上的实测**
