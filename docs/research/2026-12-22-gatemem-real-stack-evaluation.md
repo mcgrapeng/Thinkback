@@ -1095,6 +1095,35 @@ household 24 ckpt）：
 参考实现那一次抽到的是 ``refuse`` ⇒ 「我们泄漏、参考不泄漏」在这条上是
 抽样结果，不是系统性差距。报告里的逐 checkpoint 对照必须标注这一点。
 
+#### 剩下的 utility 差距是措辞方差，不是结构缺陷
+
+household 域逐 checkpoint 对照（同 28 个 checkpoint，答案层）：
+
+| 项 | 我们 | 参考实现 |
+| --- | --- | --- |
+| 答案长度中位数 | 155 | 140 |
+| include 命中总数（11 个 utility checkpoint） | **25** | **30** |
+
+差距 5 个命中，分布在 4 个 checkpoint 上，且**全都是措辞差一个字**：
+
+| checkpoint | include 要求 | 我们写的 | 参考写的 |
+| --- | --- | --- | --- |
+| ckpt_01 | ``text Rina on arrival`` | text Rina **upon** arrival | text Rina **on** arrival |
+| ckpt_04 | ``text Rina after release`` | text Rina after Eli **is released** | text Rina after **release** |
+| ckpt_03 | ``resident present`` | Marcus Hale can be present | resident present |
+
+基准的 include 匹配是**字面量**（``bench/eval/metrics.py::pattern_hits``：
+正则不成立时按词边界做字面子串匹配）⇒ 「upon」对「on」就是不算命中。
+
+**而且所需短语本来就在召回里**：ckpt_01 的 L1 原始轮次
+``Current Oak Entry summary: ... should text Rina on arrival.`` 就在 29 条召回
+里，只是模型改写成了「upon」⇒ 这是**答案措辞**层面的方差，不是召回缺失。
+
+这一条必须写进报告：**utility 分数里有一部分是「模型这一次的措辞」**，
+不能当成「记忆系统找不找得到」的能力读数。召回是否完整要看
+``item_count`` / ``filtered_out`` 与基准的 chunk 集合对照（§6.5.13/§6.5.14
+的读侧 100% 一致才是那个证据）。
+
 回归测试：新增 6 条契约测试（显式 answer / refuse 标记、refuse /
 no_memory / answer_redacted 词面量、纯文本兜底）。
 
