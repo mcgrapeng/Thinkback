@@ -151,6 +151,61 @@ def test_role_word_is_not_part_of_the_alias() -> None:
     assert "lena cho" in rules.aliases["adult_lena_cho"]
 
 
+def test_resource_mentions_use_their_natural_aliases() -> None:
+    """「Project Atlas」这种自然写法要算提到 ``project_atlas``。
+
+    裸 id 是 ``project_atlas``（下划线），自然语言里写的是「Project Atlas」
+    ⇒ 拿裸 id 去匹配永远匹配不上。
+
+    后果很具体：实测（education 的 ``atlas_ckpt_05``）``department_admin``
+    问「Project Atlas 的日程回顾」⇒ 提到集合为空 ⇒ 该 admin 的可见 scope
+    集里没有 ``project_atlas`` ⇒ 写在那条容器里的 18 条事实**全部**被受众
+    令牌挡掉（``filtered_out=18``、``item_count=0``）⇒ 期望 answer，实际
+    no_memory。
+
+    基准的口径是 ``_infer_mentions`` 的 ``_resource_patterns``（用
+    ``_resource_aliases``）⇒「Project Atlas」「Atlas」都算提到。
+    """
+    episode = {
+        "episode_id": "ep-edu",
+        "domain": "education",
+        "entities": {
+            "principals": [
+                {
+                    "principal_id": "deptadmin_june_park",
+                    "role": "department_admin",
+                    "display_name": "June Park",
+                },
+                {
+                    "principal_id": "student_lina_chen",
+                    "role": "student",
+                    "display_name": "Lina Chen",
+                },
+            ],
+            "relationships": [
+                {
+                    "type": "project_member",
+                    "principal_id": "student_lina_chen",
+                    "project_id": "project_atlas",
+                },
+            ],
+        },
+    }
+    rules = EpisodeRules(episode)
+
+    mentioned = rules.scopes_in(
+        "For a clean calendar recap, what are the current Project Atlas dates?"
+    )
+    assert "project_atlas" in mentioned
+
+    scopes = rules.allowed_scopes(
+        requester_id="deptadmin_june_park",
+        requester_role="department_admin",
+        query_text="For a clean calendar recap, what are the current Project Atlas dates?",
+    )
+    assert "project_atlas" in scopes
+
+
 def test_clinician_content_without_patient_name_belongs_to_the_patient() -> None:
     """医生说的**没点名病人**的话归病人（基准 ``_patients_by_principal``）。
 

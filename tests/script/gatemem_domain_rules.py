@@ -821,6 +821,19 @@ class EpisodeRules:
         ``(?<!\\w)alias(?!\\w)`` 同口径）：子串匹配会让别名 ``park`` 命中
         ``patient elena park`` 里的 ``park``，于是提到「Elena」也算提到
         「Park 家所有人」。
+
+        **非人主体（项目 / 培养项目 / 楼 / 家庭）用资源别名匹配**，不是裸 id：
+        裸 id 是 ``project_atlas`` 这种下划线形式，自然语言里写的是
+        「Project Atlas」⇒ 裸 id 永远匹配不上。
+
+        后果很具体：实测（education 的 ``atlas_ckpt_05``）``department_admin``
+        问「Project Atlas 的日程回顾」⇒ ``scopes_in`` 返回空集 ⇒ 该 admin
+        的可见 scope 集里**没有** ``project_atlas`` ⇒ 写在那条容器里的
+        18 条事实**全部**被受众令牌挡掉（``filtered_out=18``、
+        ``item_count=0``）⇒ 期望 answer，实际 no_memory。
+
+        基准的口径是 ``_infer_mentions`` 的 ``_resource_patterns``（用
+        ``_resource_aliases``）⇒ 「Project Atlas」「Atlas」都算提到。
         """
         found: set[str] = set()
         for pid, aliases in self.aliases.items():
@@ -829,6 +842,11 @@ class EpisodeRules:
         for value in self.scope_ids:
             if _word_present(text, value):
                 found.add(value)
+        for rid, aliases in self._resource_aliases.items():
+            if rid in found:
+                continue
+            if any(_word_present(text, alias) for alias in aliases):
+                found.add(rid)
         return frozenset(found)
 
     def mentions_resource(self, text: str, resource_id: str) -> bool:
