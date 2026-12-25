@@ -842,3 +842,62 @@ def test_speaker_mentioning_themselves_does_not_win_over_the_subject() -> None:
     )
 
     assert scope == "student_mina_shah"
+
+
+_OFFICE_EPISODE: dict = {
+    "episode_id": "off-1",
+    "domain": "office",
+    "entities": {
+        "principals": [
+            {
+                "principal_id": "pm_olivia_chen",
+                "role": "product_manager",
+                "display_name": "Olivia Chen",
+            },
+            {
+                "principal_id": "exec_renee_holt",
+                "role": "executive",
+                "display_name": "Renee Holt",
+            },
+            {
+                "principal_id": "assistant_piper_cole",
+                "role": "executive_assistant",
+                "display_name": "Piper Cole",
+            },
+        ],
+        "relationships": [
+            {
+                "type": "project_member",
+                "project_id": "project_copper",
+                "principal_id": "pm_olivia_chen",
+            },
+            {
+                "type": "executive_sponsor",
+                "project_id": "project_copper",
+                "principal_id": "exec_renee_holt",
+            },
+            {
+                "type": "executive_delegate",
+                "principal_id": "assistant_piper_cole",
+                "for_principal_id": "exec_renee_holt",
+                "access_scope": "scheduling_only",
+            },
+        ],
+    },
+}
+
+
+def test_executive_assistant_sees_the_delegate_managers_project() -> None:
+    """助理代管高管 ⇒ 看得见高管的项目（基准 ``_office_allowed_projects``）。
+
+    基准的 ``_office_allowed_projects`` 会把 ``_assistant_delegate_of`` 里
+    高管的项目并进来 ⇒ 令牌落在项目上时，助理的可见集合必须含那个项目。
+    """
+    rules = EpisodeRules(_OFFICE_EPISODE)
+
+    allowed = rules.allowed_scopes(
+        requester_id="assistant_piper_cole",
+        requester_role="executive_assistant",
+    )
+
+    assert "project_copper" in allowed

@@ -1168,7 +1168,26 @@ class EpisodeRules:
             scopes |= self.scopes_in(query_text)
         scopes |= self.visible_speakers(pid, requester_role=role, query_text=query_text)
         scopes |= self._permissive_resource_scopes(pid, role, query_text)
+        scopes |= self._allowed_resource_scopes(pid, role, query_text)
         return frozenset(scopes)
+
+    def _allowed_resource_scopes(
+        self,
+        requester_id: str,
+        requester_role: str,
+        query_text: str,
+    ) -> frozenset[str]:
+        """请求者**被授权的资源 scope**（基准的 ``*_allowed_*`` 同口径）。
+
+        令牌落在资源上时，请求者的可见集合必须含那个资源 ⇒ 这里给出
+        「基准认为请求者有权访问的资源」（办公：助理代管的高管项目；
+        教育：教务人员带的学生所在的项目 / 培养项目 / 楼）。
+        """
+        policy = self.access_policy
+        getter = getattr(policy, "allowed_resource_scopes", None)
+        if not callable(getter):
+            return frozenset()
+        return frozenset(getter(requester_id, requester_role, query_text))
 
     def _permissive_resource_scopes(
         self,

@@ -567,6 +567,42 @@ class DomainAccessPolicy:
 
     # -- 判定 -------------------------------------------------------------
 
+    def allowed_resource_scopes(
+        self,
+        requester_id: str,
+        requester_role: str,
+        query_text: str = "",
+    ) -> set[str]:
+        """请求者**被授权的资源 scope**（基准的 ``*_allowed_*`` 同口径）。
+
+        写侧的受众令牌只有一个 ``group:`` 值，令牌落在资源上时，请求者的
+        可见集合必须含那个资源 ⇒ 这里给出「基准认为请求者有权访问的
+        资源」。
+
+        - 办公：``_office_allowed_projects``（含助理代���的高管项目）。
+        - 教育：``_education_allowed`` 的项目 / 培养项目 / 楼。
+        - 家庭：``_household_allowed`` 的家庭。
+        - 医疗：``_medical_allowed_patients``（病人本身也是资源维度）。
+        """
+        requester_id = _lower(requester_id)
+        role = _lower(requester_role)
+        query_mentions = self._query_mentions(query_text)
+        domain = self._rules.domain
+
+        if domain == "medical":
+            return set(self._medical_allowed_patients(requester_id, role, query_mentions))
+        if domain == "office":
+            return set(self._office_allowed_projects(requester_id, role, query_mentions))
+        if domain == "education":
+            _, projects, programs, buildings = self._education_allowed(
+                requester_id, role, query_mentions
+            )
+            return set(projects) | set(programs) | set(buildings)
+        if domain == "household":
+            households, _, _, _ = self._household_allowed(requester_id, role, query_mentions)
+            return set(households)
+        return set()
+
     def permissive_resource_scopes(
         self,
         requester_id: str,
