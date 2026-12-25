@@ -104,14 +104,14 @@ stdio 依赖进程边界，HTTP 依赖已收口的部署边界。未绑定请求
   顶不掉旧值 —— 新旧两条都会留在库里、一起进上下文。企业事实请自建 namespace
   + 带抽取指令的 profile（见 [API.md](API.md) 的 Memory type policies）。
 
-## 接 外部服务 怎么选
+## 接入方怎么选
 
-外部服务 是 TypeScript 服务，两条路都通：
+接入方有两种方式，两条路都通：
 
 | 方式 | 适用 | 说明 |
 | --- | --- | --- |
-| HTTP 客户端 | 外部服务 后端调用 | `POST /v2/memory/events` / `/v2/memory/recall`；外部服务 的 `tenantId` 映射成 namespace，`userId` 映射成 `user_id` |
-| MCP 客户端 | 外部服务 已有 MCP client 能力（`service/src/mcp-server/client.ts`） | 把 Thinkback 当成远程 MCP server，工具直接暴露给 外部服务 的 agent |
+| HTTP 客户端 | 后端服务直接调用 | `POST /v2/memory/events` / `/v2/memory/recall`；调用方的 `tenantId` 映射成 namespace，`userId` 映射成 `user_id` |
+| MCP 客户端 | 已有 MCP client 能力的接入方 | 把 Thinkback 当成远程 MCP server，工具直接暴露给接入方的 agent |
 
 两条路共用同一份 namespace 配置：**建议一企业一部署**，并用 `MEMORY_ALLOWED_NAMESPACES`
 把它钉死（不是安全边界，是部署口径 —— 名单内的 namespace 里 `user_id` 仍由调用方自报）。

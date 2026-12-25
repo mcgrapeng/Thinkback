@@ -19,7 +19,7 @@ Date: 2026-12-14. 目的：验证「Hindsight 在引擎层比 mem0 强」这个�
 | **中文保留率** | **1.000** | **0.898** | **mem0** |
 | 总耗时 | **28.3s** | 267.1s | mem0（快 9.4 倍） |
 
-语料：`tests/eval/semiconductor_cases.json` 的 37 条 recall case，50 个期望词。同一批 LLM（<chat-model>）与 embedding（<embedding-model>, 1024 维）。
+语料：`tests/eval/semiconductor_cases.json` 的 37 条 recall case，50 个期望词。同一批 LLM 与 embedding（1024 维）。
 
 ## 2. 三个失分点，逐个查清
 

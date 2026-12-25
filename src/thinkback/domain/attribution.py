@@ -9,9 +9,9 @@ memory_supported_by_source`），且**只在白名单命中时生效** —— �
 ``commitment`` / ``equipment_context``），工具返回的外部数据会进抽取输入。
 企业场景里这些数字（良率、产能、成本）被记成「用户的事实」是真实风险。
 
-与 外部服务 ``attribution.ts`` 的差异
-----------------------------------
-外部服务 挡的是「助手建议被记成用户事实」。Thinkback 的 ``assistant`` 已被
+与既有实现的差异
+----------------
+既有实现挡的是「助手建议被记成用户事实」。Thinkback 的 ``assistant`` 已被
 ``allowed_roles`` 挡在抽取输入之外（``service.py`` 注释：助手的一次幻觉会被
 当成事实来源，长期自我强化），所以这里要挡的是**模型编造**；assistant 侧仍
 保留判定作为 defense-in-depth（指令拼接变化时这层要立得住）。

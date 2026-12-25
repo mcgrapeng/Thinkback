@@ -810,7 +810,7 @@ def test_mentioned_student_wins_over_the_speaker_container() -> None:
 def test_speaker_mentioning_themselves_does_not_win_over_the_subject() -> None:
     """句子里写自己的名字时，事实讲的仍然是**另一个人**。
 
-    实测（education ``education_fixture``）：「Lucas Bennett recorded a
+    实测（education 基准 episode）：「Lucas Bennett recorded a
     public-program note …」→ 我们的 scope 归到说话人自己 ⇒ 学生够不着。
     """
     rules = EpisodeRules(

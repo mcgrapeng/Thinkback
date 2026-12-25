@@ -58,7 +58,7 @@ $EDITOR .env              # 填 MEMORY_LLM_KEY / 端点地址等
 - key / password 类变量的值**必须为空**或占位符；
 - 不能出现**私网地址**（`10.` / `192.168.` / `172.16-31.` / `169.254.`）。
 
-注意「模型名」不是凭据 —— `MEMORY_LLM_MODEL=<chat-model>` 这类写在清单里
+注意「模型名」不是凭据 —— `MEMORY_LLM_MODEL=your-model-name` 这类写在清单里
 没问题；key 才是。
 
 ### 3.3 清单里的名字必须被服务认领

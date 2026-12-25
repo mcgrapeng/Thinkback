@@ -94,14 +94,14 @@
 **Step 1.6: 验证 build**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 期望:`TypeScript: No errors found`
 
 **Step 1.7: Commit**
 
 ```bash
-cd . && git add web/src/index.css && git commit -m "style: 升级 token 至 Editorial Premium 暖色基底(背景/边框/阴影)"
+git add web/src/index.css && git commit -m "style: 升级 token 至 Editorial Premium 暖色基底(背景/边框/阴影)"
 ```
 
 ---
@@ -230,14 +230,14 @@ body {
 **Step 2.5: 验证 build**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 期望:`TypeScript: No errors found`
 
 **Step 2.6: Commit**
 
 ```bash
-cd . && git add web/src/index.css && git commit -m "style: 新增 editorial typography / layout / 动效 utility classes"
+git add web/src/index.css && git commit -m "style: 新增 editorial typography / layout / 动效 utility classes"
 ```
 
 ---
@@ -342,14 +342,14 @@ export {
 **Step 3.2: 验证 tsc**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 期望:`TypeScript: No errors found`
 
 **Step 3.3: Commit**
 
 ```bash
-cd . && git add web/src/components/ui/card.tsx && git commit -m "feat(card): 加 elevated variant (rounded-3xl + 暖色边 + shadow-md)"
+git add web/src/components/ui/card.tsx && git commit -m "feat(card): 加 elevated variant (rounded-3xl + 暖色边 + shadow-md)"
 ```
 
 ---
@@ -400,14 +400,14 @@ const buttonVariants = cva(
 **Step 4.2: 验证 tsc**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 期望:`TypeScript: No errors found`
 
 **Step 4.3: Commit**
 
 ```bash
-cd . && git add web/src/components/ui/button.tsx && git commit -m "feat(button): rounded-xl + hover 上浮 + active 缩放"
+git add web/src/components/ui/button.tsx && git commit -m "feat(button): rounded-xl + hover 上浮 + active 缩放"
 ```
 
 ---
@@ -431,8 +431,8 @@ className={cn(
 **Step 5.2: 验证 tsc + Commit**
 
 ```bash
-cd ./web && npx tsc --noEmit
-cd . && git add web/src/components/ui/input.tsx && git commit -m "feat(input): rounded-xl + 暖色 focus shadow"
+cd web && npx tsc --noEmit
+git add web/src/components/ui/input.tsx && git commit -m "feat(input): rounded-xl + 暖色 focus shadow"
 ```
 
 ---
@@ -468,8 +468,8 @@ className={cn(
 **Step 6.2: 验证 tsc + Commit**
 
 ```bash
-cd ./web && npx tsc --noEmit
-cd . && git add web/src/components/ui/sheet.tsx && git commit -m "feat(sheet): 默认宽 480px + 圆角左侧 24px"
+cd web && npx tsc --noEmit
+git add web/src/components/ui/sheet.tsx && git commit -m "feat(sheet): 默认宽 480px + 圆角左侧 24px"
 ```
 
 ---
@@ -506,14 +506,14 @@ className={cn(
 **Step 7.4: 验证 tsc**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 期望:`TypeScript: No errors found`
 
 **Step 7.5: Commit**
 
 ```bash
-cd . && git add web/src/components/ui/tabs.tsx web/src/components/ui/table.tsx web/src/components/page-header.tsx && git commit -m "feat(components): tabs/table/page-header editorial 升级"
+git add web/src/components/ui/tabs.tsx web/src/components/ui/table.tsx web/src/components/page-header.tsx && git commit -m "feat(components): tabs/table/page-header editorial 升级"
 ```
 
 ---
@@ -527,7 +527,7 @@ curl -s -o /dev/null -w '%{http_code}' http://localhost:7002/
 ```
 若非 200,启新 server:
 ```bash
-cd ./web && VITE_USE_MOCK=1 FRONTEND_PORT=7002 nohup npm run dev > /tmp/thinkback-dev.log 2>&1 &
+cd web && VITE_USE_MOCK=1 FRONTEND_PORT=7002 nohup npm run dev > /tmp/thinkback-dev.log 2>&1 &
 sleep 4 && curl -s -o /dev/null -w '%{http_code}' http://localhost:7002/
 ```
 
@@ -697,7 +697,7 @@ chrome-devtools_take_screenshot(pageId, filePath=.shots/ds_config.jpeg)
 **Step 9.10: 验证 tsc + 截图**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 
 然后用 chrome-devtools 拍 overview 截图存为 `.shots/ep2_overview.jpeg`,对比 Phase 1 的 `ds_overview.jpeg`。
@@ -712,7 +712,7 @@ cd ./web && npx tsc --noEmit
 **Step 9.11: Commit**
 
 ```bash
-cd . && git add web/src/pages/overview.tsx && git commit -m "feat(overview): editorial premium 重做 - hero KPI + system pulse + needs attention 列表"
+git add web/src/pages/overview.tsx && git commit -m "feat(overview): editorial premium 重做 - hero KPI + system pulse + needs attention 列表"
 ```
 
 ---
@@ -854,13 +854,13 @@ import { CommandPalette } from "@/components/command-palette";
 **Step 10.3: 验证 tsc**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 
 **Step 10.4: Commit**
 
 ```bash
-cd . && git add web/src/components/command-palette.tsx web/src/components/layout.tsx && git commit -m "feat: ⌘K 全局命令面板(自管理 state + 静态搜索 + 页面跳转)"
+git add web/src/components/command-palette.tsx web/src/components/layout.tsx && git commit -m "feat: ⌘K 全局命令面板(自管理 state + 静态搜索 + 页面跳转)"
 ```
 
 ---
@@ -1004,7 +1004,7 @@ cd . && git add web/src/components/command-palette.tsx web/src/components/layout
 **Step 11.6: 验证 tsc + 截图**
 
 ```bash
-cd ./web && npx tsc --noEmit
+cd web && npx tsc --noEmit
 ```
 
 拍 memories 截图存为 `.shots/ep3_memories.jpeg`。
@@ -1012,7 +1012,7 @@ cd ./web && npx tsc --noEmit
 **Step 11.7: Commit**
 
 ```bash
-cd . && git add web/src/pages/memories.tsx && git commit -m "feat(memories): editorial premium 重做 - hero + chip 筛选 + card 列表 + 分页"
+git add web/src/pages/memories.tsx && git commit -m "feat(memories): editorial premium 重做 - hero + chip 筛选 + card 列表 + 分页"
 ```
 
 ---
@@ -1022,8 +1022,8 @@ cd . && git add web/src/pages/memories.tsx && git commit -m "feat(memories): edi
 **Step 12.1: 跑 tsc + build**
 
 ```bash
-cd ./web && npx tsc --noEmit
-cd ./web && npm run build
+cd web && npx tsc --noEmit
+cd web && npm run build
 ```
 期望:
 - tsc: `TypeScript: No errors found`
@@ -1051,7 +1051,7 @@ chrome-devtools 拍:
 **Step 12.4: 写总结 commit(如需要)+ 关闭 dev server**
 
 ```bash
-cd . && git log --oneline -10
+git log --oneline -10
 ```
 
 如无问题,关闭 dev server:

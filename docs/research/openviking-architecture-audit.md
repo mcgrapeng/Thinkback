@@ -1,4 +1,3 @@
-Now writing the report.]<]minimax[>[<invoke name="bash">]<]minimax[>[<command>cat > ./docs/research/openviking-architecture-audit.md << 'MDEOF'
 # OpenViking 架构与治理能力审计
 
 > 审计对象：`volcengine/OpenViking`（GitHub，**43675 stars**，AGPL-3.0 + Apache-2.0 分目录，Python，2401 个 `.py`）
@@ -962,4 +961,3 @@ yufeng201|151  MaojiaSheng|133  ehz0ah|112  yeshion23333|110  baojun-zhang|108
 | AGPL-3.0 的法律适用（具体司法辖区、具体条款解释） | **未核** | 本文对 AGPL §13/§10 的引用基于许可证原文与通行理解，**不是法律意见**。实际采用前应咨询法务 |
 | `openviking_gateway/`（31 个文件）的治理语义 | **未核** | 只读了 `app.py:471-476 delete_data` 一处；gateway 是独立进程网关，其 TTL/保留/幂等语义未深入 |
 | `crates/ragfs/`（Rust 内核）的 git 快照存储物理布局 | **未核** | 只读了 Python 侧 `_snapshot.py` 的接口与 `docs/en/api/11-snapshot.md:5` 的文档声明，未读 Rust 侧实现 |
-]<]minimax[>[</content>]<]minimax[>[</invoke>

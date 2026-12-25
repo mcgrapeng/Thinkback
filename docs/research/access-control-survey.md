@@ -219,8 +219,8 @@
   - `/tmp/gatemem/docs/index.html` — 确认数据源 `assets/leaderboard.json`、168 rows、6 backbone、4 domain
   - `/tmp/gatemem/bench/agents/rag_policy.py` — 「上下文裁剪」这一类最完整的 baseline 实现
   - `/tmp/gatemem/bench/data/household/checkpoints.jsonl` — F 的攻击类型实例（`confirm_yes_no`/`split_reconstruction`/`update_delete_conflict`）
-  - `./docs/research/2026-11-01-memory-oss-landscape.md` — mem0 / graphiti / letta / cognee 的 filter 级隔离、删除/墓碑、TTL、版本/历史（一手源码审计汇总）
-  - `./docs/research/hindsight-engine-audit.md` — Hindsight 的 `bank_id` filter 级隔离、`DefaultTenantExtension` 无鉴权、`resolve_tag_scope` 默认关、`llm_requests` 残留
+  - `docs/research/2026-11-01-memory-oss-landscape.md` — mem0 / graphiti / letta / cognee 的 filter 级隔离、删除/墓碑、TTL、版本/历史（一手源码审计汇总）
+  - `docs/research/hindsight-engine-audit.md` — Hindsight 的 `bank_id` filter 级隔离、`DefaultTenantExtension` 无鉴权、`resolve_tag_scope` 默认关、`llm_requests` 残留
   - `.../docs/research/memos-fork-audit.md` — MemOS 删除失败静默（`tree.py:410`）
   - `.../docs/research/engine-port-redesign.md` / `adr/0016` / `domain/engine.py` — `EraseReceipt` / 能力声明 / 档位由服务层判定
   - `.../src/thinkback/api/trusted_user.py`、`.env.example`、`docs/API.md` — `TRUSTED_USER_HEADER` 默认空、三面同一语义、namespace 不是安全边界

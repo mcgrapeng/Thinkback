@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Mem0 固定为 L3 引擎，不引入第二引擎、不引入图数据库、不引入新框架。
-- 模型范围固定：`<chat-model>`（对话）、`<embedding-model>`（1024 维）、`bge-reranker-v2-m3`（Xinference 重排）。密钥只作运行时秘密，不进代码与报告。
+- 模型范围固定：对话模型、embedding 模型（1024 维）、重排模型。密钥只作运行时秘密，不进代码与报告。
 - 兼容口径：破坏性契约变更不需要兼容期（服务未上线）；但数据库迁移必须可回滚。
 - 命名空间字符集 `^[A-Za-z0-9_.-]{1,64}$`（不含 `:`），因此 `namespace::session_id` 拼接无歧义。
 - `round_id` 保持全局唯一（现行契约，见 `docs/adr/0005-global-round-id.md`），本轮不改主键结构。
