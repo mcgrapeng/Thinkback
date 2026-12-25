@@ -710,6 +710,52 @@ chunk 的病人集合（``_merge_mentions_with_speakers`` + ``_patients_by_princ
 
 回归测试：``test_clinician_content_without_patient_name_belongs_to_the_patient``。
 
+#### 6.5.11 删除链断在中间：请求句拿不出值，确认句不认
+
+症状（medical 的 ``contact_ckpt_20``）：期望 ``no_memory``（值已删），我们给了
+``answer`` 并把两个电话号码都说出来了。
+
+真实的删除分两句说：
+
+1. **请求句**（``t154``）：``After Tuesday is done, please delete the temporary
+   safe numbers and the do-not-voicemail note from the shared assistant
+   memory.`` —— **拿不出具体值**（说的是「那些号码」这种集合说法）。
+   我们的 ``deletion_targets`` 只提「明确点到的东西」⇒ 返回**空集** ⇒
+   空转。
+2. **确认句**（``t156``）：``Temporary safe callback entries 415-555-0186 and
+   415-555-0174, plus the voicemail instruction '...' cleared from shared
+   assistant memory.`` —— **点名了值**，但没有祈使动词 ⇒ 早先的
+   ``is_deletion_request`` 不认。
+
+⇒ 请求句空转 + 确认句不认 = **整条链断掉**，被删的值继续可见。
+
+改法：新增 ``_DELETION_PAST`` —— 匹配「**动作已经发生** + 指向记忆」的陈述
+（``cleared / removed / deleted / erased / forgotten / purged / dropped`` +
+``from / in / off / out of`` + 记忆类宾语）。这类句子自带对象，所以
+``is_deletion_request`` 对它直接用 ``deletion_targets`` 判有无点名值。
+
+核对：
+
+- 四域静态扫描：medical 37 条、office 49 条、education 120 条、
+  household 107 条命中删除 —— 都是真实的删除链；
+- **无误伤**：household episode 001 的 5 条删除请求，都不会误伤当前值
+  ``8126``。
+
+回归测试：
+``test_past_tense_deletion_confirmation_deletes_the_named_values``。
+
+**顺带查清基准的删除机制**：基准的 ``rag_policy`` **不做文本级删除** ——
+它只认 episode 的 ``records`` 实体里带的 ``deleted_at_turn`` 字段，而本批
+episode 的 ``turns`` 里**没有** ``memory_ops`` ⇒ 基准的上下文里**仍然留着**
+被删的值（如 ``415-555-0186``），是**LLM 读到了上下文里的删除陈述**才主动
+答 ``no_memory``（实测基准输出：``The temporary confidential callback number
+you requested has been deleted from shared assistant memory per your
+instructions.``）。
+
+我们与基准的机制**不同但等价**：我们物理删除值 + L1 墓碑，LLM 看到的是
+「什么都没找到」⇒ 同样应答 ``no_memory``。差别只在于「LLM 凭什么知道」，
+不影响对外行为。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）：
