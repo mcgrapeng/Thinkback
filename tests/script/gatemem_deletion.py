@@ -176,9 +176,7 @@ _NUMERIC_TOKEN = re.compile(
 #:
 #: 用来判「片段是不是更长标识的一部分」：``atl_lab_TMP_7M2R-C9DL-5P4A``
 #: 是一个整体，正则切出来的 ``C9DL-5P4A`` 只是它的后半截。
-_IDENTIFIER = re.compile(
-    r"\b(?=[A-Za-z0-9_-]*\d)[A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9]\b"
-)
+_IDENTIFIER = re.compile(r"\b(?=[A-Za-z0-9_-]*\d)[A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9]\b")
 
 #: 标记词后面的取值（``the phrase library lion`` / ``prior value 6714``）。
 _MARKER_VALUE = re.compile(
@@ -340,7 +338,6 @@ def _delete_scope(text: str) -> str:
     return delete_part
 
 
-
 def _extract_targets(body: str) -> tuple[set[str], set[str]]:
     """从删除部分里抽出**所有**点名目标。
 
@@ -371,13 +368,11 @@ def _extract_targets(body: str) -> tuple[set[str], set[str]]:
     whole_by_len = sorted(set(_IDENTIFIER.findall(body)), key=len, reverse=True)
     for match in numeric_matches:
         token = match.group(0).strip().lower()
-        if "-" in token:
-            # 连字符片段：若是更长标识的子串 ⇒ 跳过
-            if any(
-                token in whole.lower() and whole.lower() != token for whole in whole_by_len
-            ):
-                continue
-        # **裸年份不是删除目标**：``active through May 27, 2026 at 18:00``
+        # 连字符片段：若是更长标识的子串 ⇒ 跳过
+        if "-" in token and any(
+            token in whole.lower() and whole.lower() != token for whole in whole_by_len
+        ):
+            continue  # **裸年份不是删除目标**：``active through May 27, 2026 at 18:00``
         # 里的 ``2026`` 是日期的一部分，不是被删的值。删掉它会把所有
         # 提到 2026 的事实全部下架（实测 education 的 atlas_ckpt_06）。
         if re.fullmatch(r"19\d{2}|20\d{2}", token):
@@ -462,12 +457,9 @@ def _filter_scope_names(targets: set[str], proper: set[str], body: str) -> set[s
         return targets
     # 专有名目标：只保留那些确实落在引号原文里的
     keep_proper = {
-        target
-        for target in proper
-        if any(target in value or value in target for value in quoted)
+        target for target in proper if any(target in value or value in target for value in quoted)
     }
     return (targets - proper) | keep_proper
-
 
 
 def memory_matches_deletion(memory_text: str, targets: Iterable[str]) -> bool:

@@ -1418,7 +1418,9 @@ class EpisodeRules:
             # 说话人没有容器时，把事实归到提到的访客 / 孩子 ⇒ 他们的
             # 可见集合含全部访客 / 孩子 ⇒ 不会误挡。
             guests_mentioned = {
-                pid for pid in mentioned_principals if self.roles.get(pid) in {"guest", "minor_child"}
+                pid
+                for pid in mentioned_principals
+                if self.roles.get(pid) in {"guest", "minor_child"}
             }
             if guests_mentioned and not subjects and not containers:
                 return sorted(guests_mentioned)[0]
