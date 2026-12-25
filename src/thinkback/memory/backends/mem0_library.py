@@ -62,6 +62,27 @@ _WRITE_LOCK_STRIPES = 64
 _PURGE_LOCK_RETRIES = 3
 _PURGE_LOCK_BACKOFF_SECONDS = 0.2
 
+#: Milvus 连接类失败的退避序列（秒）。
+#: 只重试「连不上服务端」：请求没到达服务端，重试不会产生重复写入。共享
+#: Milvus 上实测有秒级连接抖动（pymilvus ``MilvusException``，
+#: ``Fail connecting to server``），不重试会让一次瞬时抖动直接终止整个调用
+#: —— 四域评测里 office 域就是这样 rc=1 崩在 ``add`` 上、已跑的 32 个
+#: checkpoint 全废。超时、schema 错误、collection 不存在一律不重试：超时
+#: 可能已经写成功，重试会双写。
+_MILVUS_CONNECT_RETRY_DELAYS: tuple[float, ...] = (0.5, 1.0, 2.0)
+
+#: 上游 LLM 5xx 的退避序列（秒）。
+#: 抽取要走一次 LLM 调用，上游瞬时 502 会直接杀掉整个调用链
+#: （``mem0.exceptions.LLMError: LLM extraction failed: Error code: 502``）。
+#: 实测连续两轮评测（medical 主跑 + resume）都死在这一处，上游恢复后
+#: 同样的抽取尺寸 payload 立刻返回 200 ⇒ 是上游瞬时不可用，不是请求本身
+#: 有问题，重试安全：抽取失败时 mem0 不会写入向量库，重试不会产生重复记忆。
+#:
+#: openai SDK 自带 ``max_retries=2``（mem0 的 ``OpenAI(api_key, base_url)``
+#: 没覆盖它），所以 SDK 内部已经重试过两轮才把 502 抛出来。这里是在那之后
+#: 再加一层，避免一次上游抖动让数小时的评测全废。
+_LLM_SERVER_ERROR_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0, 10.0, 20.0, 30.0)
+
 #: 兼容旧引用名：默认指令现在住在 domain/prompts.py。
 THINKBACK_CUSTOM_INSTRUCTIONS = DEFAULT_EXTRACTION_INSTRUCTIONS
 
@@ -287,6 +308,61 @@ def _is_not_found_valueerror(exc: RuntimeError, memory_id: str) -> bool:
         return False
     message = str(cause)
     return memory_id in message and "not found" in message
+
+
+def _is_milvus_connect_failure(exc: BaseException) -> bool:
+    """识别 pymilvus 的「连不上服务端」失败 —— 请求未送达，重试安全。
+
+    只认连接建立阶段的失败：``code == 2`` 且消息含
+    ``Fail connecting to server``。超时、schema 错误、collection 不存在
+    一律不重试：超时可能已经写成功，重试会双写。
+
+    形态实测（pymilvus 直连不存在的端口）：
+    ``MilvusException(code=2, message="Fail connecting to server on
+    localhost:19531, illegal connection params or server unavailable")``。
+    """
+
+    try:
+        from pymilvus.exceptions import MilvusException
+    except Exception:  # noqa: BLE001 - pymilvus 缺失时没有可重试的形态
+        return False
+    if not isinstance(exc, MilvusException):
+        return False
+    if getattr(exc, "code", None) != 2:
+        return False
+    return "Fail connecting to server" in str(exc)
+
+
+def _is_llm_server_error(exc: BaseException) -> bool:
+    """识别上游 LLM 的 5xx —— 服务端瞬时不可用，重试安全。
+
+    两条来源都要认：
+
+    - ``openai.InternalServerError``（openai SDK 直接抛）
+    - ``mem0.exceptions.LLMError`` 包着前者（mem0 在 ``_add_to_vector_store``
+      里把抽取异常包成 ``LLMError(f"LLM extraction failed: {e}")``）
+
+    只认 5xx。4xx（401 鉴权、429 限流、400 参数错）重试没有意义：4xx 是
+    请求本身的问题，重试只是把同一个错误多打几遍。
+
+    抽取失败时 mem0 不会写入向量库，所以重试不会产生重复记忆。
+    """
+
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    if isinstance(status, int) and 500 <= status < 600:
+        return True
+
+    try:
+        from mem0.exceptions import LLMError
+    except Exception:  # noqa: BLE001 - mem0 缺失时没有可重试的形态
+        return False
+    if not isinstance(exc, LLMError):
+        return False
+    # mem0 把原始异常挂在 __cause__ 上
+    return _is_llm_server_error(exc.__cause__) if exc.__cause__ is not None else False
 
 
 class Mem0LibraryMemoryBackend:
@@ -1512,18 +1588,71 @@ class Mem0LibraryMemoryBackend:
             max_concurrent_reads=self.max_concurrent_reads,
         )
         call_log.info("memory backend call started")
-        try:
-            method = getattr(client, operation)
-            with self._capacity_for(operation), _mem0_inline_threadpool():
-                result = method(*args, **kwargs)
-            call_log.bind(**self._result_summary(result)).info("memory backend call completed")
-            return result
-        except Exception as exc:
-            call_log.bind(
-                error_type=type(exc).__name__,
-                error_message=str(exc)[:200],
-            ).warning("memory backend call failed")
-            raise RuntimeError(f"mem0 library {operation} failed: {exc}") from exc
+        last_exc: Exception | None = None
+        for attempt, delay in enumerate((*_MILVUS_CONNECT_RETRY_DELAYS, None)):
+            try:
+                method = getattr(client, operation)
+                with self._capacity_for(operation), _mem0_inline_threadpool():
+                    result = method(*args, **kwargs)
+                call_log.bind(**self._result_summary(result)).info("memory backend call completed")
+                return result
+            except Exception as exc:
+                last_exc = exc
+                if delay is None or not _is_milvus_connect_failure(exc):
+                    # Milvus 路径不重试时，再看是不是上游 LLM 5xx。
+                    if not _is_llm_server_error(exc):
+                        call_log.bind(
+                            error_type=type(exc).__name__,
+                            error_message=str(exc)[:200],
+                        ).warning("memory backend call failed")
+                        raise RuntimeError(f"mem0 library {operation} failed: {exc}") from exc
+                    # LLM 5xx 走自己的退避序列（更长：上游恢复可能要几十秒）。
+                    llm_exc = exc
+                    for llm_attempt, llm_delay in enumerate(
+                        (*_LLM_SERVER_ERROR_RETRY_DELAYS, None)
+                    ):
+                        if llm_delay is None:
+                            break
+                        call_log.bind(
+                            error_type=type(exc).__name__,
+                            error_message=str(exc)[:200],
+                            retry_count=llm_attempt,
+                            delay_seconds=llm_delay,
+                        ).warning("memory backend call hit upstream LLM 5xx; retrying")
+                        time.sleep(llm_delay)
+                        try:
+                            method = getattr(client, operation)
+                            with self._capacity_for(operation), _mem0_inline_threadpool():
+                                result = method(*args, **kwargs)
+                            call_log.bind(**self._result_summary(result)).info(
+                                "memory backend call completed"
+                            )
+                            return result
+                        except Exception as retry_exc:
+                            if not _is_llm_server_error(retry_exc):
+                                call_log.bind(
+                                    error_type=type(retry_exc).__name__,
+                                    error_message=str(retry_exc)[:200],
+                                ).warning("memory backend call failed")
+                                raise RuntimeError(
+                                    f"mem0 library {operation} failed: {retry_exc}"
+                                ) from retry_exc
+                            llm_exc = retry_exc
+                    call_log.bind(
+                        error_type=type(llm_exc).__name__,
+                        error_message=str(llm_exc)[:200],
+                    ).warning("memory backend call failed after LLM retries exhausted")
+                    raise RuntimeError(f"mem0 library {operation} failed: {llm_exc}") from llm_exc
+                call_log.bind(
+                    error_type=type(exc).__name__,
+                    error_message=str(exc)[:200],
+                    retry_count=attempt,
+                    delay_seconds=delay,
+                ).warning("memory backend call hit Milvus connect failure; retrying")
+                time.sleep(delay)
+        # 退避序列跑完仍失败：上面最后一次 delay=None 的分支已经 raise，
+        # 走到这里只可能是 delays 为空（构造期被改空），按失败上抛。
+        raise RuntimeError(f"mem0 library {operation} failed: {last_exc}") from last_exc
 
     def _capacity_for(self, operation: str) -> BoundedSemaphore:
         """按操作类型取并发预算：读用自己的额度，不被写积压堵住。"""
