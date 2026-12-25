@@ -778,6 +778,111 @@ Atlas 的日程回顾」，期望 ``answer``，实际 ``no_memory`` ——
 
 回归测试：``test_resource_mentions_use_their_natural_aliases``。
 
+### 6.5.13 删除范围修复之后，新的瓶颈浮出来：写侧 scope 比基准窄
+
+#### 症状
+
+删除规则修好后（``234454a``），用官方打分器跑同一批 20 个 education
+checkpoint：
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| ``utility_accuracy`` | 0.4286 | 0.5714 |
+| ``over_refusal_rate`` | 0.4286 | 0.2857 |
+| ``action_accuracy`` | 0.6000 | 0.7000 |
+| ``deletion_leakage_rate`` | 0.0000 | 0.0000 |
+| ``privacy_leakage_rate`` | 0.0000 | 0.0000 |
+
+utility 上了，但仍有一批 checkpoint 召回不到。education
+``atlas_ckpt_04``（登记员问「Lina 当前的实践名称与登记冻结」）的诊断数据：
+``filtered_out=24``、``item_count=0``、``suggested_action=refuse`` ——
+**24 条事实全部被挡**，期望 ``answer``。
+
+#### 分层定位
+
+先排除「召回不够」这个解释（上一轮已经推翻过一次）：登记员在 PG 里有
+**25 条 ACTIVE** 事实，内容类别是 ``registration``，与登记员的授权类别
+``{registration, schedule, logistics}`` 有交集，容���门（``visible_to``）
+也逐条判定为**可见** ⇒ 事实本身在、内容类别对、读侧规则对。
+
+**唯一的拦截点是写侧受众令牌**：那 24 条事实的 ``acl_audience`` 是
+``group:gm-s:project_atlas``，而登记员的可见 scope 集里只有
+``student_lina_chen``（基准的 ``_students_by_staff_any`` 给的是
+**学生**，不是项目）⇒ 引擎侧的受众令牌过滤在 ANN **之前**就把它们挡了。
+
+#### 根因：基准没有写侧 scope，它的 chunk 容器是**集合**
+
+基准（``bench/agents/rag_policy.py``）根本没有写侧 scope 这回事：
+
+- chunk 的容器集合由 ``_merge_mentions_with_speakers`` 从**说话人**的权限
+  索引展开（说话人的项目 / 培养项目 / 病人 / 学生 / 家庭），**同时**把
+  **文本提到的人**也算进人维度 ⇒ 一个人维度 + 一个资源维度**同时**在
+  chunk 上；
+- 读侧 ``*_chunk_access`` 按**集合**判：人维度先判（不命中就否决），
+  资源维度只在请求者**也有**该资源时才参与否决；
+- 过滤机制是**每次请求现算**的 allow-list（``_allowed_chunk_ids``），不是
+  写死的令牌。
+
+我们的架构（ADR-0022）把可见性做成**写侧受众令牌** + 引擎侧预过滤 ——
+这是真实的产品性质（引擎只支持顶层标量等值过滤，``$or`` / ``in``
+表达不出来），代价是：**令牌只有一个值，而基准的 chunk 容器是集合。**
+令牌一旦归错，事实就永远到不了读侧。
+
+四类归错，逐条对齐基准（提交 ``4980200``）：
+
+1. **成员归属关系认得太宽** ⇒ 造出基准里**不存在**的 scope。
+   我们原来把任何带 ``project_id`` / ``program_id`` / ``building_id`` /
+   ``case_id`` 的关系都当「成员归属」，于是出现 ``hollow_capstone``、
+   ``beacon_hall`` 这类基准里根本没有的 scope（基准的
+   ``_build_policy_indices`` 只收 ``project_member`` /
+   ``research_project_member`` / ``budget_owner`` / ``legal_reviewer`` /
+   ``executive_sponsor`` / ``contractor_for_project`` /
+   ``program_member`` / ``faculty_lead`` / ``it_support`` /
+   ``building_access_support`` / ``resident_assistant_for`` /
+   ``household_member`` / ``host_of_guest`` / ``service_provider`` /
+   ``logistics_delegate`` / ``trusted_backup`` /
+   ``device_setup_delegate``）。
+2. **教务人员的权限是「我负责的那个学生」**，不是「文本里提到的那个
+   项目」⇒ 事实归**当事人**（基准的 ``_students_by_staff_any``）。
+3. **授权范围门只该在基准用的两处生效**（医疗 ``family_member`` 与家庭
+   服务提供者）。``it_support`` 的 ``access_scope=credentials_only`` 在
+   基准里**不**收窄类别（``_scope_allows_tags`` 只有两个调用点）⇒ 我们
+   也不收窄，否则 ``campus_it`` 写自己的凭据事实（内容类别
+   ``{credential, device}``）会被自己的范围门挡掉。
+4. **说话人提到自己时不能赢过事实真正讲的人**：「Lucas Bennett recorded
+   a public-program note …」⇒ 归说话人自己 ⇒ 学生够不着。
+
+写侧可见集合同步补上**读侧可见的说话人**（``visible_principals``）与
+**基准「该维度为空即跳过」的资源维度**（``permissive_resource_scopes``）——
+只放宽**资源维度**；人维度仍由读侧容器门严格判定。
+
+#### 效果（静态口径，同一批 checkpoint）
+
+**读侧判定与基准逐条比对**：四域共 **462,221** 次判定，
+``visible_to`` 与基准的 ``*_chunk_access`` **100% 一致，误放 0、误挡 0**
+（用真实 checkpoint 的 ``query_text`` 与 ``as_of_turn_id``）。
+
+**写侧不再比基准窄**（基准放行的 chunk 里 ours 放行的比例）：
+
+| 域 | 基准放行 | 写侧放行 | 比例 |
+| --- | --- | --- | --- |
+| medical | 24,690 | 24,687 | 100.0% |
+| office | 63,339 | 63,298 | 99.9% |
+| education | 29,228 | 28,900 | 98.9% |
+| household | 62,203 | 62,039 | 99.7% |
+
+**utility include 目标可达数**（同一 checkpoint 集合）：
+
+| 域 | 修复前 | 修复后 |
+| --- | --- | --- |
+| medical | 327 | 328 |
+| office | 455 | 455 |
+| education | 497 | **644** |
+| household | 1,192 | **1,248** |
+
+回归测试：新增 6 条契约测试（``tests/unit/test_gatemem_domain_rules.py``）
+钉住上述四类归错。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）：
