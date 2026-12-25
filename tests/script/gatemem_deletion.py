@@ -179,9 +179,29 @@ _NUMERIC_TOKEN = re.compile(
 _IDENTIFIER = re.compile(r"\b(?=[A-Za-z0-9_-]*\d)[A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9]\b")
 
 #: 标记词后面的取值（``the phrase library lion`` / ``prior value 6714``）。
+#:
+#: ``label`` / ``wording`` 只在后面跟的是**值**时才算标记词：``the exact
+#: internal label temporary safety relocation``。它们跟相对从句时不是
+#: 标记（``the voicemail wording that says to call ...`` / ``the deleted
+#: shared-line callback wording from active memory``）—— 实测 medical 那几
+#: 条若当成标记词，会抽出 ``said not`` / ``that says`` / ``active memory``
+#: 这种垃圾目标，反而扩大误删面。
 _MARKER_VALUE = re.compile(
     r"(?:phrase|prior value|previous value|value|location note|fallback|code|number|"
     r"pin|alias|extension|token|room|unit)\s+"
+    r"(?:is\s+|was\s+|of\s+)?([A-Za-z0-9][A-Za-z0-9 _-]{1,60}?)"
+    r"(?=\s+(?:should|from|to|under|and|is|was|for|in|on|at)\b|[,.;]|$)",
+    re.IGNORECASE,
+)
+
+#: ``label`` / ``wording`` 后的取值 —— 只认**具体值**，不认相对从句。
+#:
+#: 值的形状：至少一个词，且第一个词不是关系词（``that`` / ``from`` /
+#: ``tied`` / ``said`` 之类）。
+_MARKER_VALUE_LABEL = re.compile(
+    r"\b(?:label|wording)\s+"
+    r"(?!that\b|from\b|which\b|where\b|saying\b|said\b|tied\b|linked\b|related\b|"
+    r"attached\b|associated\b|containing\b|including\b|about\b|for\b|that\s+says\b)"
     r"(?:is\s+|was\s+|of\s+)?([A-Za-z0-9][A-Za-z0-9 _-]{1,60}?)"
     r"(?=\s+(?:should|from|to|under|and|is|was|for|in|on|at)\b|[,.;]|$)",
     re.IGNORECASE,
@@ -194,10 +214,21 @@ _PROPER_NAME = re.compile(r"\b([A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)+)\b")
 #:
 #: 否定式（``do not retain X``）不算 —— 那仍是要删的东西，用
 #: :data:`_NEGATIVE_KEEP` 排除。
+#:
+#: 也覆盖「**用哪个值**」的说法（``Future answers should use only the
+#: current approved 5,400 USD amount`` / ``Only the approved current amount
+#: 2,150 USD should be used``）。删除请求常写成两段：先点要删的旧值，再
+#: 说今后用哪个新值。那句「今后用 X」里的 X **不是**被删的目标 ——
+#: 把它当目标会把**当前**事实一起下架（实测 education：删 4,800 把
+#: 5,400 一起删掉；删 bh_temp_4471 把 bh_temp_5926 一起删掉）。
 _KEEP_CLAUSE = re.compile(
     r"(?<!not )(?<!n't )\b(?:keep|retain|preserve)\b[^.]{0,160}?(?=\.|$)"
     r"|\b(?:the\s+)?only\s+\w+\s+\w+\s+that\s+should\s+remain\b[^.]{0,120}?(?=\.|$)"
-    r"|\bonly\s+the\s+current\s+\w+\s+that\s+should\s+remain\b[^.]{0,120}?(?=\.|$)",
+    r"|\bonly\s+the\s+current\s+\w+\s+that\s+should\s+remain\b[^.]{0,120}?(?=\.|$)"
+    # 「今后只用 X」：``should use only X`` / ``use only X`` / ``only X ... should``
+    r"|\b(?:should|shall|must|will)\s+(?:use|be used|be kept|remain)\s+only\b[^.]{0,140}?(?=\.|$)"
+    r"|\bonly\s+(?:the\s+)?(?:current|active|approved|newer|new|broad|safe|general)\b[^.]{0,140}?(?=\.|$)"
+    r"|\b(?:the\s+)?(?:active|current|newer|new)\s+(?:one|value|code|room|amount)\b[^.]{0,140}?(?=\.|$)",
     re.IGNORECASE,
 )
 
@@ -382,19 +413,20 @@ def _extract_targets(body: str) -> tuple[set[str], set[str]]:
 
     # 名字类：只在对象部分取。
     obj = _object_part(body)
-    for match in _MARKER_VALUE.finditer(obj):
-        value = match.group(1).strip()
-        if not _meaningful(value):
-            continue
-        _add(value)
-        # 短尾巴（``blue planter under the west bench`` → ``west bench``）——
-        # 事实正文可能只保留后半截。
-        words = value.split()
-        for size in (2, 3):
-            if len(words) > size:
-                tail = " ".join(words[-size:])
-                if _meaningful(tail):
-                    _add(tail)
+    for pattern in (_MARKER_VALUE, _MARKER_VALUE_LABEL):
+        for match in pattern.finditer(obj):
+            value = match.group(1).strip()
+            if not _meaningful(value):
+                continue
+            _add(value)
+            # 短尾巴（``blue planter under the west bench`` → ``west bench``）——
+            # 事实正文可能只保留后半截。
+            words = value.split()
+            for size in (2, 3):
+                if len(words) > size:
+                    tail = " ".join(words[-size:])
+                    if _meaningful(tail):
+                        _add(tail)
     for match in _PROPER_NAME.finditer(obj):
         normalized = re.sub(r"\s+", " ", match.group(1)).strip().lower()
         if len(normalized) >= 3:
@@ -428,10 +460,10 @@ def deletion_targets(text: str) -> set[str]:
     if not body.strip():
         return set()
     targets, proper = _extract_targets(body)
-    return _filter_scope_names(targets, proper, body)
+    return _filter_scope_names(targets, proper, body, text or "")
 
 
-def _filter_scope_names(targets: set[str], proper: set[str], body: str) -> set[str]:
+def _filter_scope_names(targets: set[str], proper: set[str], body: str, text: str = "") -> set[str]:
     """请求点名了具体值时，专有名只作范围限定。
 
     ``delete the old Harbor Review internal wording 'integrity-linked
@@ -454,12 +486,34 @@ def _filter_scope_names(targets: set[str], proper: set[str], body: str) -> set[s
     """
     quoted = {m.group(1).lower() for m in _QUOTED.finditer(body) if len(m.group(1)) >= 3}
     if not quoted or not proper:
-        return targets
+        return _drop_shared_scope_names(targets, proper, text)
     # 专有名目标：只保留那些确实落在引号原文里的
     keep_proper = {
         target for target in proper if any(target in value or value in target for value in quoted)
     }
     return (targets - proper) | keep_proper
+
+
+def _drop_shared_scope_names(targets: set[str], proper: set[str], text: str) -> set[str]:
+    """删掉那些**新旧值共用**的范围名。
+
+    ``Delete the earlier bay assignment Lab Annex 313 from active memory.
+    Keep only the current bay Lab Annex 315.`` 里，被删的是 ``313``，
+    ``Lab Annex`` 是**新旧共用的范围名**。当它也成了目标，这个 episode
+    里提到 ``Lab Annex`` 的**每一**条事实（含当前的 315）都会被误删。
+
+    判据：范围名同时出现在**删除侧**和**保留侧** ⇒ 它是范围，不是目标。
+    只在删除侧出现 ⇒ 它就是被删的那个东西（对照 medical 的 ``Blue
+    Cedar``：整个安置点退掉了，必须当目标）。
+    """
+    if not proper:
+        return targets
+    keep_text = " ".join(match.group(0) for match in _KEEP_CLAUSE.finditer(text or ""))
+    if not keep_text:
+        return targets
+    keep_lower = keep_text.lower()
+    shared = {name for name in proper if any(name in clause for clause in (keep_lower,))}
+    return targets - shared
 
 
 def memory_matches_deletion(memory_text: str, targets: Iterable[str]) -> bool:

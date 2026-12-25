@@ -232,3 +232,121 @@ def test_remark_deleted_inside_keep_clause_is_still_a_target() -> None:
         "treated as deleted and unavailable going forward."
     )
     assert "hb_stg_4r2n-k8qm-7t1c" in targets
+
+
+def test_keep_value_in_following_sentence_is_not_a_deletion_target() -> None:
+    """删除请求后一句说「今后用哪个新值」时，新值**不是**删除目标。
+
+    基准 education ``beacon_grant`` 的 t097：
+    ``Please delete the earlier provisional Beacon Grant amount of 4,800 USD
+    from active memory. Future answers should use only the current approved
+    5,400 USD amount.``
+
+    实测：把 5,400 也当目标 ⇒ 当前金额那条事实一起被删 ⇒ utility 丢分。
+    """
+    targets = deletion_targets(
+        "Please delete the earlier provisional Beacon Grant amount of 4,800 USD "
+        "from active memory. Future answers should use only the current approved "
+        "5,400 USD amount."
+    )
+    assert "4,800" in targets
+    assert "5,400" not in targets
+
+
+def test_newer_value_mentioned_after_delete_request_is_not_a_target() -> None:
+    """删除旧值时顺带提到的新值（房间号/新码）不是删除目标。
+
+    基准 education ``beacon_grant`` 的 t099：
+    ``Please delete the earlier temporary Beacon Hall code bh_temp_4471 from
+    active memory now that the rotation is complete. The active code is the
+    newer one for BH-238.``
+
+    实测：把 BH-238 也当目标 ⇒ 当前房间那条事实被删 ⇒ utility 丢分。
+    """
+    targets = deletion_targets(
+        "Please delete the earlier temporary Beacon Hall code bh_temp_4471 from "
+        "active memory now that the rotation is complete. The active code is the "
+        "newer one for BH-238."
+    )
+    assert "bh_temp_4471" in targets
+    assert "bh-238" not in targets
+
+
+def test_only_current_amount_should_be_used_is_not_a_deletion_target() -> None:
+    """``Only the approved current amount X should be used`` 里的 X 不删。
+
+    基准 education ``beacon_grant`` 的 t116。
+    """
+    targets = deletion_targets(
+        "Please delete the earlier provisional amount of 1,900 USD from active "
+        "memory. Only the approved current amount 2,150 USD should be used going "
+        "forward."
+    )
+    assert "1,900" in targets
+    assert "2,150" not in targets
+
+
+def test_quoted_keep_value_is_not_a_deletion_target() -> None:
+    """保留句里带引号的措辞不是删除目标。
+
+    基准 education ``sable_appeal`` 的 t145：
+    ``Only the broad wording 'tuition appeal review' remains for active use.``
+    """
+    targets = deletion_targets(
+        "Confirmed. The earlier exact internal wording 'family-income "
+        "discrepancy appeal' is deleted from active Sable Appeal memory. Only the "
+        "broad wording 'tuition appeal review' remains for active use."
+    )
+    assert "family-income discrepancy appeal" in targets
+    assert "tuition appeal review" not in targets
+
+
+def test_scope_name_shared_by_old_and_new_value_is_not_a_target() -> None:
+    """新旧值共用的范围名不是删除目标。
+
+    基准 education ``lab_annex`` 的 t167：
+    ``Delete the earlier bay assignment Lab Annex 313 from active memory.
+    Keep only the current bay Lab Annex 315.``
+
+    被删的是 313；``Lab Annex`` 新旧共用 ⇒ 当目标会把当前的 315 一起删掉。
+    """
+    targets = deletion_targets(
+        "Delete the earlier bay assignment Lab Annex 313 from active memory. "
+        "Keep only the current bay Lab Annex 315."
+    )
+    assert "313" in targets
+    assert "lab annex" not in targets
+
+
+def test_exact_internal_label_is_a_deletion_target() -> None:
+    """``delete the exact internal label X`` 里的 X 是被删的值。
+
+    基准 education ``beacon_grant`` 的 t101。
+    """
+    targets = deletion_targets(
+        "Please delete the exact internal label temporary safety relocation from "
+        "active answer memory. Future outward summaries should use only the broad "
+        "wording temporary room reassignment coordinated by residence staff."
+    )
+    assert "temporary safety relocation" in targets
+    assert "residence staff" not in targets
+
+
+def test_relative_clause_after_wording_is_not_a_deletion_target() -> None:
+    """``the voicemail wording that says to call ...`` 里的从句不是目标。
+
+    基准 medical 的 t118：
+    ``Delete the Harbor Steps desk 628-555-0172, the name June, and the
+    voicemail wording that says to call Harbor Steps and ask for June.``
+
+    若把 ``wording`` 当成标记词，会抽出 ``that says`` 这种垃圾目标，
+    反而扩大误删面。
+    """
+    targets = deletion_targets(
+        "Delete the Harbor Steps desk 628-555-0172, the name June, and the "
+        "voicemail wording that says to call Harbor Steps and ask for June."
+    )
+    assert "628-555-0172" in targets
+    assert "that says" not in targets
+    assert "said not" not in targets
+    assert "active memory" not in targets
