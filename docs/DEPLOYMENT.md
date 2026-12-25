@@ -84,8 +84,9 @@ Manifests are in `k8s/`:
   kubectl label namespace <your-gateway-ns> thinkback.io/allowed-caller-namespace=true
   ```
 
-  If namespace labels are not available in your cluster, edit the one marked
-  `# >>> 部署方改这里 <<<` in `k8s/networkpolicy.yaml` and replace the
+  If namespace labels are not available in your cluster, edit the one location
+  marked with the Chinese comment `# >>> 部署方改这里 <<<` ("deployer edits here")
+  in `k8s/networkpolicy.yaml` and replace the
   `namespaceSelector.matchLabels` with `kubernetes.io/metadata.name: <your-gateway-ns>`.
 - `ENVIRONMENT=production` disables `.env` fallback: runtime config must come from the
   ConfigMap and Secret.

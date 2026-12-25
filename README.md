@@ -5,7 +5,7 @@
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
   <a href="https://github.com/mcgrapeng/thinkback/issues"><img src="https://img.shields.io/badge/Issues-0C1222?style=for-the-badge&color=162032" alt="Issues"></a>
-  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/简体中文-0C1222?style=for-the-badge&color=162032" alt="简体中文"></a>
+  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/Chinese-0C1222?style=for-the-badge&color=162032" alt="Chinese"></a>
 </p>
 
 <p>
@@ -17,7 +17,7 @@
   <a href="https://github.com/mcgrapeng/thinkback/stargazers"><img src="https://img.shields.io/github/stars/mcgrapeng/thinkback?style=social" alt="GitHub stars"></a>
 </p>
 
-**English** · [简体中文](README.zh-CN.md)
+**English** · [Chinese](README.zh-CN.md)
 
 **Memory governance you can actually verify.** Three explicit layers, access control that
 filters before retrieval (opt-in: `MEMORY_ADMISSION_ENABLED=false` by default), an erase that
@@ -172,7 +172,7 @@ withheld, without their content.)
 | **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". `vector_store`, `engine_history` and `local_index` are really re-queried; `backups` is always reported `not_scannable` because snapshots are out of the service's hands. The proof is still service-attested. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
 | **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` would require an engine without scoped erase, which the startup capability check rejects. |
 | **A pluggable engine port with declared capabilities** (ADR-0016) | The engine is a port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Missing a capability downgrades honestly and visibly: with no `RETRIEVE_FILTERS_BEFORE_TOPK`, admission cannot narrow the query and has to trim after retrieval; with no `POINT_LOOKUP`, write verification is skipped rather than crashing |
-| **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console surfaces which layer degraded. |
+| **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console reads the same `/health/detail` and L3 queue status the service exposes. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
 
 <table>
@@ -181,7 +181,7 @@ withheld, without their content.)
 
 **Idempotent by construction**
 
-`journal_id` and `request_id` fingerprints make every write safe to replay. Send the same round twice, get the same result.
+The `event_id` (which becomes the round id) is the idempotency anchor, and an `Idempotency-Key` header replays the same response body for 24 hours. Send the same event twice, get the same result.
 
 </td>
 <td width="50%" valign="top">
@@ -197,7 +197,7 @@ Pydantic models are the single source of truth. Pick either protocol; `mypy --st
 
 **An admin console you can use**
 
-React 19 console: inspect every memory, replay every task, revoke or supersede on demand, with a ⌘K command palette and full keyboard navigation.
+React 19 console: inspect every memory, follow every task, delete, update or rebuild on demand, with a ⌘K command palette and full keyboard navigation.
 
 </td>
 <td width="50%" valign="top">
@@ -736,6 +736,6 @@ The long-term memory engine is based on [Mem0](https://github.com/mem0ai/mem0). 
 
 <br>
 
-[Issues](https://github.com/mcgrapeng/thinkback/issues) · [Releases](https://github.com/mcgrapeng/thinkback/releases) · [简体中文](README.zh-CN.md)
+[Issues](https://github.com/mcgrapeng/thinkback/issues) · [Releases](https://github.com/mcgrapeng/thinkback/releases) · [Chinese](README.zh-CN.md)
 
 </div>

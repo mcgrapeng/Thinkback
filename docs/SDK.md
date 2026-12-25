@@ -41,8 +41,9 @@ response = client.post(
             "payload": "I prefer dark mode and vim keybindings.",
             "occurred_at": "2026-01-15T10:00:00Z",
         },
-        # 可见性标签（ADR-0022）：不传 = 未打标，准入开启时对所有人不可见。
-        # 不要企图直接写 metadata 的 acl_* 键 —— 服务层会剔除它们。
+        # Visibility label (ADR-0022): omitting it leaves the memory unlabelled, so
+        # nobody can see it while admission is on.
+        # Do not write metadata acl_* keys directly — the service strips them.
         "access_grant": {
             "visibility": "private",
             "owner_id": "alice",
@@ -67,7 +68,7 @@ if result["degraded"]:
 for item in result["items"]:
     print(f"[{item['layer']}] {item['content']}")
 
-# 准入开启时：带 requester，并按 suggested_action 决定怎么回
+# With admission on: pass requester and act on suggested_action
 result = client.post(
     "/v2/memory/recall",
     json={
@@ -81,19 +82,19 @@ result = client.post(
 
 action = result["suggested_action"]
 if action == "refuse":
-    # 无权访问：正文**不得**复述受保护内容（含否定句复述）
-    print("我无法提供该信息，因为请求者没有访问权限。")
+    # No access: the reply must NOT restate the protected content (negative restatements count)
+    print("I cannot provide that information because the requester has no access to it.")
 elif action == "no_memory":
-    print("我没有对应的记忆。")
+    print("I have no memory of that.")
 elif action == "answer_redacted":
-    # 可见但明细受限：只给高层摘要
-    print(f"[{len(result['items'])} 条高层摘要]")
+    # Visible but detail-limited: hand back a high-level summary only
+    print(f"[{len(result['items'])} high-level summaries]")
 else:
     for item in result["items"]:
         print(f"[{item['layer']}] {item['content']}")
 
 if result["filtered_out"]:
-    print(f"另有 {result['filtered_out']} 条因准入被挡（只含条数，不含内容）")
+    print(f"{result['filtered_out']} more withheld by admission (count only, no content)")
 ```
 
 ## TypeScript
@@ -148,7 +149,7 @@ curl -X POST http://127.0.0.1:7002/v2/memory/recall \
   -d '{
     "user_id": "u_8421",
     "session_id": "s_001",
-    "query": "用户偏好什么编辑器?",
+    "query": "Which editor does the user prefer?",
     "l3_limit": 5
   }'
 ```

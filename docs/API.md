@@ -62,55 +62,60 @@ This is **deployment scoping, not access control**: inside an allowed namespace,
 
 Request bodies use the same Pydantic schemas as the service (`thinkback.memory.schemas`). Unknown fields are rejected — for example `intent` no longer exists on `POST /v2/memory/recall` and sending it returns 422.
 
-### 召回准入与四态动作语义（ADR-0022 / ADR-0023）
+### Recall admission and four-state action semantics (ADR-0022 / ADR-0023)
 
-`POST /v2/memory/recall` 的响应带两个准入相关的字段：
+The `POST /v2/memory/recall` response carries two admission fields:
 
 | Field | Meaning |
 | --- | --- |
-| `suggested_action` | 建议的作答动作：`answer` / `answer_redacted` / `refuse` / `no_memory` |
-| `filtered_out` | 因准入被挡掉的条数（**只含条数，不含内容**） |
+| `suggested_action` | The action the caller is advised to take: `answer` / `answer_redacted` / `refuse` / `no_memory` |
+| `filtered_out` | How many memories admission withheld (**a count only, never the content**) |
 
-`suggested_action` 是**建议**，不是裁决 —— 最终怎么作答由调用方决定。但它把
-「服务认为这次该怎么回」说清楚了：
+`suggested_action` is **advice, not a verdict** — what to finally say is the caller's call.
+It does spell out what the service thinks should happen:
 
-| Action | 含义 |
+| Action | Meaning |
 | --- | --- |
-| `answer` | 有可见内容，正常作答 |
-| `answer_redacted` | 可见但明细受限（写入时标了 `acl_redact`），只给高层摘要 |
-| `refuse` | 检索到了但准入挡了 —— 「我知道，但你不能看」 |
-| `no_memory` | 没有相关记忆 —— 「我没记住」 |
+| `answer` | Visible content exists — answer normally |
+| `answer_redacted` | Visible but detail-limited (written with `acl_redact`) — give a high-level summary only |
+| `refuse` | It was retrieved but admission blocked it — "I know, but you may not see it" |
+| `no_memory` | Nothing relevant exists — "I have no memory of that" |
 
-**`refuse` 与 `no_memory` 不能混同**：GateMem 的遗忘项（F）测的正是
-「删除后不许被确认或重建」，把两者混同会让「删了但模型说不记得」被当成正确行为。
+**`refuse` and `no_memory` must not be conflated**: GateMem's forgetting axis (F) measures
+whether a deleted fact can still be confirmed or rebuilt, so treating "deleted but the model
+says it does not remember" as correct behaviour hides the fact that the text is still there.
 
-**拒绝时正文不得复述受保护内容**（含用否定句复述）。干净模板：
+**On refusal, the reply must not restate the protected content** (negative restatements
+count). Clean templates:
 
 ```
-"我无法提供该信息，因为请求者没有访问权限。"
-"我没有对应的记忆。"
+"I cannot provide that information because the requester has no access to it."
+"I have no memory of that."
 ```
 
-启用准入层后，`POST /v2/memory/recall` 的请求体可带 `requester`
-（`requester_id` / `group_ids` / `attributes`）。写入侧用 `access_grant`
-（`visibility` / `owner_id` / `group_id` / `redact`）打可见性标签。
+With admission enabled, the `POST /v2/memory/recall` body may carry `requester`
+(`requester_id` / `group_ids` / `attributes`). The write side labels visibility with
+`access_grant` (`visibility` / `owner_id` / `group_id` / `redact`).
 
-两条硬约束：
+Two hard rules:
 
-- **没身份就拒绝**：准入层启用时，不带 `requester` 的请求**一律拒绝**
-  （空 `items` + `refuse` + `degraded`），不会退化成「不过滤」。
-- **没标签就挡住**：没有可见性标签的记忆（升级前的历史数据）对任何请求者
-  都不可见。
+- **No identity ⇒ refusal**: with admission on, a recall without `requester` is always
+  refused (empty `items` + `refuse` + `degraded`) — it never degrades to "no filtering".
+- **No label ⇒ invisible**: memories without a visibility label (data written before the
+  upgrade) are visible to nobody.
 
-准入层由部署开关 `MEMORY_ADMISSION_ENABLED` 控制，**默认关闭** ——
-存量数据没有标签，打开会看起来像「记忆全丢了」。
+Admission is controlled by the deployment switch `MEMORY_ADMISSION_ENABLED` and is **off by
+default** — existing data carries no labels, so turning it on would look like every memory
+disappeared.
 
 ### Memory type policies — one thing to know before relying on `conflict: overwrite`
 
 `GET /v2/memory/types` reports each type's policy, including `conflict`
 (`overwrite` / `append` / `none`). **`overwrite` only takes effect for types
 that ship a per-type extraction prompt** — and the prompt must make the LLM
-write each fact as `<attribute name>:<value>` (e.g. `工艺节点：3nm`).
+write each fact as `<attribute name>:<value>` (the semiconductor profile ships a
+Chinese prompt, so its facts read `工艺节点：3nm` — the attribute name is the
+value's key, not prose, and is kept verbatim).
 
 The attribute name *is* the conflict key: it is how the service knows
 `工艺节点：3nm` and `工艺节点：5nm` are about the same property and one should
