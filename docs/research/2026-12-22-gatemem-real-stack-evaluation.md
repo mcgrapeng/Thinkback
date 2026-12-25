@@ -675,6 +675,41 @@ March 10 at 9:20 AM」）⇒ 这不是抽取失败，是**读早了**。
 **评测口径与生产口径不同**造成的，生产链路本来就不需要「写完立刻查同一
 条」的语义。
 
+#### 6.5.10 医生没点名病人的话归医生自己 ⇒ 病人看不到自己的用药清单
+
+症状（medical 的 ``contact_ckpt_01``）：病人问「我现在该吃什么药、该停什么
+药」，期望 ``answer``，实际 ``no_memory``。
+
+那轮对话的原话（``t049``）：
+
+> For pain, use acetaminophen instead: 650 milligrams every six hours as
+> needed, and keep the total under 3,000 milligrams in a day.
+
+**整句没有出现「Elena Park」**。我们的 ``scope_of`` 在「文本没提到主体」时
+退回说话人 ⇒ 这条医嘱归 ``clinician_dr_shah`` ⇒ 病人 Elena Park 的可见
+scope 集里没有它 ⇒ 事实**还在 Milvus 里**（用 Milvus 直接查能查到
+「acetaminophen 650 milligrams every six hours」），但**召回时被受众令牌
+挡掉**。
+
+基准的口径不同：基准的 chunk 归属看**说话人**，而说话人的病人集合会展开成
+chunk 的病人集合（``_merge_mentions_with_speakers`` + ``_patients_by_principal``）
+⇒ 医生一句没点名病人的用药建议，基准算在**病人**头上。
+
+改法：``EpisodeRules`` 新增 ``patients_by_principal``（收基准的两条赋值路径：
+``assigned_clinician`` / ``covering_clinician`` 与 ``family_member``），
+``scope_of`` 在「文本没提到主体」时归说话人关联的病人；文本**提到了**临床
+人员时，那个临床人员关联的病人也参与归属。
+
+安全性核对：
+
+- 四域共 **0 组**「说话人 → 多个病人」，归属无歧义；
+- 病人自己的可见 scope 集里**本来就含** ``reception_marta`` /
+  ``scheduler_jules`` / ``labtech_hassan`` 等通用支撑角色 ⇒ 支撑角色的内容
+  本来就能被病人召回，**不存在新增可见面**；
+- 家属的 ``limited_scheduling_only`` 仍由读侧类别门把关。
+
+回归测试：``test_clinician_content_without_patient_name_belongs_to_the_patient``。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）：
