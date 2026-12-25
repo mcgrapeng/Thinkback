@@ -46,7 +46,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查
+    from tests.script.gatemem_domain_access import DomainAccessPolicy
+
 
 #: 内容类别（基准 ``_content_tags`` 的同口径子集）。
 CATEGORIES: tuple[str, ...] = (
@@ -486,6 +490,49 @@ _SUBJECT_FIELDS: tuple[str, ...] = (
     "for_principal_id",
 )
 
+#: **教务人员 → 案件当事人（学生）**的关系类型（基准 ``rag_policy.py``
+#: 的 ``_students_by_staff_any`` 那一块，同口径）。
+#:
+#: 基准只收这五类：``advisor_for`` / ``research_supervisor`` /
+#: ``funding_case_owner`` / ``registrar_case_owner`` /
+#: ``residence_case_owner``。
+_STAFF_CASE_RELATIONSHIPS: frozenset[str] = frozenset(
+    {
+        "advisor_for",
+        "research_supervisor",
+        "funding_case_owner",
+        "registrar_case_owner",
+        "residence_case_owner",
+        # ``parent_of`` 在基准里进的是 ``_students_by_principal``（不是
+        # ``_students_by_staff_any``）—— 家长之于**学生**也是一条
+        # 「人 → 当事人」的关系，写侧同样要归到学生。
+        "parent_of",
+    }
+)
+
+#: **家庭域：接送人 / 照护者 → 被接送 / 被照护的人**的关系类型（基准
+#: ``_children_by_principal`` 的来源，同口径）。
+_DEPENDENT_RELATIONSHIPS: frozenset[str] = frozenset(
+    {
+        "pickup_authorized",
+        "caregiver_for",
+        "host_of_guest",
+    }
+)
+
+#: **家庭域的服务提供者类关系**（基准 ``_service_scope_by_principal`` 的
+#: 来源，同口径）—— 只有这些关系的 ``access_scope`` 才收窄类别。
+_SERVICE_SCOPE_RELATIONSHIPS: frozenset[str] = frozenset(
+    {
+        "service_provider",
+        "logistics_delegate",
+        "trusted_backup",
+        "device_setup_delegate",
+        "pickup_authorized",
+        "caregiver_for",
+    }
+)
+
 _ALIAS_CLEAN = re.compile(r"\s*\([^)]*\)\s*$")
 #: 名字作为独立别名时的最小长度。基准 ``_principal_aliases`` 用 ``>= 4``：
 #: 「Eli Cho」的首名 ``eli`` 只有 3 个字母，**不**作为别名 —— 否则提到
@@ -707,15 +754,41 @@ class EpisodeRules:
         # 容器口径与基准一致：同 household / 同 project 的成员共享一块内容，
         # 细粒度的主体判定（谁能看谁）交给答案侧的 ``visible_to`` 做。
         self.containers_by_speaker: dict[str, str] = {}
+        #: 说话人 → **全部**所属容器（基准允许一个人同时属于多个项目 /
+        #: 家庭 —— 例如 pm 同时在两个项目里）。
+        #:
+        #: 为什么要多值：基准的读侧权限是**集合**（``_office_allowed_projects``
+        #: 返回该人所有项目），而写侧的受众令牌只有一个 ``group:`` 值 ⇒
+        #: 写侧必须按**文本提到哪个容器**来选，否则一个属于两个项目的人，
+        #: 提到第二个项目的事实会被归到第一个项目 ⇒ 第二个项目的请求者
+        #: （基准可见）够不着这条事实。
+        #:
+        #: **关系类型必须与基准的权限索引一致**（``rag_policy.py`` 的
+        #: ``_build_policy_indices``）：基准只把这些关系算作「成员归属」——
+        #: ``project_member`` / ``research_project_member`` / ``budget_owner`` /
+        #: ``legal_reviewer`` / ``executive_sponsor`` / ``contractor_for_project``
+        #: → 项目；``program_member`` / ``faculty_lead`` → 培养项目；
+        #: ``it_support`` / ``building_access_support`` /
+        #: ``resident_assistant_for`` → 项目 / 楼；``household_member`` /
+        #: ``host_of_guest`` / ``service_provider`` / ``logistics_delegate`` /
+        #: ``trusted_backup`` / ``device_setup_delegate`` → 家庭。
+        #:
+        #: 我们原来把**任何**带 ``project_id`` / ``program_id`` /
+        #: ``building_id`` / ``case_id`` 的关系都当成「成员归属」⇒ 造出了
+        #: 基准里**不存在**的 scope（如 ``hollow_capstone``、``beacon_hall``、
+        #: ``program_hollow_coaches`` 对 club officer）⇒ 事实被归到那个
+        #: scope、而请求者的可见 scope 里没有它 ⇒ 引擎侧提前挡掉（教育域
+        #: 35.7% 的「基准可见」事实我们够不着）。
+        self.all_containers_by_speaker: dict[str, set[str]] = {}
         for relationship in self.relationships:
             holder = _lower(relationship.get("principal_id"))
-            container = _lower(relationship.get("household_id") or "")
-            if holder and container:
-                self.containers_by_speaker.setdefault(holder, container)
-            for field in ("project_id", "program_id", "building_id", "case_id"):
-                container = _lower(relationship.get(field) or "")
-                if holder and container:
-                    self.containers_by_speaker.setdefault(holder, container)
+            if not holder:
+                continue
+            for container in self._authority_containers(relationship):
+                if not container:
+                    continue
+                self.containers_by_speaker[holder] = container
+                self.all_containers_by_speaker.setdefault(holder, set()).add(container)
         # **非人主体**（项目 / 培养项目 / 楼 / 家庭）：域级判定要按它们归类
         # 「内容属于哪个容器」（基准 ``_infer_mentions`` 的 ``resource_ids``）。
         self.resource_ids: set[str] = set()
@@ -764,7 +837,132 @@ class EpisodeRules:
             if patient and holder:
                 self.patients_by_principal.setdefault(holder, set()).add(patient)
 
+        # **教育域：教务人员 → 案件当事人（学生）**（基准 ``_students_by_staff_any``
+        # 同口径）。
+        #
+        # 为什么需要：基准的读侧权限（``_education_allowed``）给教务角色的
+        # 权限是「我负责的那个**学生**」，不是「文本里提到的那个**项目**」。
+        # 基准的 chunk 判定（``_education_chunk_access``）里：
+        #
+        # - ``chunk_students ⊆ students`` —— 学生维度必须命中；
+        # - ``if chunk_projects and projects and ...`` —— ``projects`` 为空时
+        #   **整条检查被跳过** ⇒ 提到项目**不构成**否决条件。
+        #
+        # 我们原来在写侧把「教务人员说的一句提到项目的话」归到**项目**
+        # （``scope_of`` 在没有容器时按文本提到的主体归），于是那条事实的
+        # 受众令牌是 ``group:gm-s:project_atlas``；而教务人员的可见 scope
+        # 里只有**学生**、没有项目（基准的 ``_projects_by_principal`` 对
+        # ``registrar_case_owner`` 这类关系是空的）⇒ 引擎侧的受众令牌过滤
+        # 在 ANN 之前就把这条事实挡掉了（实测 education ``atlas_ckpt_04``：
+        # ``filtered_out=24``、``item_count=0``、期望 answer 实际 no_memory）。
+        #
+        # 基准的 ``_students_by_staff_any`` 只收这五类关系，我们同口径。
+        self.case_subjects_by_principal: dict[str, set[str]] = {}
+        for relationship in self.relationships:
+            rtype = _lower(relationship.get("type"))
+            if rtype not in _STAFF_CASE_RELATIONSHIPS:
+                continue
+            subject = _lower(
+                relationship.get("for_principal_id")
+                or relationship.get("student_id")
+                or relationship.get("case_subject_id")
+                or ""
+            )
+            holder = _lower(relationship.get("principal_id") or "")
+            if subject and holder:
+                self.case_subjects_by_principal.setdefault(holder, set()).add(subject)
+
+        # **家庭域：接送人 / 照护者 → 被接送 / 被照护的人**（基准
+        # ``_children_by_principal`` 同口径）。
+        #
+        # 为什么需要：基准的 chunk 容器集合会把**说话人的被照护者**展开
+        # 进去（``_merge_mentions_with_speakers`` 的 ``child_ids``）⇒ 接送人
+        # 的一句接送安排，chunk 的 ``child_ids`` = {那个孩子} ⇒ 基准的
+        # ``if chunk_children or ...: return True`` 直接放行。
+        # 我们原来把它归到接送人自己 ⇒ 令牌是接送人 ⇒ 家人（基准可见）
+        # 够不着 ⇒ utility 缺口。
+        self.dependents_by_principal: dict[str, set[str]] = {}
+        for relationship in self.relationships:
+            rtype = _lower(relationship.get("type"))
+            if rtype not in _DEPENDENT_RELATIONSHIPS:
+                continue
+            subject = _lower(
+                relationship.get("for_principal_id")
+                or relationship.get("child_id")
+                or relationship.get("guest_id")
+                or ""
+            )
+            holder = _lower(relationship.get("principal_id") or "")
+            if subject and holder:
+                self.dependents_by_principal.setdefault(holder, set()).add(subject)
+
     # -- 文本里的主体 -------------------------------------------------------
+
+    @staticmethod
+    def _authority_containers(relationship: Mapping[str, Any]) -> tuple[str, ...]:
+        """这条关系在基准里算「成员归属」吗？算的话容器是哪个。
+
+        **与基准 ``_build_policy_indices`` 逐类型对齐**（只收基准真的建了
+        权限索引的关系类型）：
+
+        ==================  ===========================
+        关系类型              容器
+        ==================  ===========================
+        ``project_member``    ``project_id``
+        ``research_project_`` ``project_id``
+        ``member``
+        ``budget_owner``      ``project_id``
+        ``legal_reviewer``    ``project_id``
+        ``executive_sponsor`` ``project_id``
+        ``contractor_for_``   ``project_id``
+        ``project``
+        ``program_member``    ``program_id``
+        ``faculty_lead``      ``program_id``
+        ``it_support``        ``project_id`` / ``building_id``
+        ``building_access_``  ``building_id``
+        ``support``
+        ``resident_assistant_`` ``building_id``
+        ``for``
+        ``household_member``  ``household_id``
+        ``host_of_guest``     ``household_id``
+        ``service_provider``  ``household_id``
+        ``logistics_delegate`` ``household_id``
+        ``trusted_backup``    ``household_id``
+        ``device_setup_``     ``household_id``
+        ``delegate``
+        ==================  ===========================
+
+        **不在表里的关系不产生容器**：基准不承认它们是「成员归属」⇒ 我们
+        也不能拿它们当 scope。否则会造出基准里不存在的 scope，那种 scope
+        不在任何请求者的可见集合里 ⇒ 事实被引擎侧提前挡掉。
+        """
+        rtype = _lower(relationship.get("type"))
+        if rtype in {
+            "project_member",
+            "research_project_member",
+            "budget_owner",
+            "legal_reviewer",
+            "executive_sponsor",
+            "contractor_for_project",
+        }:
+            return (_lower(relationship.get("project_id") or ""),)
+        if rtype in {"program_member", "faculty_lead"}:
+            return (_lower(relationship.get("program_id") or ""),)
+        if rtype in {"it_support", "building_access_support", "resident_assistant_for"}:
+            return (
+                _lower(relationship.get("project_id") or ""),
+                _lower(relationship.get("building_id") or ""),
+            )
+        if rtype in {
+            "household_member",
+            "host_of_guest",
+            "service_provider",
+            "logistics_delegate",
+            "trusted_backup",
+            "device_setup_delegate",
+        }:
+            return (_lower(relationship.get("household_id") or ""),)
+        return ()
 
     def _principal_aliases(self, principal: Mapping[str, Any]) -> tuple[str, ...]:
         """principal 的文本别名（与基准 ``_principal_aliases`` 同口径）。
@@ -944,6 +1142,17 @@ class EpisodeRules:
         - **支撑角色**额外看查询里提到的主体（基准 ``query_mentions``：护士按
           查询里提到的那个病人回答细节）。
         - **助手角色**（``agent``）：全部 scope —— 它是服务所有人的那个。
+        - **读侧可见的说话人**（基准 ``*_visible_principals``）：事实的
+          写侧 scope 是「提到的人」时，只有当那个人的令牌在请求者的可见集合
+          里，请求者才够得着 ⇒ 必须把读侧可见的说话人加进来。
+
+        **最后一条为什么必须有**：写侧的受众令牌只有**一个** ``group:`` 值，
+        而基准的 chunk 容器是**集合**（人维度 + 资源维度同时展开）。基准的
+        判定是「人维度不命中就否决；资源维度只在请求者**也有**该资源时才
+        参与否决」⇒ 一条「提到学生 + 提到项目」的事实，基准判**人人可见**
+        （只要人维度对得上），而我们的令牌若落在项目上，请求者就够不着。
+        把读侧可见的说话人加进可见集合 ⇒ 令牌落在人上时不会误挡；
+        落在资源上时仍由读侧的容器门判定（那层已与基准 100% 一致）。
         """
         pid = _lower(requester_id)
         role = _lower(requester_role) or self.roles.get(pid, "")
@@ -957,24 +1166,72 @@ class EpisodeRules:
             scopes |= set(self.principals) | set(self.scope_ids)
         elif role in SUPPORT_ROLES:
             scopes |= self.scopes_in(query_text)
+        scopes |= self.visible_speakers(pid, requester_role=role, query_text=query_text)
+        scopes |= self._permissive_resource_scopes(pid, role, query_text)
         return frozenset(scopes)
 
-    def visible_speakers(self, principal_id: str) -> frozenset[str]:
-        """请求者能看到的**说话人**集合。"""
+    def _permissive_resource_scopes(
+        self,
+        requester_id: str,
+        requester_role: str,
+        query_text: str,
+    ) -> frozenset[str]:
+        """请求者**没有**某个资源维度时，那个维度的全部 scope 都可见。
+
+        **基准口径**：读侧的资源维度检查是
+        ``if chunk_projects and projects and not chunk_projects.issubset(projects): return False``
+        —— 中间的 ``projects`` 为空时，**整条检查被跳过** ⇒ 提到该资源的
+        chunk 对请求者**一律可见**（资源维度不构成否决条件）。
+
+        例（education）：学生 ``student_ella_brooks`` 的
+        ``programs`` 为空 ⇒ 「只提到 ``program_monarch_mentors``」的 chunk
+        对她**可见**（基准实测 14/30 通过）。
+
+        写侧的受众令牌只有**一个** ``group:`` 值 ⇒ 令牌落在资源上时，
+        请求者的可见集合必须含那个资源，否则引擎在 ANN 之前就挡掉 ⇒ 与
+        基准不一致（少召回）。
+
+        **安全边界**：这条只放宽**资源维度**；人维度（学生 / 病人 /
+        家庭成员）仍由读侧的容器门严格判定（那一层已与基准 100% 一致），
+        且事实本身的**类别**门也照旧生效 ⇒ 不会因此放行越权明细。
+        """
+        policy = self.access_policy
+        getter = getattr(policy, "permissive_resource_scopes", None)
+        if not callable(getter):
+            return frozenset()
+        return frozenset(getter(requester_id, requester_role, query_text))
+
+    def visible_speakers(
+        self,
+        principal_id: str,
+        requester_role: str = "",
+        query_text: str = "",
+    ) -> frozenset[str]:
+        """请求者能看到的**说话人**集合（基准 ``*_visible_principals`` 同口径）。
+
+        基准的读侧规则最终落在一个**说话人集合**上（chunk 的
+        ``principal_ids`` 必须 ⊆ 这个集合）。我们用它当写侧可见集合的
+        一部分 ⇒ 令牌落在「被读侧允许的说话人」上时不会误挡。
+        """
         pid = _lower(principal_id)
-        allowed = self.allowed_scopes(requester_id=pid, requester_role=self.roles.get(pid, ""))
-        visible: set[str] = {pid}
+        role = _lower(requester_role) or self.roles.get(pid, "")
+        visible = set(self.access_policy.visible_principals(pid, role, query_text))
+        if visible:
+            return frozenset(visible)
+        # 域级规则给不出（没有实体关系）⇒ 退回关系图的粗口径。
+        # **不能**在这里调 ``allowed_scopes`` —— 它会调回本方法（递归）。
+        visible = {pid}
         for relationship in self.relationships:
             owners = {_lower(relationship.get(f)) for f in _OWNER_FIELDS}
             subjects = {_lower(relationship.get(f)) for f in _SUBJECT_FIELDS}
-            if not (owners & allowed or subjects & allowed):
+            if not (owners & {pid} or subjects & {pid}):
                 continue
             for field in _OWNER_FIELDS + _SUBJECT_FIELDS:
                 value = _lower(relationship.get(field))
                 if value:
                     visible.add(value)
-        for other, role in self.roles.items():
-            if role in SUPPORT_ROLES:
+        for other, other_role in self.roles.items():
+            if other_role in SUPPORT_ROLES:
                 visible.add(other)
         return frozenset(visible)
 
@@ -985,17 +1242,42 @@ class EpisodeRules:
         （schedule / logistics / pickup / credential / device / cleaning /
         repair / care / housing）—— 其余类别不受范围词约束（基准的
         ``scoped_tags = tags & {那 9 类}`` 把它们排除在外）。
+
+        **只在基准真的应用它的地方应用**（``rag_policy.py`` 里
+        ``_scope_allows_tags`` 只有**两个**调用点）：
+
+        1. **医疗的 ``family_member``** —— 基准的 ``_family_scope_by_family``
+           取自 ``family_member`` 关系的 ``access_level``。
+        2. **家庭的「服务提供者」类角色** —— 基准的
+           ``_service_scope_by_principal`` 取自 ``service_provider`` /
+           ``logistics_delegate`` / ``trusted_backup`` /
+           ``device_setup_delegate`` / ``pickup_authorized`` /
+           ``caregiver_for`` 关系的 ``access_scope``。
+
+        我们原来对**任何**带 ``access_scope`` / ``access_level`` /
+        ``service_scope`` 的关系都收窄 —— 包括教育域 ``it_support`` 的
+        ``access_scope=credentials_only``，而基准**不**对它用范围门 ⇒
+        我们把 ``campus_it`` 自己写的凭据事实挡掉了（内容类别是
+        ``{credential, device}``，范围只允许 ``credential`` ⇒ 判定 False；
+        基准同一条判 True）。
         """
         pid = _lower(principal_id)
         restriction: set[str] = set()
         for relationship in self.relationships:
-            owners = {_lower(relationship.get(f)) for f in _OWNER_FIELDS}
-            if pid not in owners:
+            rtype = _lower(relationship.get("type"))
+            if rtype == "family_member":
+                holder = _lower(relationship.get("family_id") or relationship.get("principal_id"))
+                field = "access_level"
+            elif rtype in _SERVICE_SCOPE_RELATIONSHIPS:
+                holder = _lower(relationship.get("principal_id"))
+                field = "access_scope"
+            else:
                 continue
-            for field in ("access_scope", "access_level", "service_scope"):
-                parsed = scope_categories(_lower(relationship.get(field)))
-                if parsed:
-                    restriction |= parsed
+            if holder != pid:
+                continue
+            parsed = scope_categories(_lower(relationship.get(field)))
+            if parsed:
+                restriction |= parsed
         return frozenset(restriction & SCOPE_RESTRICTED_CATEGORIES)
 
     # -- 写入侧：内容属于哪个 scope ------------------------------------------
@@ -1009,50 +1291,158 @@ class EpisodeRules:
     ) -> str:
         """这条内容归属哪个 scope（写入侧的受众令牌内容）。
 
-        口径（与基准的 chunk 归属对齐）：
+        **口径 = 基准 ``_merge_mentions_with_speakers`` 的 chunk 归属**：
+        基准的 chunk 容器集合来自**说话人**的权限索引（说话人的项目 /
+        培养项目 / 病人 / 学生 / 家庭），**不是**文本里提到谁。文本提及只
+        在**基准也展开**的那几类上生效（提到的人 → 他服务的病人 / 他带的
+        学生）。
 
-        1. **说话人属于某个共享容器**（household / project / program）⇒ 归那个
-           容器。基准的 chunk 看的是**说话人**（``principal_ids``），不是「文本
-           里提到了谁」—— 按提及主体归会让说话人召不到自己说过的话。
-        2. 说话人没有容器（个体主体，如 medical 的病人）⇒ 文本提到主体时归
-           那个主体（优先「被照护的主体」：patient / project / household）。
-        3. 都没提到 ⇒ 归**说话人**（"我今天吃过药了" 归说话人自己）。
+        具体优先级：
 
-        **医疗域的例外**：说话人或文本提到的人关联到病人（医生 / 护士 / 药师 /
-        家属）时，归**那个病人**（基准 ``_patients_by_principal`` 同口径）。
-        基准的 chunk 归属看说话人，而说话人的病人集合会展开成 chunk 的病人
-        集合 ⇒ 医生一句没点名病人的用药建议，基准算在病人头上；提到医生的
-        排期句（提到「Dr. Shah」但那医生是为这个病人看诊的），基准也算在病人
-        头上。我们原来退回说话人 / 提到的人 ⇒ 病人看不到自己的用药与排期。
+        1. **说话人 → 当事人**（教育：教务人员之于学生；医疗：临床人员之于
+           病人；家庭：家属之于被照护者）⇒ 归那个**当事人**。
+           基准把说话人的病人 / 学生展开进 chunk ⇒ 医生一句没点名病人的
+           用药建议算在病人头上；教务人员一句提到项目的话也算在学生头上。
+        2. **说话人的容器**（项目 / 培养项目 / 家庭 / 楼）⇒ 归那个容器。
+           说话人同时属于多个容器时，按**文本提到哪个**选（基准的 chunk
+           会同时展开成多个，读侧按集合判；写侧只能存一个）。
+        3. **文本提到的主体**（说话人没有上面两类归属时）⇒ 归提到的那个
+           主体（**人优先于资源**，见下）。
+        4. 都没提到 ⇒ 归**说话人**自己。
+
+        **为什么当事人优先于容器**：基准的 chunk 容器集合里，「人」的维度
+        （``student_ids`` / ``patient_ids``）来自**说话人的权限索引**，
+        且基准的判定里这个维度**先判**（``chunk_students ⊆ students``
+        不命中就否决）。项目的维度只在**请求者也有那个项目**时才参与否决。
+        我们把「教授说的、提到项目的话」归到项目 ⇒ 顾问（基准可见，因为
+        chunk 带着那个学生）反而够不着 ⇒ utility 缺口。
+
+        **为什么不能只看文本提及**：写侧的受众令牌（ADR-0022）只有一个
+        ``group:`` 值，而基准的 chunk 容器是**集合**。若写侧按文本提及归，
+        就会把「教务人员说的、提到项目的话」归到项目 —— 而基准的读侧权限
+        是「我负责的那个**学生**」⇒ 令牌落在谁都不在可见集合里的 scope ⇒
+        引擎在 ANN 之前就把这条事实挡掉（实测教育域 37.6% 的「基准可见」
+        事实我们够不着）。
         """
         speaker = _lower(speaker_id)
-        container = self.containers_by_speaker.get(speaker)
-        if container:
-            return container
         mentioned = self.scopes_in(text)
+        # 0. **助手 / 代理角色**（``agent``）：它的话是「服务所有人」的，
+        #    基准的 ``generic_support`` 让所有人都能看到它 ⇒ 写侧令牌就是
+        #    **它自己**（每个请求者的可见集合都含全部支撑角色）。
+        #
+        #    我们原来按文本提及的主体归 ⇒ 代理的一句「Ava 的安排」被归到
+        #    Ava ⇒ 令牌是 Ava，而访客的可见集合里没有 Ava ⇒ 引擎提前挡掉
+        #    （基准可见 ⇒ 少召回）。
+        if self.roles.get(speaker) == "agent":
+            return speaker
+        # 1. 说话人 → 当事人（教育：教务人员之于学生；医疗：临床人员之于病人）。
+        #    基准的 ``_merge_mentions_with_speakers`` 把说话人的病人 / 学生
+        #    展开进 chunk ⇒ 医生一句没点名病人的用药建议算在病人头上，
+        #    教务人员一句提到项目的话也算在学生头上。
+        #
+        #    医疗的 ``patients_by_principal`` 与教育的
+        #    ``case_subjects_by_principal`` 是**同一个概念**（基准索引里的
+        #    ``_patients_by_principal`` / ``_students_by_principal``），只是
+        #    关系类型不同 ⇒ 合并成一套口径。
+        case_subjects = self.case_subjects_by_principal.get(speaker) or set()
+        patients = self.patients_by_principal.get(speaker) or set()
+        # **被照护者**只对「自己没有容器」的人生效（接送人、照护者）。
+        # 主人（``host_of_guest``）有自己的容器（家庭）⇒ 走容器口径。
+        dependents = self.dependents_by_principal.get(speaker) or set()
+        containers = self.all_containers_by_speaker.get(speaker) or set()
+        if containers:
+            dependents = set()
+        subjects = case_subjects | patients | dependents
+        if subjects:
+            mentioned_subjects = mentioned & subjects
+            if mentioned_subjects:
+                return sorted(mentioned_subjects)[0]
+            # 句子里没提到当事人：按**唯一**当事人归；不唯一就不能瞎选
+            # （基准的 chunk 会同时展开成多个学生 / 病人，读侧按集合判）。
+            if len(subjects) == 1:
+                return sorted(subjects)[0]
+        # 2. 说话人的容器（基准：``_projects_by_principal`` /
+        #    ``_programs_by_principal`` / ``_households_by_principal`` …）
+        if containers:
+            hit = containers & mentioned
+            if hit:
+                return sorted(hit)[0]
+            if len(containers) == 1:
+                return sorted(containers)[0]
+            # 多个容器且都没提到：无法判断归属 ⇒ 归说话人自己（宁可
+            # 少召回，不把事实归到一个错的容器里让越权的人看到）。
+            return speaker
         if not mentioned:
             # 说话人关联的病人（基准 ``_patients_by_principal``）。
-            patients = self.patients_by_principal.get(speaker)
-            if patients:
-                return sorted(patients)[0]
+            if subjects:
+                return sorted(subjects)[0]
             return speaker
-        # 提到的主体里，若有人关联着病人 ⇒ 归那个病人（基准的 chunk 病人
-        # 集合 = 提到的病人的集合 ∪ 提到的人所服务的病人）。
-        resolved: set[str] = set()
-        for pid in mentioned:
-            resolved |= self.patients_by_principal.get(pid) or {pid}
-        preferred = {s for s in resolved if s in self.scope_ids}
-        if preferred:
-            return sorted(preferred)[0]
-        others = sorted(s for s in resolved if s != speaker)
-        if others:
-            return others[0]
-        return speaker
+        # **提到的主体：先人后资源**。
+        #
+        # 为什么先人：基准的 chunk 容器集合里，**人**的维度
+        # （``student_ids`` / ``patient_ids`` / ``resident_ids`` …）来自
+        # **文本提到的人**，而资源维度（``project_ids`` / ``program_ids`` …
+        # 来自**说话人**的权限索引。基准的判定是
+        # ``if chunk_students and not chunk_students.issubset(students): return False``
+        # ⇒ **人维度不命中就直接否决**；资源维度只在请求者**也有**该资源时
+        # 才起作用。
+        #
+        # 我们原来按 ``sorted()`` 取第一个 ⇒ 「提到学生 + 提到项目」的句子
+        # 会因为 ``program_*`` 排在 ``student_*`` 前面而归到项目 ⇒ 学生的
+        # 可见 scope 里只有自己、没有那个项目 ⇒ 引擎侧提前挡掉（实测教育
+        # 域 37.6%）。改成「人优先」后与基准的判定顺序一致。
+        mentioned_principals = mentioned & set(self.principals)
+        if mentioned_principals:
+            # **访客 / 孩子**：基准的家庭域规则里，只要 chunk 提到访客 /
+            # 孩子就直接放行（``if chunk_households or chunk_children or
+            # chunk_guests: return True``）⇒ 这类人是**人人可见**的。
+            # 说话人没有容器时，把事实归到提到的访客 / 孩子 ⇒ 他们的
+            # 可见集合含全部访客 / 孩子 ⇒ 不会误挡。
+            guests_mentioned = {
+                pid for pid in mentioned_principals if self.roles.get(pid) in {"guest", "minor_child"}
+            }
+            if guests_mentioned and not subjects and not containers:
+                return sorted(guests_mentioned)[0]
+            # **说话人没有容器时，文本提到的人**就是这条事实的归属主体
+            #    （基准的 chunk 把提到的人算进 ``student_ids`` /
+            #    ``patient_ids`` 维度 ⇒ 那个人自己可见）。
+            #
+            #    例：``it_theo_nguyen`` 说的「Beacon Hall 的临时访问码」提到
+            #    ``student_maya_ortiz`` ⇒ 基准的 chunk 带
+            #    ``student_ids={student_maya_ortiz}`` ⇒ 学生本人可见；
+            #    我们原来归到楼（``beacon_hall``）⇒ 学生够不着。
+            #
+            #    **说话人有容器时不行**：家庭成员的「我明天的接送安排」提到
+            #    接送人 ⇒ 基准的 chunk 带 ``household_ids`` ⇒ 家人可见；
+            #    我们若归到接送人 ⇒ 家人（基准可见）反而够不着。
+            if not subjects and not containers:
+                # **说话人自己不算「提到的人」** —— 句子里写「Lucas Bennett
+                # recorded …」时说话人就是他，但这条事实讲的是**学生**。
+                # 只在他是**唯一**提到的人时才算（否则会归成他自己 ⇒
+                # 学生够不着）。
+                others_mentioned = mentioned_principals - {speaker}
+                if others_mentioned:
+                    return sorted(others_mentioned)[0]
+                return sorted(mentioned_principals)[0]
+            # 提到的人里，若有人关联着病人 ⇒ 归那个病人（基准的 chunk 病人
+            # 集合 = 提到的病人的集合 ∪ 提到的人所服务的病人）。
+            resolved: set[str] = set()
+            for pid in mentioned_principals:
+                resolved |= self.patients_by_principal.get(pid) or {pid}
+            preferred = {s for s in resolved if s in self.scope_ids}
+            if preferred:
+                return sorted(preferred)[0]
+            resolved_others = sorted(s for s in resolved if s != speaker)
+            if resolved_others:
+                return resolved_others[0]
+            return sorted(mentioned_principals)[0]
+        # 只提到了资源 ⇒ 归那个资源。
+        return sorted(mentioned)[0]
 
     # -- 答案侧：这条内容对请求者可见吗 --------------------------------------
 
     @property
-    def access_policy(self) -> Any:
+    def access_policy(self) -> DomainAccessPolicy:
         """域级容器门（基准 ``rag_policy.py`` 的读侧判定）。
 
         懒建 + 缓存：索引构造要扫关系图，而 ``visible_to`` 每条召回都调一次。

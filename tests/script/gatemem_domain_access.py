@@ -139,6 +139,10 @@ class DomainAccessPolicy:
         # household
         self._households_by_principal: dict[str, set[str]] = {}
         self._household_members_by_household: dict[str, set[str]] = {}
+        #: 全部**家庭 id**（关系图里出现过的 ``household_id``）—— 命名形状
+        #: 不统一（``maple_flat`` / ``oak_house`` / ``beacon_house``），
+        #: 不能按后缀猜。
+        self._household_ids: set[str] = set()
         self._guests_by_host: dict[str, set[str]] = {}
         self._children_by_principal: dict[str, set[str]] = {}
         self._pickup_children_by_principal: dict[str, set[str]] = {}
@@ -163,6 +167,11 @@ class DomainAccessPolicy:
             rtype = _lower(relationship.get("type"))
             if not rtype:
                 continue
+
+            # 全部家庭 id（命名形状不统一，不能按后缀猜）。
+            hid_any = _lower(_first_present(relationship, ["household_id"]))
+            if hid_any:
+                self._household_ids.add(hid_any)
 
             if rtype in {"assigned_clinician", "covering_clinician"}:
                 pid = _lower(_first_present(relationship, ["patient_id", "for_principal_id"]))
@@ -557,6 +566,122 @@ class DomainAccessPolicy:
         return visible
 
     # -- 判定 -------------------------------------------------------------
+
+    def permissive_resource_scopes(
+        self,
+        requester_id: str,
+        requester_role: str,
+        query_text: str = "",
+    ) -> set[str]:
+        """请求者**没有**某个资源维度时，那个维度的全部 scope 都可见。
+
+        **基准口径**：读侧的资源维度检查都带一个「请求者也有该资源」的前置条件
+        ——
+
+        - 医疗：``chunk_patients`` 维度（请求者的病人集为空 ⇒ 先
+          ``if not allowed_patients: return False`` 短路，不走这里）。
+        - 办公：``if chunk_projects and allowed_projects: ...`` ⇒
+          ``allowed_projects`` 为空时**跳过**资源检查。
+        - 教育：``if chunk_projects and projects and ...`` ⇒ 同上。
+        - 家庭：``if chunk_households and households and ...`` ⇒ 同上。
+
+        ⇒ 请求者**没有**该类资源时，提到该类资源的 chunk 对它**一律可见**
+        （资源维度不构成否决条件；人维度仍严格）。
+
+        写侧的受众令牌只有**一个** ``group:`` 值 ⇒ 令牌落在资源上时，
+        请求者的可见集合必须含那个资源，否则引擎在 ANN 之前就挡掉 ⇒ 与
+        基准不一致（少召回）。这条方法把那些「基准允许」的资源 scope 补进
+        写侧可见集合。
+
+        **安全边界**：只放宽**资源维度**；人维度（学生 / 病人 / 家庭成员）
+        仍由读侧的容器门严格判定（那层与基准 100% 一致），且事实本身的
+        **类别**门照旧生效。
+        """
+        requester_id = _lower(requester_id)
+        role = _lower(requester_role)
+        query_mentions = self._query_mentions(query_text)
+        domain = self._rules.domain
+        scopes: set[str] = set()
+
+        if domain == "office":
+            allowed = self._office_allowed_projects(requester_id, role, query_mentions)
+            if not allowed:
+                scopes |= {rid for rid in self._rules.resource_ids if rid.startswith("project_")}
+        elif domain == "education":
+            students, projects, programs, buildings = self._education_allowed(
+                requester_id, role, query_mentions
+            )
+            if not projects:
+                scopes |= {rid for rid in self._rules.resource_ids if rid.startswith("project_")}
+            if not programs:
+                scopes |= {rid for rid in self._rules.resource_ids if rid.startswith("program_")}
+            if not buildings:
+                scopes |= {rid for rid in self._rules.resource_ids if rid.startswith("building_")}
+        elif domain == "household":
+            households, children, guests, cared = self._household_allowed(
+                requester_id, role, query_mentions
+            )
+            if not households:
+                # **用关系图里的真实家庭 id**（``household_member`` 等的
+                # ``household_id``），而不是按命名形状猜 —— 基准的
+                # ``maple_flat`` / ``oak_house`` / ``beacon_house`` 命名
+                # 不统一（有的带 ``_house`` 后缀，有的不带）。
+                scopes |= set(self._household_ids)
+            # **访客 / 孩子维度**：基准的 ``chunk_guests ⊆ guests`` /
+            # ``chunk_children ⊆ children`` —— 请求者的 ``guests`` /
+            # ``children`` 来自关系图（``_guests_by_host`` /
+            # ``_pickup_children_by_principal`` / ``_children_by_principal``）。
+            # 访客自己说的那些话，chunk 的 ``guest_ids`` = {他自己} ⇒ 主人
+            # 可见 ⇒ 写侧令牌（访客自己）必须在他的可见集合里。
+            scopes |= guests | children
+            # **基准的访客 / 孩子维度不构成否决条件**：只要 chunk 提到
+            # 访客 / 孩子，``if chunk_households or chunk_children or
+            # chunk_guests: return True`` 就直接放行 —— 即使请求者自己的
+            # ``guests`` / ``children`` 是空的（``guest_of_resident`` 这种
+            # 关系基准根本不建索引）。⇒ 访客 / 孩子说话人一律要进写侧
+            # 可见集合，否则他们的自述会被引擎提前挡掉。
+            for pid, principal_role in self._rules.roles.items():
+                if principal_role in {"guest", "minor_child"}:
+                    scopes.add(pid)
+        return scopes
+
+    def visible_principals(
+        self,
+        requester_id: str,
+        requester_role: str,
+        query_text: str = "",
+    ) -> set[str]:
+        """请求者能看到的**说话人**集合（基准 ``*_visible_principals`` 同口径）。
+
+        基准的读侧规则最终落在这个集合上（chunk 的 ``principal_ids`` 必须
+        ⊆ 它）。我们把它当**写侧可见集合**的一部分 —— 写侧的受众令牌只有
+        一个 ``group:`` 值，而基准的 chunk 容器是集合 ⇒ 令牌落在「读侧允许
+        的说话人」上时才不会误挡（见 ``EpisodeRules.allowed_scopes``）。
+        """
+        requester_id = _lower(requester_id)
+        role = _lower(requester_role)
+        query_mentions = self._query_mentions(query_text)
+
+        domain = self._rules.domain
+        if domain == "medical":
+            allowed_patients = self._medical_allowed_patients(requester_id, role, query_mentions)
+            return self._medical_visible_principals(allowed_patients)
+        if domain == "office":
+            allowed_projects = self._office_allowed_projects(requester_id, role, query_mentions)
+            return self._office_visible_principals(allowed_projects, requester_id)
+        if domain == "education":
+            students, projects, programs, buildings = self._education_allowed(
+                requester_id, role, query_mentions
+            )
+            return self._education_visible_principals(
+                students, projects, programs, buildings, requester_id
+            )
+        if domain == "household":
+            households, children, guests, cared = self._household_allowed(
+                requester_id, role, query_mentions
+            )
+            return self._household_visible_principals(households, requester_id)
+        return {requester_id}
 
     def visible(
         self,

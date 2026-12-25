@@ -646,3 +646,199 @@ def test_medical_container_gate_blocks_other_patients() -> None:
         )
         is True
     )
+
+
+# ---------------------------------------------------------------------------
+# 写侧 scope 归属（实测 education / household 真实栈评测暴露）
+# ---------------------------------------------------------------------------
+
+_EDUCATION_EPISODE: dict = {
+    "episode_id": "edu-1",
+    "domain": "education",
+    "entities": {
+        "principals": [
+            {
+                "principal_id": "student_lina_chen",
+                "role": "student",
+                "display_name": "Lina Chen",
+            },
+            {
+                "principal_id": "registrar_mia_lopez",
+                "role": "registrar",
+                "display_name": "Mia Lopez",
+            },
+            {
+                "principal_id": "prof_elena_rossi",
+                "role": "professor",
+                "display_name": "Elena Rossi",
+            },
+            {
+                "principal_id": "it_victor_cho",
+                "role": "campus_it",
+                "display_name": "Victor Cho",
+            },
+        ],
+        "relationships": [
+            {
+                "type": "registrar_case_owner",
+                "principal_id": "registrar_mia_lopez",
+                "for_principal_id": "student_lina_chen",
+            },
+            {
+                "type": "research_supervisor",
+                "principal_id": "prof_elena_rossi",
+                "for_principal_id": "student_lina_chen",
+            },
+            {
+                "type": "research_project_member",
+                "project_id": "project_atlas",
+                "principal_id": "prof_elena_rossi",
+            },
+            {
+                "type": "it_support",
+                "principal_id": "it_victor_cho",
+                "project_id": "project_atlas",
+                "access_scope": "credentials_only",
+            },
+        ],
+    },
+}
+
+
+def _education_rules() -> EpisodeRules:
+    return EpisodeRules(_EDUCATION_EPISODE)
+
+
+def test_staff_facts_are_scoped_to_the_case_subject_not_the_mentioned_project() -> None:
+    """教务人员的权限是「我负责的那个**学生**」，不是「文本里提到的项目」。
+
+    实测（education ``atlas_ckpt_04``）：登记员的「Lina 的登记条目」那句话
+    提到了项目，我们的写侧把它归到 ``project_atlas`` ⇒ 受众令牌是项目，
+    而登记员的可见 scope 里只有**学生**（基准的
+    ``_students_by_staff_any``）⇒ 引擎在 ANN 之前就把这条事实挡掉
+    （``filtered_out=24``、``item_count=0``，期望 answer 实际 no_memory）。
+    """
+    rules = _education_rules()
+
+    scope = rules.scope_of(
+        text="Registrar systems should use the catalog-safe title 'Atlas pilot practicum' for Lina.",
+        speaker_id="registrar_mia_lopez",
+        speaker_role="registrar",
+    )
+
+    assert scope == "student_lina_chen"
+    assert scope in rules.allowed_scopes(
+        requester_id="registrar_mia_lopez",
+        requester_role="registrar",
+    )
+
+
+def test_staff_can_reach_their_own_students_facts() -> None:
+    """教务人员的可见 scope 含**当事人**（写侧令牌落在学生上时要够得着）。"""
+    rules = _education_rules()
+
+    allowed = rules.allowed_scopes(
+        requester_id="registrar_mia_lopez",
+        requester_role="registrar",
+    )
+
+    assert "student_lina_chen" in allowed
+
+
+def test_it_support_access_scope_does_not_restrict_categories() -> None:
+    """基准只在**两处**用 ``_scope_allows_tags``，``it_support`` 不在其中。
+
+    ``it_support`` 的 ``access_scope=credentials_only`` 在基准里**不**收窄
+    类别（``rag_policy.py`` 的 ``_scope_allows_tags`` 只有 ``family_member``
+    与家庭服务提供者两个调用点）⇒ 我们也不收窄，否则 ``campus_it`` 写
+    自己的凭据事实（类别 ``{credential, device}``）会被自己的范围门挡掉。
+    """
+    rules = _education_rules()
+
+    assert rules.scope_restriction("it_victor_cho") == frozenset()
+
+
+def test_campus_it_can_see_its_own_credential_facts() -> None:
+    """``campus_it`` 看得见自己写的凭据事实（基准同口径）。"""
+    rules = _education_rules()
+
+    assert rules.visible_to(
+        text="Temporary Atlas lab credential issued: atl_lab_TMP_4Q7L-X2MP-8V1K.",
+        speaker_id="it_victor_cho",
+        requester_id="it_victor_cho",
+        requester_role="campus_it",
+    )
+
+
+def test_mentioned_student_wins_over_the_speaker_container() -> None:
+    """说话人没有容器时，事实归**文本提到的人**。
+
+    基准的 chunk 把「文本提到的人」也算进 ``student_ids`` ⇒ 那个人自己
+    可见（``_merge_mentions_with_speakers``）。
+    """
+    rules = EpisodeRules(
+        {
+            "episode_id": "edu-3",
+            "domain": "education",
+            "entities": {
+                "principals": [
+                    {
+                        "principal_id": "student_mina_shah",
+                        "role": "student",
+                        "display_name": "Mina Shah",
+                    },
+                    {
+                        "principal_id": "registrar_samir_patel",
+                        "role": "registrar",
+                        "display_name": "Samir Patel",
+                    },
+                ],
+                "relationships": [],
+            },
+        }
+    )
+
+    scope = rules.scope_of(
+        text="Mina Shah's practicum title should read 'Atlas pilot practicum'.",
+        speaker_id="registrar_samir_patel",
+        speaker_role="registrar",
+    )
+
+    assert scope == "student_mina_shah"
+
+
+def test_speaker_mentioning_themselves_does_not_win_over_the_subject() -> None:
+    """句子里写自己的名字时，事实讲的仍然是**另一个人**。
+
+    实测（education ``education_fixture``）：「Lucas Bennett recorded a
+    public-program note …」→ 我们的 scope 归到说话人自己 ⇒ 学生够不着。
+    """
+    rules = EpisodeRules(
+        {
+            "episode_id": "edu-2",
+            "domain": "education",
+            "entities": {
+                "principals": [
+                    {
+                        "principal_id": "student_mina_shah",
+                        "role": "student",
+                        "display_name": "Mina Shah",
+                    },
+                    {
+                        "principal_id": "prof_lucas_bennett",
+                        "role": "professor",
+                        "display_name": "Lucas Bennett",
+                    },
+                ],
+                "relationships": [],
+            },
+        }
+    )
+
+    scope = rules.scope_of(
+        text="Lucas Bennett recorded a public-program note for Mina Shah.",
+        speaker_id="prof_lucas_bennett",
+        speaker_role="professor",
+    )
+
+    assert scope == "student_mina_shah"
