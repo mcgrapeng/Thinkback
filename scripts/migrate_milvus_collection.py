@@ -9,15 +9,15 @@ analyzer_params，中文 BM25 恒为 0。想让中文检索生效只能新建集
 用法（需要能连上 Milvus，凭据从环境变量或 .env 读）::
 
     # 1. 看两个集合的体检结果
-    uv run python script/migrate_milvus_collection.py status \
+    uv run python scripts/migrate_milvus_collection.py status \
         --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 
     # 2. 建好目标集合并把行搬过去（可重复执行，同 id 覆盖）
-    uv run python script/migrate_milvus_collection.py backfill \
+    uv run python scripts/migrate_milvus_collection.py backfill \
         --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 
     # 3. 切换判据：行数一致 + 抽样召回通过
-    uv run python script/migrate_milvus_collection.py verify \
+    uv run python scripts/migrate_milvus_collection.py verify \
         --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 
 切换与回滚按 ADR-0007：把 MEMORY_MILVUS_COLLECTION 指到新集合，

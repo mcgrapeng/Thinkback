@@ -79,15 +79,15 @@ allow update`），而 mem0 自建的集合没有 analyzer_params，中文整句
 
 ```bash
 # 1. 体检：看两个集合的行数与分析器
-uv run python script/migrate_milvus_collection.py status \
+uv run python scripts/migrate_milvus_collection.py status \
   --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 
 # 2. 建好新集合（带中文分析器）并复制式回填，可重复执行
-uv run python script/migrate_milvus_collection.py backfill \
+uv run python scripts/migrate_milvus_collection.py backfill \
   --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 
 # 3. 切换判据：行数一致 + 抽样召回有命中
-uv run python script/migrate_milvus_collection.py verify \
+uv run python scripts/migrate_milvus_collection.py verify \
   --source agent_semantic_memory_v1 --target agent_semantic_memory_v2
 ```
 
@@ -461,10 +461,10 @@ uv run --group dev python tests/script/eval/check_baseline.py \
 
 ```bash
 # 先看清楚要删哪些，不动数据
-uv run python script/run_retention_cleanup.py --dry-run
+uv run python scripts/run_retention_cleanup.py --dry-run
 
 # 真删（作业默认关闭，要 MEMORY_RETENTION_ENABLED=true 或 --force）
-uv run python script/run_retention_cleanup.py --namespace thinkback --user-id u-123
+uv run python scripts/run_retention_cleanup.py --namespace thinkback --user-id u-123
 ```
 
 **Scope**: 共享库里跑作业时务必带 `--namespace` / `--user-id`，否则一次运行会

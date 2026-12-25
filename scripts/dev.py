@@ -1,8 +1,8 @@
 """本地开发启动器：后端 7002 / 前端 7001 起步，被占用自动顺延到下一空闲端口。
 
 用法：
-    uv run python script/dev.py           # 默认 7002 后端 + 7001 前端
-    BACKEND_PORT=8000 FRONTEND_PORT=5173 uv run python script/dev.py
+    uv run python scripts/dev.py           # 默认 7002 后端 + 7001 前端
+    BACKEND_PORT=8000 FRONTEND_PORT=5173 uv run python scripts/dev.py
 
 注意：TCP 端口上限 65535（70001/70002 这类五位数非法，启动器会直接报错）。
 

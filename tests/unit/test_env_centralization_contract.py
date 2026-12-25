@@ -45,7 +45,7 @@ K8S_CONFIGMAP = REPO_ROOT / "k8s" / "configmap.yaml"
 #: 正是本文件要防的那类静默失效。
 _TOOLCHAIN_VARS = frozenset(
     {
-        # 本地启动脚本（script/dev.py）与前端 vite
+        # 本地启动脚本（scripts/dev.py）与前端 vite
         "BACKEND_PORT",
         "FRONTEND_PORT",
         "VITE_USE_MOCK",

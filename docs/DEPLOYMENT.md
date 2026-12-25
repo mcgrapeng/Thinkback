@@ -12,7 +12,7 @@ cp .env.example .env   # fill in LLM/embedding + Milvus
 make dev
 ```
 
-`make dev` runs `script/dev.py`, which starts:
+`make dev` runs `scripts/dev.py`, which starts:
 
 | Process | Port | Notes |
 | --- | --- | --- |

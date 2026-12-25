@@ -6,13 +6,13 @@
 用法（凭据从环境变量或 .env 读）::
 
     # 先看清楚要删哪些，不动数据
-    uv run python script/run_retention_cleanup.py --dry-run
+    uv run python scripts/run_retention_cleanup.py --dry-run
 
     # 真删
-    uv run python script/run_retention_cleanup.py
+    uv run python scripts/run_retention_cleanup.py
 
     # 只清某个 namespace
-    uv run python script/run_retention_cleanup.py --namespace thinkback
+    uv run python scripts/run_retention_cleanup.py --namespace thinkback
 
 作业默认关闭（MEMORY_RETENTION_ENABLED=false）：要跑先在配置里打开，或加
 --force 临时放行 —— 忘了开作业而数据一直堆着，和误开作业把还在宽限期内的

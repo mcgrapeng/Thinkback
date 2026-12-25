@@ -140,7 +140,7 @@ CI 的对应机制：`secrets.*`（凭据）+ `vars.*`（非敏感配置，如�
 
 | 变量 | 谁读 |
 | --- | --- |
-| `BACKEND_PORT` / `FRONTEND_PORT` | `script/dev.py`、vite |
+| `BACKEND_PORT` / `FRONTEND_PORT` | `scripts/dev.py`、vite |
 | `VITE_USE_MOCK` / `VITE_API_TARGET` | `web/vite.config.ts` |
 | `THINKBACK_MCP_*` | `src/thinkback/mcp/__main__.py` |
 | `THINKBACK_MEMORY_API_URL` | `tests/script/real_mem0_*.py`（驱动运行中的服务） |

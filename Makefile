@@ -233,9 +233,9 @@ mutation-audit:
 	  uv run --group dev mutmut results && \
 	  uv run --group dev python tests/eval/check_mutation_survivors.py
 
-# 本地开发：后端 7002 / 前端 7001 起步，占用自动顺延（script/dev.py）
+# 本地开发：后端 7002 / 前端 7001 起步，占用自动顺延（scripts/dev.py）
 dev:
-	uv run python script/dev.py
+	uv run python scripts/dev.py
 
 hooks-install:
 	uv run --group dev pre-commit install
