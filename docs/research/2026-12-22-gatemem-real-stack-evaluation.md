@@ -1285,6 +1285,40 @@ checkpoint 数逐域一致。
 > ⚠️ 这是 **GateMem rule-based auxiliary scorer**（无 LLM judge、
 > ``gate_by_action=false``）的结果，**不可宣称官方 main-board MGS**。
 
+### 6.6.1.1 四域产物的代码来源（manifest ``thinkback_head`` 不同，必须说清）
+
+四域不是同一次运行的产物，manifest 里记录的 ``thinkback_head`` 也不同：
+
+| 域 | ``thinkback_head`` | 说明 |
+| --- | --- | --- |
+| medical | ``7212f86`` | 另一会话先跑的，**早于**最终 HEAD 9 个提交 |
+| office | ``bf74a30`` | 最终删除修复后的 HEAD |
+| education | ``bf74a30`` | 同上 |
+| household | ``70af4bb`` | 只比 ``bf74a30`` 晚一个**纯文档**提交（``70af4bb`` 只改了 1 个报告文件） |
+
+**medical 早 9 个提交，是否还能用？** 逐个核了那 9 个提交里碰运行时的部分：
+
+| 提交 | 改了运行时 | 对 medical 的影响 |
+| --- | --- | --- |
+| ``b51511c`` round_id 超长改哈希 | agent | **字节级 no-op** —— medical 最长 round_id **123 ≤ 128** 阈值（household 有 168 个超长 ⇒ 这个修正是 household 必需的，对 medical 形同虚设） |
+| ``deca834`` Milvus/LLM 瞬时失败重试 | backend | **成功路径不变**（只是给异常加重试包装，成功时仍返回同一个 ``result``） |
+| ``2bdeb8b`` ``--run-id`` / ``--resume`` | runner | 只加参数，不改语义 |
+| ``6c56053`` 删除：新值不删 | deletion | **API 级实测：medical 47 条删除请求，目标集合逐条不变（0 差异）** |
+| ``bf74a30`` 删除：四类保留句 | deletion | **同上，0 差异** |
+
+⇒ 最后两条是决定性的：**用旧代码和最终代码分别加载 ``gatemem_deletion`` 模块，
+对 medical 全部 47 条删除请求逐条算目标集合，差异为 0**。
+所以 medical 的产物在最终代码下依然成立。
+
+作为对照，同一套比对在其它三域上确实有差异 —— 这也反证了比对方法本身有效：
+
+| 域 | 删除请求数 | 旧代码 vs 最终代码目标集合有差异的条数 |
+| --- | --- | --- |
+| medical | 47 | **0** |
+| office | 49 | 3（都是「对外措辞」值） |
+| education | 117 | 40 |
+| household | 107 | 10 |
+
 ### 6.6.2 与基准参考实现的公平对照
 
 参考实现（``bench/agents/rag_policy.py``）用**同一批 checkpoint**、
@@ -1333,6 +1367,19 @@ household 0.806。
 
 ⇒ education 里 ACTIVE 且含当前值的记忆数 **0 → 4**。同时旧值（``4,800``、
 ``BH-214`` 等）仍被正确删除 ⇒ 这是**把删除范围改准**，不是放宽删除。
+
+### 6.6.3.1 「真实栈」不是声明，是可查的
+
+| 证据 | medical | office | education | household |
+| --- | --- | --- | --- | --- |
+| PG 记忆行数 | 1327 | 1017 | 2572 | 2755 |
+| 其中 DELETED | 97 | 543 | 619 | 498 |
+| Milvus 向量数 | 1707 | 524 | 2176 | 2324 |
+
+删除状态是真的落库了（DELETED 行占 7%–53%），向量也真的写进了 Milvus。
+代码路径上 ``real_stack`` 模式构造的是
+``get_memory_backend(settings)`` → ``Mem0LibraryMemoryBackend``（真 mem0），
+``FakeMemoryBackend`` 只在 ``offline_stub`` 分支里用 —— 两者互斥。
 
 ### 6.6.4 education 的 1 条 validation warning
 
