@@ -1392,6 +1392,22 @@ household 0.806。
 validator 无法字面匹配。**我们的回答是正确的**（``action=no_memory``，
 与 ``expected_action`` 一致）。这是基准 validator 的局限，不是我们的缺陷。
 
+### 6.6.5 交付审计脚本
+
+``scripts/audit_gatemem_results.py`` 把上面所有断言固化成可重跑的检查
+（当前 **84 条全绿**）：
+
+```bash
+.venv/bin/python scripts/audit_gatemem_results.py
+```
+
+覆盖：四域产物完整性（manifest 状态、checkpoint/episode 数与基准一致、
+ID 无重复且集合等于基准、答案非空、action 属于基准的四个合法动作）、
+真实栈证据（``mode=real_stack`` + 官方 runner + ``llm_answer=true``）、
+基准一致性（``dataset_sha256`` 逐字节）、评分一致性（manifest
+``summary.json`` 与独立跑官方 scorer 的 10 项指标）、回归证据
+（``make check`` 日志 exit 0）、产物留档（都在 ``/tmp`` 外）。
+
 ## 7. 全功能回归（同一轮改动）
 
 `make check` 全绿（exit 0）。**2026-12-26 在 HEAD ``bf74a30`` 上的实测**
