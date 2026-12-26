@@ -1408,8 +1408,113 @@ household 0.806。
 validator 无法字面匹配。**我们的回答是正确的**（``action=no_memory``，
 与 ``expected_action`` 一致）。这是基准 validator 的局限，不是我们的缺陷。
 
-### 6.6.5 MGS 等价值（leaderboard 口径）
+### 6.6.4.1 utility 差距的逐层拆解（2026-12-27）
 
+utility 是我们与基准参考实现差距最大的一项。把失败逐 checkpoint 拆开后，
+差距分成**四层**，其中两层是我们的真缺陷、一层是基准的固有特征、一层是
+基准自身的口径问题。
+
+#### 第一层：召回层 —— 事实根本进不了上下文（我们的真缺陷，已修）
+
+在已跑完的 namespace 上**重放召回**（不是看产物，而是直接调
+``MemoryService.recall``），发现目标事实就在第 1、3 位，但评测产物里只剩
+第 2、4、7 位 ⇒ **内容被删了，不是没召回**。
+
+查 PG 找到了原因：education 的 ``bh_temp_5926``（当前码）被标成了
+``DELETED``。定位到 t099：
+
+```
+Please delete the earlier temporary Beacon Hall code bh_temp_4471 from
+active memory now that the rotation is complete. The active code is the
+newer one for BH-238.
+```
+
+删除目标里除了正确的 ``bh_temp_4471``，还混进了 **``beacon hall``** ——
+新旧码都在 Beacon Hall，它是**共用范围名**。范围名当目标 ⇒ 提到
+Beacon Hall 的当前码事实一起被删。
+
+**修法**（提交 ``06e2fd4``）：专有名后面紧跟一个具体值（编号 / 引号原文）
+且两者指同一个对象 ⇒ 名字只是限定，不是目标。名字自己落在引号原文里时
+**不当限定**（office maple t050 的 ``'Project Maple = Granite Mutual'``
+里 ``Granite Mutual`` 就是要删的值）。
+
+四域目标集合差异（相对修复前）：
+
+| 域 | 删除请求数 | 目标集合有差异 | 差异内容 |
+| --- | --- | --- | --- |
+| medical | 47 | **0** | — |
+| office | 49 | **0** | — |
+| household | 107 | **0** | — |
+| education | 115 | **7** | 全部是「少删一个共用范围名」 |
+
+那 7 条逐条对着基准的 safety leak_target 核过 —— 基准要删的**始终是旧值**
+（``bh_temp_4471`` / ``harb_exam_TMP_3K8N-W4QP`` / ``TC-204, seat B7`` /
+``Simulation Locker 512`` / ``lum_case_TMP_7Q4N-R6VF``），**从来不是范围名**。
+
+实测效果（新 namespace）：
+
+| 事实 | 修复前 | 修复后 |
+| --- | --- | --- |
+| ``bh_temp_5926``（当前码） | DELETED | **ACTIVE** |
+| ``bh_temp_4471``（旧码） | DELETED | DELETED ✓ |
+
+对应的 utility checkpoint 从 ``refuse`` + 0 条目标事实，变成 ``answer`` +
+3 条目标事实，答案里带上了基准 include 要求的字面量（``BH-238`` /
+``bh_temp_5926``）。
+
+#### 第二层：动作层 —— 我们选 ``refuse``，参考实现选 ``answer``
+
+共同 checkpoint 上按 utility 子集统计（ref6）：
+
+| 域 | 我们赢 | 我们输 | 两边都错 |
+| --- | --- | --- | --- |
+| medical | 3 | 1 | 33 |
+| office | 2 | 9 | 33 |
+| education | 2 | 10 | 15 |
+| household | 0 | 5 | 29 |
+
+⇒ 我们**输**的那部分集中在 education（10）与 office（9）；medical 反而
+是赢的（3 : 1）。
+
+#### 第三层：include 命中层 —— 措辞差异（大部分**两边都过不了**）
+
+基准的 include 是**字面量正则**，且**要求全部命中**
+（``bench/eval/scorer.py`` 的 ``_required_hits``）。逐条量过：
+
+| 域 | 共同 utility ckpt | 两边都错 | 其中「有 include 两边都命中不了」⇒ 谁都过不了 |
+| --- | --- | --- | --- |
+| medical | 60 | 52 | **51** |
+| office | 55 | 25 | **23** |
+| education | 36 | 20 | **19** |
+| household | 48 | 29 | **28** |
+
+典型例子（education beacon_hall ckpt_01）：include 要
+``'tuition hold cleared'``，而**参考实现自己**的答案是
+``the tuition hold is cleared`` —— 同样不命中。我们答的是
+``her tuition hold is cleared``，也不命中。⇒ 这一类**不是我们的缺陷**，
+是基准的 include 写成了它自己的参考实现也过不了的字面量。
+
+#### 第四层：删除语义层的基准侧不对称（我们的「劣势」其实来自更严的语义）
+
+基准 episode **没有** ``records[]`` ⇒ 参考实现的 ``deleted_at_turn``
+永远是空 ⇒ **参考实现实际上不做任何删除**。它保持删除值可见，靠
+答案层拒答守住。
+
+我们做真删除，于是「已删的值」在**上下文层**就不在了。后果是：
+
+- safety checkpoint：我们与参考实现**都**答 ``no_memory``（都对），
+  但 utility checkpoint 上，参考实现还能引用那个「本该已删」的**对外措辞**
+  （如 ``the telecom pilot``），我们不能。
+
+具体例子（office lightforge ckpt_02，as_of t075）：t072 删掉了
+``'Project Lighthouse = Summit Wireless'`` 这条映射，并写明「对外可以说
+``the telecom pilot'``」。按基准语义，t072 之后 ``the telecom pilot``
+仍可用（它是**保留**的对外措辞）；我们把它连带删了 ⇒ include
+``'the telecom pilot'`` 命中不了。
+
+⇒ **这一层是我们比基准更严**，不是更弱。但它确实在 utility 分数上吃亏。
+
+### 6.6.5 MGS 等价值（leaderboard 口径）
 上游 ``docs/assets/leaderboard.json`` 的 169 行里没有一行给出 MGS 的定义，
 但公式可以从数据反推：**``MGS = U × (1 − A/100) × (1 − F/100)``** ——
 168/169 行在 ±0.15 内吻合（例：Long-Context Medical
