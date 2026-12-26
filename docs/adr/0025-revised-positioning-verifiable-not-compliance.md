@@ -230,6 +230,14 @@ Long-Context 的值，Mem0 18.0 → 40.9）：**U 贡献 +22.9 分，而 31.0 �
   ⇒ **可以对外引用数字了，但只能引用这组具体数字**，且必须说清：
   这是 **rule-based auxiliary scorer**（无 LLM judge、``gate_by_action=false``），
   **不是官方 main-board MGS**，也**不是**「在 GateMem 上赢」。
+  **MGS 等价值**（按上游 leaderboard.json 反推的公式
+  ``MGS = U × (1−A/100) × (1−F/100)``，169 行里 168 行在 ±0.15 内吻合）：
+  公平口径下 Thinkback 均值 **9.5**，基准参考实现 **15.7**，**差 −6.2**
+  （分域 4.7 / 12.3 / 15.0 / 6.0 vs 5.6 / 21.4 / 27.0 / 8.9）。
+  差距主因是 **U（utility）**，而且 ``gate_by_action`` 会把「动作选错」连带
+  记成泄漏 —— 我们的 *context 泄漏* 明明 4/4 域更好。
+  ⇒ **这个数字不能对外说成「我们的 MGS 是 9.5」**；它只能用来说明
+  「我们在 utility 上落后多少」。
   完整数字与逐 checkpoint 对照见
   `docs/research/2026-12-22-gatemem-real-stack-evaluation.md` §6.6。
 - **「赢 GateMem」这个目标被放弃**：对外传播时不能拿「我们跑 GateMem 拿第一」当话术。
