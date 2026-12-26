@@ -1410,7 +1410,7 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-26 在 HEAD ``bf74a30`` 上的实测**
+`make check` 全绿（exit 0）。**2026-12-26 在 HEAD ``ac3ff1e`` 上的实测**
 （``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``）：
 
 | 步骤 | 结果 |
