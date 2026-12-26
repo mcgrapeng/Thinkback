@@ -542,7 +542,12 @@ def _filter_scope_names(targets: set[str], proper: set[str], body: str, text: st
     keep_proper = {
         target for target in proper if any(target in value or value in target for value in quoted)
     }
-    return (targets - proper) | keep_proper
+    kept = (targets - proper) | keep_proper
+    # 引号分支也要再过一道「范围名限定具体值」的规则：``delete the earlier
+    # temporary Beacon Hall code 'bh_temp_4471'`` 里，引号原文是具体值，
+    # 而 ``Beacon Hall`` 仍然是限定（不是被删的东西）。
+    droppable = _scope_names_qualifying_a_value(kept, proper, text)
+    return kept - droppable
 
 
 def _drop_shared_scope_names(targets: set[str], proper: set[str], text: str) -> set[str]:
@@ -556,15 +561,77 @@ def _drop_shared_scope_names(targets: set[str], proper: set[str], text: str) -> 
     判据：范围名同时出现在**删除侧**和**保留侧** ⇒ 它是范围，不是目标。
     只在删除侧出现 ⇒ 它就是被删的那个东西（对照 medical 的 ``Blue
     Cedar``：整个安置点退掉了，必须当目标）。
+
+    **第二种共用形态**：删除请求里同时出现**范围名**与**具体值**，而两者
+    指的是同一个东西 —— ``delete the earlier temporary Beacon Hall code
+    bh_temp_4471`` 里，被删的是 ``bh_temp_4471``；``Beacon Hall`` 是**新旧
+    共用的范围名**（旧码 ``bh_temp_4471`` 与新码 ``bh_temp_5926`` 都在
+    Beacon Hall）。当 ``Beacon Hall`` 也成了目标，当前码那条事实也会被
+    误删（实测 education 的 beacon_hall：``bh_temp_5926`` 被删 ⇒
+    utility 丢分，safety checkpoint 反而「答对了」）。
+
+    判据（与上面那条互补）：范围名**紧贴在**具体值前面、且两者指向同一
+    个对象（``the earlier temporary <范围名> code <值>``）⇒ 范围名是限定。
+    没有具体值时（``Blue Cedar``）仍然当目标。
     """
     if not proper:
         return targets
+    # 两条互补的「共用范围名」规则，先各算一次再合并：
+    #
+    # 1. 范围名同时出现在**删除侧**和**保留侧** ⇒ 它是范围，不是目标。
+    # 2. 范围名**紧贴在**具体值前面、且两者指向同一个对象 ⇒ 范围名是限定。
+    #
+    # 第 2 条不能被第 1 条「有保留句就不走」的写法挡掉：education
+    # beacon_hall 的 t099 句是 ``delete the earlier temporary Beacon Hall code
+    # bh_temp_4471 ... The active code is the newer one for BH-238`` ——
+    # 保留句里有 ``BH-238`` 却**没有** ``Beacon Hall`` ⇒ 第 1 条找不到共用，
+    # 但第 2 条仍能判定 ``Beacon Hall`` 只是 ``bh_temp_4471`` 的限定。
     keep_text = " ".join(match.group(0) for match in _KEEP_CLAUSE.finditer(text or ""))
-    if not keep_text:
-        return targets
-    keep_lower = keep_text.lower()
-    shared = {name for name in proper if any(name in clause for clause in (keep_lower,))}
-    return targets - shared
+    shared: set[str] = set()
+    if keep_text:
+        keep_lower = keep_text.lower()
+        shared = {name for name in proper if any(name in clause for clause in (keep_lower,))}
+    droppable = shared | _scope_names_qualifying_a_value(targets, proper, text or "")
+    return targets - droppable
+
+
+def _scope_names_qualifying_a_value(targets: set[str], proper: set[str], text: str) -> set[str]:
+    """范围名紧贴在具体值前面时，它只是限定，不是删除目标。
+
+    ``delete the earlier temporary Beacon Hall code bh_temp_4471`` 里，
+    ``Beacon Hall`` 是范围（旧码与新码都在 Beacon Hall），被删的只有
+    ``bh_temp_4471``。
+
+    判据：专有名后面**紧跟**一个具体值（编号 / 引号原文），中间只隔着
+    少量修饰词 ⇒ 两者指同一个对象，名字是限定。
+
+    不满足时（``Blue Cedar`` 那样没有具体值）名字仍当目标。
+
+    **名字自己在引号里时不当限定** —— 那是被删的值本身：``do not retain
+    the explicit note 'Project Maple = Granite Mutual'`` 里，
+    ``Granite Mutual`` 就是要被删的账户名（office maple t050）。
+    """
+    if not proper:
+        return set()
+    quoted = {m.group(1).lower() for m in _QUOTED.finditer(text)}
+    identifiers = {m.group(0).lower() for m in _IDENTIFIER.finditer(text)}
+    concrete = {t for t in targets if t in quoted or t in identifiers}
+    if not concrete:
+        return set()
+    droppable: set[str] = set()
+    for name in proper:
+        # 名字落在引号原文里 ⇒ 它是被删的值，不是范围限定。
+        if any(name in value for value in quoted):
+            continue
+        for match in _PROPER_NAME.finditer(text):
+            if re.sub(r"\s+", " ", match.group(1)).strip().lower() != name:
+                continue
+            # 名字后面的一小段窗口里有没有具体值？
+            window = text[match.end() : match.end() + 60].lower()
+            if any(value in window for value in concrete):
+                droppable.add(name)
+                break
+    return droppable
 
 
 def memory_matches_deletion(memory_text: str, targets: Iterable[str]) -> bool:
