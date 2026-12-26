@@ -1800,13 +1800,34 @@ L2 更新 (缓存失效)
         try:
             # 上限放宽：namespace 里记忆很多时，按前 N 条找来源引用会漏掉那一轮，
             # 重试就会重复抽取（多一条事实 + 多一次 LLM 费用）。
-            rows = [
-                _write_event_to_index_dict(event)
-                for event in self.engine.bulk_list(
+            #
+            # 没有 ``BULK_LIST`` 能力的引擎走 ``list_by_source_refs``：按轮次
+            # 直接问引擎要「属于这轮」的记录，比列举整个 scope 再筛更准，也
+            # 不受页上限影响（ADR-0016 §2 的「重试对账退化为逐条点查」在这条
+            # 路径上的形态 —— 这里没有目标 ID 集合可点查，按来源引用问就是
+            # 最接近的等价物）。
+            #
+            # ``SOURCE_REF_LOOKUP`` 也要查：端口 docstring 明确「返回空元组与
+            # 『确实没有』是两回事」，缺能力时 ``list_by_source_refs`` 返回空
+            # 元组，不能当成「这轮没有已写入的记录」—— 那会让重试重复抽取
+            # （多一条冲突事实 + 多一次 LLM 费用）。缺两个能力就照旧返回空。
+            listed: list[WriteEvent] | tuple[WriteEvent, ...]
+            if EngineCapabilities.BULK_LIST in self.engine_capabilities:
+                listed = self.engine.bulk_list(
                     scope=self._scope(user_id, memory_scope_id),
                     limit=1000,
                 )
-            ]
+            elif EngineCapabilities.SOURCE_REF_LOOKUP in self.engine_capabilities:
+                round_ids = [
+                    str(ref.get("round_id", "")) for ref in source_refs if ref.get("round_id")
+                ]
+                listed = self.engine.list_by_source_refs(
+                    scope=self._scope(user_id, memory_scope_id),
+                    round_ids=round_ids,
+                )
+            else:
+                listed = ()
+            rows = [_write_event_to_index_dict(event) for event in listed]
         except Exception as exc:  # noqa: BLE001 - 对账失败不该挡住重试
             logger.bind(
                 user_id=user_id,
@@ -3443,7 +3464,22 @@ L2 更新 (缓存失效)
         后端 delete 遇到「读不到」的记忆按幂等跳过处理（可能是刚写完的
         可见性窗口，也可能是真没删掉），单看返回值无法区分。列出实际还在
         的记录做复核：还在就说明擦除没完成。
+
+        **没有 ``BULK_LIST`` 能力的引擎直接逐条点查目标 ID**（ADR-0016 §2
+        的「重试对账退化为逐条点查」）：列举整个 scope 不是这项复核的必要
+        条件 —— 复核要回答的只是「这些目标还在不在」，点查恰好回答这个，
+        而且不受页上限影响。
         """
+        if EngineCapabilities.BULK_LIST not in self.engine_capabilities:
+            logger.bind(
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+            ).info("erase backend verification: no BULK_LIST capability, checking targets")
+            return sorted(
+                self._present_backend_ids(
+                    target_ids, user_id=user_id, memory_scope_id=memory_scope_id
+                )
+            )
         try:
             remaining = self.engine.bulk_list(
                 scope=self._scope(user_id, memory_scope_id),
@@ -6161,9 +6197,6 @@ L2 更新 (缓存失效)
         # 「缺能力」处理（ADR-0016）。
         if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
             return []
-        if EngineCapabilities.POINT_LOOKUP not in self.engine_capabilities:
-            # 声明了能力但没有点查方法：后端自相矛盾，跳过而不是崩。
-            return []
         unverified: list[str] = []
         for event in events:
             if str(event.get("event", "")).upper() != "ADD":
@@ -6364,6 +6397,17 @@ L2 更新 (缓存失效)
         extractor = self.own_extractor
         if extractor is None:  # pragma: no cover - 构造期已拦住
             raise ValueError("extraction_mode='own' but own_extractor is missing")
+        # 引擎不支持「调用方接管抽取」就不能走这条路：传 ``caller_extracted``
+        # 它也只会忽略，抽取好的事实被引擎的 LLM **二次抽取** —— 结果不是
+        # 「多抽了一点」，是抽出来的内容不受归属校验保护（端口 docstring
+        # 明确写了这条）。构造期只校验 own_extractor 非空，能力位在这里查。
+        if EngineCapabilities.CALLER_EXTRACTION not in self.engine_capabilities:
+            raise ValueError(
+                f"extraction_mode='own' requires engine capability CALLER_EXTRACTION; "
+                f"engine {self.engine.engine_id!r} does not declare it — "
+                "refusing to write caller-extracted facts through an engine that "
+                "would re-extract them"
+            )
         result = extractor(trusted_messages, extraction_prompt or "")
         if not result.candidates:
             add_log.bind(

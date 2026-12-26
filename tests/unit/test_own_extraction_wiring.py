@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.enums import TaskStatus
 from thinkback.memory.backends import FakeMemoryBackend
 from thinkback.memory.own_extraction import OwnExtractionError, OwnExtractionResult
@@ -220,3 +221,31 @@ def test_declaring_own_without_extractor_is_rejected_at_construction() -> None:
             extraction_mode="own",
             own_extractor=None,
         )
+
+
+def test_own_mode_is_rejected_when_engine_lacks_caller_extraction() -> None:
+    """引擎不声明 ``CALLER_EXTRACTION`` 时 own 模式必须报错，且一条都不写。
+
+    传 ``caller_extracted=True`` 给不认这个开关的引擎，它只会忽略 —— 抽取好
+    的事实被引擎的 LLM **二次抽取**，结果不受归属校验保护。端口 docstring
+    明确写了这条，所以服务层不能只凭构造期的 ``own_extractor`` 就放行。
+    """
+
+    class _NoCallerExtraction(_RecordingBackend):
+        @property
+        def engine_capabilities(self) -> EngineCapabilities:
+            return super().engine_capabilities & ~EngineCapabilities.CALLER_EXTRACTION
+
+    backend = _NoCallerExtraction()
+    service = MemoryService(
+        repository=InMemoryMemoryRepository(),
+        backend=backend,
+        extraction_mode="own",
+        own_extractor=_extractor_returning("用户的工艺节点是 28nm。"),
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+    )
+
+    with pytest.raises(ValueError, match="CALLER_EXTRACTION"):
+        service.append(_request())
+
+    assert backend.added_contents == [], "引擎不支持调用方抽取却照样写了"
