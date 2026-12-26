@@ -15,7 +15,7 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document â
 - Internal-network deployment: no API key on the business surface, per-client-IP rate limit, `Idempotency-Key` replay safety
 - Namespace-scoped memory with per-type profiles (admission, retention, TTL) in `profiles/`
 - K8s-native liveness/readiness probes, Prometheus metrics, Alembic migrations
-- 473 tests (172 backend, 301 frontend)
+- 473 tests (172 backend, 301 frontend) â€” stale snapshot, not the count at the v0.1.0 tag: the pytest baseline was already 3369 at that tag. The backend suite is 3946 today (`tests/eval/pytest_baseline.json`); the frontend count above is unverified.
 
 ## v1.1 (In Progress)
 

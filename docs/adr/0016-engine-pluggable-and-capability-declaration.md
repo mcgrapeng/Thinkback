@@ -3,7 +3,12 @@
 **Status:** implemented
 **验收测试:** `tests/unit/test_engine_capabilities.py`; `tests/unit/test_mem0_engine_adapter.py`; `tests/unit/test_retention_three_stages_e2e.py`
 
-Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎注册表 + 能力声明」：服务只依赖一个引擎中立的端口，每个引擎实现时声明自己支持哪些能力；服务按能力决定行为，缺失的可选能力走诚实降级，缺失的强制能力在启动期硬失败。
+Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能力声明」：服务只依赖一个引擎中立的端口，每个引擎实现时声明自己支持哪些能力；服务按能力决定行为，缺失的可选能力走诚实降级，缺失的强制能力在启动期硬失败。
+
+> **2026-12-27 更正**：本节原写「引擎注册表 + 能力声明」。代码里**没有注册表**——
+> `domain/engine.py` 与 `memory/backends/__init__.py` 都不含 registry，实现是
+> 1 个真适配器（`mem0_adapter.py`）+ 1 个过渡桥（`legacy_bridge.py`）+ 1 个测试
+> 替身（`fake.py`）。端口中立与能力声明已落地，注册表没有。
 
 ## 为什么现在做
 
@@ -97,5 +102,10 @@ HISTORY_PURGE + 复核通过  → 物理擦除（引擎侧残留已清）
 - 改动面约 900–1350 行（含测试），其中测试适配占 400–600 行（205 处 `"event"` 断言、62 处 `local-p0`、102 个 Backend 测试类）。
 - `MemoryBackend` 的 `dict[str, Any]` 返回类型被换成具体类型后，所有构造测试数据的地方要改——这是最琐碎的部分，但也是把隐式约定钉死的过程。
 - 引擎从 1 个变 2 个（mem0 + Hindsight）后，**擦除降级语义有两套路径要测**。这是多引擎的真实成本，也是「不同时接第三个引擎」的理由。
+
+  > **2026-12-27 更正**：Hindsight 适配器**不存在**——`memory/backends/` 下只有
+  > `fake.py` / `legacy_bridge.py` / `mem0_adapter.py` / `mem0_library.py`。引擎
+  > 仍只有 mem0 一个，上面这条代价尚未发生；它描述的是「接第二个引擎时会发生
+  > 什么」，不是已发生的事。
 - 第 4 步改变保留期行为，需要产品侧确认。
 - `expiration_date` 移除后，引擎侧不再有 TTL 兜底——若服务层保留期作业被误关，到期记忆会一直可召回。这依赖 ADR-0010 的作业默认开启或明确的运维承诺。

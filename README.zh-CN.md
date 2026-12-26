@@ -145,7 +145,7 @@ Thinkback 不声称自己在 GateMem 榜单上领先 —— 那个榜单只收�
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
 | **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。`vector_store`、`engine_history` 与 `local_index` 是真回查的；`backups` 恒为 `not_scannable`（快照不在服务控制范围内）。这份证明仍属服务自证。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
 | **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。真实部署里一次擦除落在 `logical`（某个可控位置仍可能留有正文，或引擎清不掉历史）或 `backup_expiry` / `processing_stopped`，因为 `backups` 恒为 `not_scannable`、因而恒为残留；`physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报；`unreachable` 需要引擎缺范围擦除能力，而启动期能力校验会直接拒绝那种引擎。 |
-| **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` → 准入无法把条件压进查询，只能取回后裁剪；没有 `POINT_LOOKUP` → 写入回读校验直接跳过，而不是抛异常 |
+| **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。其中只有 5 个真正改变服务层行为：`RETRIEVE_FILTERS_BEFORE_TOPK`、`POINT_LOOKUP`、`HISTORY_PURGE`、`SOURCE_REF_LOOKUP` 与 `SCOPED_ERASE`。另外 8 个只声明、不参与行为判定 —— `RETAIN` / `RECALL` 只在启动期校验，`SCORE_BREAKDOWN` 只在过渡桥里用，`BULK_LIST` / `CALLER_EXTRACTION` / `HYBRID_KEYWORD_SEARCH` / `NATIVE_REFLECT` / `TEMPORAL_QUERY` 无人读取。目前只实现了 mem0 一个引擎，代码里没有引擎注册表。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` → 准入无法把条件压进查询，只能取回后裁剪；没有 `POINT_LOOKUP` → 写入回读校验直接跳过，而不是抛异常 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台读的是服务同一套 `/health/detail` 与 L3 队列状态。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
 
@@ -564,7 +564,7 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 | GET | `/v2/memory/export` | 导出记忆谱系报告：逐条带盐散列、策略版本、保留期摘要与擦除证明，可离线核验 |
 | GET | `/v2/memory/l3/background-status` | L3 后台写队列状态 |
 
-管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。健康检查：`/health/live`、`/health/ready`、`/health/metrics`。
+管理面 `/admin/api/*` 共 12 个端点，清单见 [docs/API.md](docs/API.md)。健康检查：`/health`（基础状态 / 版本 / 环境）、`/health/live`、`/health/ready`、`/health/metrics`。
 
 ### 常见问题
 

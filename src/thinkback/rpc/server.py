@@ -2,9 +2,11 @@
 
 提供两种使用方式：
 - ``create_server``：构造并绑定一个 ``grpc.Server``，但不启动，常用于
-  FastAPI lifespan 中嵌入到主进程。
-- ``serve``：阻塞式启动，独立进程方式（``python -m thinkback.rpc.server``），
-  内置 SIGTERM/SIGINT 优雅退出。
+  FastAPI lifespan 中嵌入到主进程（现网走这条，见 ``api/app.py``）。
+- ``serve``：阻塞式启动，内置 SIGTERM/SIGINT 优雅退出。**当前无人调用**，
+  也没有 ``__main__`` 入口 —— ``python -m thinkback.rpc.server`` 会静默退出。
+  ``pyproject.toml`` 的 console script 只注册了 ``thinkback-mcp`` 与
+  ``thinkback-verify-erase``。
 
 反射（gRPC reflection）默认开启，方便 ``grpcurl`` 调试。
 """

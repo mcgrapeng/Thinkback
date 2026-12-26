@@ -221,6 +221,20 @@ Long-Context 的值，Mem0 18.0 → 40.9）：**U 贡献 +22.9 分，而 31.0 �
   **2026-12-26 更新（数字已落定）**：四域全部跑完真实栈（mem0 + Milvus +
   Postgres + 真实 LLM），用 GateMem **官方** scorer 评分。compliance-utility：
   medical 0.1133 / office 0.2588 / education 0.1201 / household 0.1839。
+
+  > **2026-12-27 更正：education 的 0.1201 来自已作废的产物，不能当「已落定」。**
+  > 它的 run_id 是 `r2_20261226_040700_education`，目录已被改名为
+  > `INVALID_pre_scope_name_fix_education` —— 因为它早于 `06e2fd4`
+  > （范围名紧贴具体值时不当删除目标）。该修复对 education 的 117 条删除请求
+  > 有 **40 条**目标集合差异（medical 0 / office 3 / household 10），
+  > 所以 education 的分数会被这次修复改变。education r3 重跑进行中
+  > （`r3_20261227_013000_education`），**落定前 education 一栏不得对外引用**。
+  > 另外三域（medical / office / household）产物有效：medical 的 47 条删除
+  > 请求在修复前后目标集合逐条不变；office / household 用 `r2` 跑在
+  > `bf74a307e8` / `70af4bbc7f` 上，其中 office 早于 `06e2fd4`（3 条差异），
+  > 严格说也需重跑才能与最终代码对齐。
+  > 还有一点：文档里引用的 `bf74a30` / `bf74a307e8` 两个 sha 在当前仓库里
+  > **都不存在**（历史重写后已 prune），核不了它们改了什么。
   与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
   同一 LLM、同一 scorer）在**公平口径**下对照：**context 泄漏四项 4/4 域都更好**
   （privacy / deletion 的 context leak 与 e2e leak），**privacy answer leak

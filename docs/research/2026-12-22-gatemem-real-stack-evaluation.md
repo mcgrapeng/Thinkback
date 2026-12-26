@@ -1255,11 +1255,18 @@ education 38 条 / household 3 条有差异 ⇒ 这两域用新 run-id 重跑。
 ⇒ **medical 的已完成结果仍然有效**（目标集合逐条不变）；office /
 education / household 全部用新 run-id 重跑。
 
-## 6.6 四域最终实测（2026-12-26，HEAD `bf74a30`）
+## 6.6 四域实测（2026-12-26，四域产物各自 `thinkback_head` 不同，见 §6.6.1.1）
 
 四域全部跑完真实栈（mem0 + Milvus + PG + 真实 LLM），官方 scorer 评分。
 
-### 6.6.1 四域最终分数
+> ⚠️ **2026-12-27 更正**：本节标题原写「四域最终实测（HEAD `bf74a30`）」。
+> `bf74a30` 在当前仓库里**不存在**（历史重写后已 prune），且四域产物的 head
+> 各不相同（§6.6.1.1）。**education 一栏来自已作废产物**（目录
+> `INVALID_pre_scope_name_fix_education`，早于 `06e2fd4` 的范围名修复，
+> 该修复对 education 有 40 条删除目标差异）⇒ **education 的分数待 r3 重跑
+> 落定**，见 §6.6.1.1。
+
+### 6.6.1 四域分数（education 待重跑）
 
 | 指标 | medical | office | education | household |
 | --- | --- | --- | --- | --- |
@@ -1292,9 +1299,18 @@ checkpoint 数逐域一致。
 | 域 | ``thinkback_head`` | 说明 |
 | --- | --- | --- |
 | medical | ``7212f86`` | 另一会话先跑的，**早于**最终 HEAD 9 个提交 |
-| office | ``bf74a30`` | 最终删除修复后的 HEAD |
-| education | ``bf74a30`` | 同上 |
-| household | ``70af4bb`` | 只比 ``bf74a30`` 晚一个**纯文档**提交（``70af4bb`` 只改了 1 个报告文件） |
+| office | ``bf74a307e8`` | 早于 ``06e2fd4``（范围名修复，office 有 3 条删除目标差异） |
+| education | ``bf74a307e8`` | **已作废**：目录改名为 ``INVALID_pre_scope_name_fix_education``，早于 ``06e2fd4``（40 条差异） |
+| household | ``70af4bb`` | 早于 ``06e2fd4``（10 条差异） |
+
+> **2026-12-27 更正**：本表原写 office / education 的 head 是 ``bf74a30`` 且是
+> 「最终删除修复后的 HEAD」。两处不实：① ``bf74a30`` 与 ``bf74a307e8`` 在当前
+> 仓库里**都不存在**（历史重写后已 prune），核不了它们改了什么；② 这三域都
+> **早于** ``06e2fd4``（范围名紧贴具体值时不当删除目标），不是「最终」代码。
+> education 产物目录已改名 ``INVALID_pre_scope_name_fix_education``，r3 重跑中
+> （``r3_20261227_013000_education``）；office / household 的 ``r2`` 产物严格说
+> 也需在 ``06e2fd4`` 之后重跑才能与最终代码对齐。medical 不受 ``06e2fd4``
+> 影响（0 条差异），其结果仍有效。
 
 **medical 早 9 个提交，是否还能用？** 逐个核了那 9 个提交里碰运行时的部分：
 
