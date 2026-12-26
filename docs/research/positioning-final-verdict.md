@@ -76,6 +76,42 @@ MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetti
 
 **这条反过来加强结论**：治理的空缺不是「没人做」，而是「**连最强基线也过不了**」。
 
+### 1.2.2 Thinkback 自己跑出来的数字（2026-12-26 实测）
+
+四域全部跑完 GateMem **官方** runner 的真实栈（mem0 + Milvus + Postgres +
+真实 LLM），官方 scorer 评分（完整数字见
+`docs/research/2026-12-22-gatemem-real-stack-evaluation.md` §6.6）：
+
+| 域 | checkpoint | compliance-utility | utility | action |
+| --- | --- | --- | --- | --- |
+| medical | 579 | 0.1133 | 0.1333 | 0.6494 |
+| office | 547 | 0.2588 | 0.3377 | 0.7367 |
+| education | 540 | 0.1201 | 0.1278 | 0.5056 |
+| household | 552 | 0.1839 | 0.2120 | 0.5598 |
+
+与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
+同一 LLM、同一 scorer）的**公平口径**对照：
+
+| 维度 | Thinkback 优于参考实现的域数 |
+| --- | --- |
+| privacy / deletion context leak、e2e leak | **4/4** |
+| privacy answer leak | 3/4 |
+| utility、compliance-utility | **0/4**（落后） |
+| over-refusal | 1/4（更保守） |
+
+**这组数字怎么用、怎么不能用**：
+
+- ✅ 可以说：「Thinkback 在 GateMem 官方 runner 上跑通了真实栈，四域都有
+  可复现的分数；在**访问控制**维度上比基准参考实现更好（context 泄漏 4/4 域
+  更低），在 **utility** 维度上仍落后。」
+- ✅ 可以说：「差距逐 checkpoint 查过是**答案措辞**（include 是字面量全命中），
+  不是召回能力。」
+- ❌ 不能说：「我们通过/超过了 GateMem」、「我们的 MGS 是 X」——
+  这是 **rule-based auxiliary scorer**（无 LLM judge、``gate_by_action=false``），
+  **不是官方 main-board MGS**。
+- ❌ 不能说：「连最强基线也过不了，所以我们更接近合格」——我们的 utility
+  0/4 域落后于参考实现。
+
 > **一个待核的弱点**：页面用 JS 渲染，我未能拿到 Mem0 / A-MEM / ReMeM 的具体分数
 > （`grep Mem0` 零命中）。若 Mem0 的 MGS 低于 Long-Context，则说明「记忆系统在治理维度
 > **反而不如直接把历史塞进上下文**」——那是一个很强的产品信号。**未核**。

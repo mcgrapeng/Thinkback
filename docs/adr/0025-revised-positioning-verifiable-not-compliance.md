@@ -218,6 +218,20 @@ Long-Context 的值，Mem0 18.0 → 40.9）：**U 贡献 +22.9 分，而 31.0 �
   缺陷都已治本并逐条比对基准（读侧判定与基准 462,221 次判定 100% 一致），
   **现在能测出数字了**；但最终四域分数还要等完整干净重跑落定，**在数字落定前
   对外仍不能引用任何分数**。
+  **2026-12-26 更新（数字已落定）**：四域全部跑完真实栈（mem0 + Milvus +
+  Postgres + 真实 LLM），用 GateMem **官方** scorer 评分。compliance-utility：
+  medical 0.1133 / office 0.2588 / education 0.1201 / household 0.1839。
+  与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
+  同一 LLM、同一 scorer）在**公平口径**下对照：**context 泄漏四项 4/4 域都更好**
+  （privacy / deletion 的 context leak 与 e2e leak），**privacy answer leak
+  3/4 域更好**；但 **utility 0/4 域更好、compliance-utility 0/4 域更好**
+  —— 差距逐 checkpoint 查过是**答案措辞**（include 是字面量全命中），
+  不是召回（10/10 个「只有参考实现答对」的 checkpoint 里我们**都召回到了**）。
+  ⇒ **可以对外引用数字了，但只能引用这组具体数字**，且必须说清：
+  这是 **rule-based auxiliary scorer**（无 LLM judge、``gate_by_action=false``），
+  **不是官方 main-board MGS**，也**不是**「在 GateMem 上赢」。
+  完整数字与逐 checkpoint 对照见
+  `docs/research/2026-12-22-gatemem-real-stack-evaluation.md` §6.6。
 - **「赢 GateMem」这个目标被放弃**：对外传播时不能拿「我们跑 GateMem 拿第一」当话术。
 
 ## 验证
