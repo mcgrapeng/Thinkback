@@ -130,8 +130,9 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 ### 别处很难同时拿到的部分
 
-Thinkback 不声称自己在 GateMem 榜单上领先 —— 它没跑过该基准的 LLM-judge 打分，
-而榜单上最强的基线（长上下文，即把全部历史塞进 prompt）MGS 是 49.0，Mem0 是
+Thinkback 不声称自己在 GateMem 榜单上领先 —— 那个榜单只收录经过核验的论文结果，
+而 Thinkback 自己那次跑的是该基准的规则化打分器（无 LLM judge），与榜上数字不可比。
+作为量级参照：榜单上最强的基线（长上下文，即把全部历史塞进 prompt）MGS 是 49.0，Mem0 是
 18.0，差距主体在效用项。它做的是让那三个维度**可归因**：失分能追到某一条具体记忆，
 而不只是一个总分。`GET /v2/memory/export` 逐条给出已知的信息 —— `policy_version`、
 `extraction_prompt_version`、`extractor`、`trust_level`、`suppressed_reason`、

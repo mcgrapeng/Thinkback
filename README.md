@@ -154,11 +154,12 @@ never dressed up as a complete one.</td>
 
 ### The parts that are hard to find elsewhere
 
-Thinkback does not claim to top GateMem's leaderboard — it has not run the benchmark's
-LLM-judge scoring, and the strongest baseline there (long-context, which stuffs all
-history into the prompt) scores 49.0 MGS against Mem0's 18.0, with most of that gap in
-utility. What Thinkback does is make those three dimensions **attributable**: a miss can be
-traced to a specific memory rather than to a single score. `GET /v2/memory/export` returns
+Thinkback does not claim to top GateMem's leaderboard — that board only lists verified paper
+results, and Thinkback's own run used the benchmark's rule-based scorer (no LLM judge), so it
+is not comparable to those numbers. For scale: the strongest baseline there (long-context,
+which stuffs all history into the prompt) scores 49.0 MGS against Mem0's 18.0, with most of
+that gap in utility. What Thinkback does is make those three dimensions **attributable**: a miss
+can be traced to a specific memory rather than to a single score. `GET /v2/memory/export` returns
 what is actually known per memory — `policy_version`, `extraction_prompt_version`,
 `extractor`, `trust_level`, `suppressed_reason`, `processing_stopped` — so a score is
 explainable instead of just reported. (An access-control miss is attributable on the
