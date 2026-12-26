@@ -19,7 +19,18 @@ from thinkback.mcp import __main__ as mcp_main
 
 
 def _patch_server(monkeypatch: pytest.MonkeyPatch) -> None:
-    """把 MCP server 换成假的：只关心 main() 的编排，不碰协议实现。"""
+    """把 MCP server 换成假的：只关心 main() 的编排，不碰协议实现。
+
+    service 替身必须声明强制能力 —— ``main()`` 自 2026-12-27 起在起服务前
+    校验引擎能力（与 FastAPI lifespan 同一份逻辑），缺能力直接退出 2。
+    """
+    from thinkback.domain.engine import EngineCapabilities
+
+    class _FakeService:
+        engine_capabilities = (
+            EngineCapabilities.RETAIN | EngineCapabilities.RECALL | EngineCapabilities.SCOPED_ERASE
+        )
+        backend = None
 
     class _FakeServer:
         def run(self, **kwargs: Any) -> None:
@@ -33,7 +44,7 @@ def _patch_server(monkeypatch: pytest.MonkeyPatch) -> None:
         "create_mcp_server",
         lambda service, namespace, **kwargs: _FakeServer(),
     )
-    monkeypatch.setattr("thinkback.api.dependencies.get_memory_service", lambda: object())
+    monkeypatch.setattr("thinkback.api.dependencies.get_memory_service", lambda: _FakeService())
 
 
 # ---------------------------------------------------------------------------
@@ -106,18 +117,27 @@ def test_main_rejects_group_ids_without_a_requester(
 
 def test_main_runs_the_server_over_stdio(monkeypatch: pytest.MonkeyPatch) -> None:
     """stdio 直接跑 server，不起 http，也不过暴露面闸门。"""
+    from thinkback.domain.engine import EngineCapabilities
+
     runs: list[dict[str, Any]] = []
 
     class _FakeServer:
         def run(self, **kwargs: Any) -> None:
             runs.append(kwargs)
 
+    class _FakeService:
+        # main() 自 2026-12-27 起在起服务前校验引擎能力，替身要声明强制能力。
+        engine_capabilities = (
+            EngineCapabilities.RETAIN | EngineCapabilities.RECALL | EngineCapabilities.SCOPED_ERASE
+        )
+        backend = None
+
     monkeypatch.setattr(
         mcp_main,
         "create_mcp_server",
         lambda service, namespace, **kwargs: _FakeServer(),
     )
-    monkeypatch.setattr("thinkback.api.dependencies.get_memory_service", lambda: object())
+    monkeypatch.setattr("thinkback.api.dependencies.get_memory_service", lambda: _FakeService())
 
     exit_code = mcp_main.main(["--transport", "stdio"])
 
@@ -193,3 +213,53 @@ def test_main_serves_an_exposed_http_transport_after_the_explicit_opt_in(
     app, host, port = served[0]
     assert app == "http-app"
     assert (host, port) == ("0.0.0.0", 1234)
+
+
+# ---------------------------------------------------------------------------
+# 引擎能力校验（ADR-0016）
+# ---------------------------------------------------------------------------
+
+
+def test_main_refuses_to_start_when_the_engine_lacks_a_mandatory_capability(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """缺强制能力的引擎 ⇒ 退出 2，不起服务。
+
+    MCP 进程与 FastAPI lifespan 各自起服务；原来只有后者校验，缺 ``SCOPED_ERASE``
+    之类的引擎能从 MCP 正常起来 —— 擦除承诺无法兑现却没人拦（2026-12-27 补上）。
+    """
+    from thinkback.domain.engine import EngineCapabilities
+
+    class _FakeService:
+        # 故意缺 SCOPED_ERASE：没有它任何一档擦除承诺都兑现不了。
+        engine_capabilities = EngineCapabilities.RETAIN | EngineCapabilities.RECALL
+        backend = None
+
+    class _FakeServer:
+        def run(self, **kwargs: Any) -> None:
+            raise AssertionError("缺强制能力却起了服务")
+
+    monkeypatch.setattr(
+        mcp_main,
+        "create_mcp_server",
+        lambda service, namespace, **kwargs: _FakeServer(),
+    )
+    monkeypatch.setattr("thinkback.api.dependencies.get_memory_service", lambda: _FakeService())
+
+    exit_code = mcp_main.main(["--transport", "stdio"])
+
+    assert exit_code == 2
+    err = capsys.readouterr().err
+    assert "SCOPED_ERASE" in err
+
+
+def test_main_reports_the_validated_engine_on_startup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """能力齐全时把 engine_id 打到 stderr —— 运维能从日志确认校验确实跑过。"""
+    _patch_server(monkeypatch)
+
+    exit_code = mcp_main.main(["--transport", "stdio"])
+
+    assert exit_code == 0
+    assert "engine capabilities validated" in capsys.readouterr().err

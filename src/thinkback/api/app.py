@@ -12,7 +12,10 @@ from loguru import logger
 
 from thinkback.api.health import router as health_router
 from thinkback.api.memory import router as memory_router
-from thinkback.domain.engine import EngineCapabilities, validate_required_capabilities
+from thinkback.domain.engine import (
+    EngineCapabilities,
+    validate_service_engine_capabilities,
+)
 from thinkback.infra.config import settings
 from thinkback.infra.logging import clear_trace_id, configure_logging, set_trace_id
 
@@ -49,15 +52,16 @@ def _validate_engine_capabilities(service: Any) -> None:
 
     缺能力就抛 ``MissingCapabilityError`` 阻止启动。失败信息要能直接指向
     运维动作：缺哪个能力、为什么非要它。
+
+    实现委托给 ``validate_service_engine_capabilities`` —— MCP 进程走同一份
+    逻辑，两处不会各说各话。
     """
+    engine_id = validate_service_engine_capabilities(service)
     capabilities = getattr(service, "engine_capabilities", None)
     if not isinstance(capabilities, EngineCapabilities):
         capabilities = EngineCapabilities(0)
-    backend = getattr(service, "backend", None)
-    engine_id = getattr(backend, "engine_id", None) or type(backend).__name__
-    validate_required_capabilities(str(engine_id), capabilities)
     logger.bind(
-        engine_id=str(engine_id),
+        engine_id=engine_id,
         capabilities=sorted(
             c.name for c in EngineCapabilities if c in capabilities and c.name is not None
         ),

@@ -120,6 +120,22 @@ def main(argv: list[str] | None = None) -> int:
     from thinkback.api.dependencies import get_memory_service
 
     service = get_memory_service()
+
+    # 引擎能力校验（ADR-0016）：与 FastAPI lifespan 走同一份逻辑。缺强制能力
+    # 的引擎会让 MCP 看起来正常，实则擦除承诺无法兑现 —— 必须在起服务前拦住，
+    # 不能等到助手第一次调删除才发现。
+    from thinkback.domain.engine import (
+        MissingCapabilityError,
+        validate_service_engine_capabilities,
+    )
+
+    try:
+        engine_id = validate_service_engine_capabilities(service)
+    except MissingCapabilityError as exc:
+        print(f"thinkback-mcp: {exc}", file=sys.stderr)
+        return 2
+    print(f"thinkback-mcp: engine capabilities validated ({engine_id})", file=sys.stderr)
+
     server = create_mcp_server(
         service,
         namespace=args.namespace,

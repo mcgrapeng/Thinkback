@@ -224,6 +224,26 @@ def validate_required_capabilities(
         raise MissingCapabilityError(engine_id, missing)
 
 
+def validate_service_engine_capabilities(service: Any) -> str:
+    """校验一个 ``MemoryService`` 实例的引擎强制能力；返回 engine_id。
+
+    **每个装配入口都要调**：FastAPI 的 lifespan（``api/app.py``）与 MCP 进程
+    （``mcp/__main__.py``）各自起服务，原来只有前者校验 —— 缺强制能力的引擎
+    能通过 MCP 正常起来，擦除承诺无法兑现却没人拦（2026-12-27 补上）。
+
+    从 service 读而不是从 engine 读：``MemoryService.engine_capabilities`` 跟着
+    当前 engine 走（backend 被替换后能力声明会跟着变），直接从 service 取
+    不会与降级判定用的那一份分叉。
+    """
+    capabilities = getattr(service, "engine_capabilities", None)
+    if not isinstance(capabilities, EngineCapabilities):
+        capabilities = EngineCapabilities(0)
+    backend = getattr(service, "backend", None)
+    engine_id = getattr(backend, "engine_id", None) or type(backend).__name__
+    validate_required_capabilities(str(engine_id), capabilities)
+    return str(engine_id)
+
+
 class EngineScope(NamedTuple):
     """引擎侧的隔离范围。
 
