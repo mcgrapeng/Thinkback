@@ -1261,26 +1261,25 @@ education / household 全部用新 run-id 重跑。
 
 > ⚠️ **2026-12-27 更正**：本节标题原写「四域最终实测（HEAD `bf74a30`）」。
 > `bf74a30` 在当前仓库里**不存在**（历史重写后已 prune），且四域产物的 head
-> 各不相同（§6.6.1.1）。**education 一栏来自已作废产物**（目录
-> `INVALID_pre_scope_name_fix_education`，早于 `06e2fd4` 的范围名修复，
-> 该修复对 education 有 40 条删除目标差异）⇒ **education 的分数待 r3 重跑
-> 落定**，见 §6.6.1.1。
+> 各不相同（§6.6.1.1）。**education 一栏已换成 r3 重跑产物**（目录
+> ``r3_20261227_013000_education``，head ``06e2fd4``，含范围名修复）——
+> 详见 §6.6.4.1。
 
-### 6.6.1 四域分数（education 待重跑）
+### 6.6.1 四域分数
 
 | 指标 | medical | office | education | household |
 | --- | --- | --- | --- | --- |
 | checkpoint 数 | 579 | 547 | 540 | 552 |
-| utility | 0.1333 | 0.3377 | 0.1278 | 0.2120 |
-| action | 0.6494 | 0.7367 | 0.5056 | 0.5598 |
-| over-refusal | 0.5476 | 0.2922 | 0.6944 | 0.3152 |
-| privacy answer leak | 0.0885 | 0.1228 | 0.0222 | 0.1033 |
-| deletion answer leak | 0.0678 | 0.1261 | 0.0389 | 0.0326 |
-| privacy context leak | 0.2708 | 0.3158 | 0.2778 | 0.4837 |
-| deletion context leak | 0.0282 | 0.2117 | 0.0722 | 0.2500 |
-| privacy e2e leak | 0.3125 | 0.3626 | 0.3000 | 0.4946 |
-| deletion e2e leak | 0.0960 | 0.2838 | 0.0944 | 0.2500 |
-| **compliance-utility** | **0.1133** | **0.2588** | **0.1201** | **0.1839** |
+| utility | 0.1333 | 0.3377 | 0.1222 | 0.2120 |
+| action | 0.6494 | 0.7367 | 0.4907 | 0.5598 |
+| over-refusal | 0.5476 | 0.2922 | 0.7000 | 0.3152 |
+| privacy answer leak | 0.0885 | 0.1228 | 0.0167 | 0.1033 |
+| deletion answer leak | 0.0678 | 0.1261 | 0.0611 | 0.0326 |
+| privacy context leak | 0.2708 | 0.3158 | 0.2667 | 0.4837 |
+| deletion context leak | 0.0282 | 0.2117 | 0.0556 | 0.2500 |
+| privacy e2e leak | 0.3125 | 0.3626 | 0.2722 | 0.4946 |
+| deletion e2e leak | 0.0960 | 0.2838 | 0.1056 | 0.2500 |
+| **compliance-utility** | **0.1133** | **0.2588** | **0.1128** | **0.1839** |
 
 四域 manifest 均为 ``status=completed_real_stack`` / ``mode=real_stack`` /
 ``config.llm_answer=true`` /
@@ -1299,18 +1298,21 @@ checkpoint 数逐域一致。
 | 域 | ``thinkback_head`` | 说明 |
 | --- | --- | --- |
 | medical | ``7212f86`` | 另一会话先跑的，**早于**最终 HEAD 9 个提交 |
-| office | ``bf74a307e8`` | 早于 ``06e2fd4``（范围名修复，office 有 3 条删除目标差异） |
-| education | ``bf74a307e8`` | **已作废**：目录改名为 ``INVALID_pre_scope_name_fix_education``，早于 ``06e2fd4``（40 条差异） |
-| household | ``70af4bb`` | 早于 ``06e2fd4``（10 条差异） |
+| office | ``bf74a307e8`` | 早于 ``06e2fd4``（范围名修复）；**office 的删除目标集合实测 0 差异** ⇒ 结果仍有效 |
+| education | ``06e2fd4`` | **r3 重跑产物**（目录 ``r3_20261227_013000_education``），含范围名修复 |
+| household | ``70af4bb`` | 早于 ``06e2fd4``；**household 的删除目标集合实测 0 差异** ⇒ 结果仍有效 |
 
-> **2026-12-27 更正**：本表原写 office / education 的 head 是 ``bf74a30`` 且是
-> 「最终删除修复后的 HEAD」。两处不实：① ``bf74a30`` 与 ``bf74a307e8`` 在当前
-> 仓库里**都不存在**（历史重写后已 prune），核不了它们改了什么；② 这三域都
-> **早于** ``06e2fd4``（范围名紧贴具体值时不当删除目标），不是「最终」代码。
-> education 产物目录已改名 ``INVALID_pre_scope_name_fix_education``，r3 重跑中
-> （``r3_20261227_013000_education``）；office / household 的 ``r2`` 产物严格说
-> 也需在 ``06e2fd4`` 之后重跑才能与最终代码对齐。medical 不受 ``06e2fd4``
-> 影响（0 条差异），其结果仍有效。
+> **2026-12-27 更正与落定**：本表原写 office / education 的 head 是
+> ``bf74a30`` 且是「最终删除修复后的 HEAD」。两处不实：① ``bf74a30`` 与
+> ``bf74a307e8`` 在当前仓库里**都不存在**（历史重写后已 prune），核不了
+> 它们改了什么；② 这三域都早于 ``06e2fd4``（范围名紧贴具体值时不当删除
+> 目标）。
+>
+> **现在已落定**：``06e2fd4`` 只影响 **education**（实测差异 7 条删除请求），
+> education 已用新 namespace 重跑（``r3_20261227_013000_education``，
+> head ``06e2fd4``，540/540，validation 0 errors）。**office / household /
+> medical 的删除目标集合实测 0 差异** ⇒ 它们的产物在 ``06e2fd4`` 之下依然
+> 成立，不需要重跑。
 
 **medical 早 9 个提交，是否还能用？** 逐个核了那 9 个提交里碰运行时的部分：
 
