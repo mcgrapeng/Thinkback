@@ -365,6 +365,24 @@ def _is_llm_server_error(exc: BaseException) -> bool:
     return _is_llm_server_error(exc.__cause__) if exc.__cause__ is not None else False
 
 
+def _rank_normalized_scores(items: list[dict[str, Any]]) -> list[float]:
+    """把一个结果序列的分数归一化成「序列内排名分」。
+
+    **为什么不能直接比原始分**：BM25 的原始分（实测 3.2）与语义相似度
+    （实测 0.26）不是同一个量纲 —— 直接比大小，要么语义结果全被词面
+    结果挤下去，要么反过来。两者都不可接受。
+
+    做法：按序列内排名归一化 —— 第 i 名（0 基）记 ``1 - i/n``，第一名 1.0，
+    最后一名 ``1/n``。这样「排第几」这个信息被保留下来，量纲也统一了。
+
+    空序列返回空列表（调用方直接 zip，不会有错位）。
+    """
+    total = len(items)
+    if total == 0:
+        return []
+    return [1.0 - (index / total) for index in range(total)]
+
+
 class Mem0LibraryMemoryBackend:
     # update/delete 遇「刚写入的 id 在 pk 点查中暂不可见」时的退避序列；
     # 0.5s/1s/2s 覆盖实测的秒级自愈窗口，总计最多多等 3.5s。
@@ -718,7 +736,17 @@ class Mem0LibraryMemoryBackend:
         if not raw:
             return items
         seen = {str(item.get("id")) for item in items if item.get("id") is not None}
-        merged = list(items)
+        # **不能把词面命中追加到语义结果末尾** —— 服务层按引擎返回的顺序
+        # 逐条判定，命中 ``l3_limit`` 就停（``service.py`` 的
+        # ``if l3_accepted >= request.l3_limit: break``）。追加在末尾的
+        # 词面命中根本轮不到被看一眼。
+        #
+        # 做法：把词面命中**插进对应位置**。BM25 原始分与语义分不同量纲
+        # （实测 BM25 3.2 / 语义 0.26），不能直接比大小 —— 所以按**各自
+        # 序列内的排名**归一化后合并：语义第 i 名记 ``1 - i/n``，词面第 i 名
+        # 记 ``1 - i/m``。两边都靠前的条目排到前面，词面命中不会被挤到末尾。
+        semantic_scores = _rank_normalized_scores(items)
+        keyword_items: list[dict[str, Any]] = []
         for entry in raw:
             mem_id = str(getattr(entry, "id", "") or "")
             if not mem_id or mem_id in seen:
@@ -755,9 +783,19 @@ class Mem0LibraryMemoryBackend:
             }
             if extra:
                 item["metadata"] = extra
-            merged.append(item)
+            keyword_items.append(item)
             seen.add(mem_id)
-        return merged
+        if not keyword_items:
+            return items
+        keyword_scores = _rank_normalized_scores(keyword_items)
+        # 归一化分相同时语义优先（``>=`` 保序）。
+        ranked = sorted(
+            [(item, score) for item, score in zip(items, semantic_scores, strict=True)]
+            + [(item, score) for item, score in zip(keyword_items, keyword_scores, strict=True)],
+            key=lambda pair: pair[1],
+            reverse=True,
+        )
+        return [item for item, _score in ranked]
 
     def update(self, memory_id: str, data: str) -> None:
         """更新一条后端记忆内容；data 不会被日志记录。

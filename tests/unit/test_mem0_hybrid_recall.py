@@ -248,3 +248,57 @@ class TestKeywordMerge:
         assert filters is not None
         assert filters["user_id"] == "u1"
         assert filters["agent_id"] == "s1"
+
+    def test_keyword_hit_is_not_pushed_to_the_tail(self) -> None:
+        """词面命中**不能**排在语义结果末尾。
+
+        服务层按引擎返回的顺序逐条判定，命中 ``l3_limit`` 就停
+        （``service.py`` 的 ``if l3_accepted >= request.l3_limit: break``）。
+        追加在末尾的词面命中根本轮不到被看一眼 —— 那样这个合并等于没做。
+        """
+
+        semantic = [
+            {"id": f"s{i}", "memory": f"语义{i}", "score": 0.3 - i * 0.01} for i in range(10)
+        ]
+        store = _FakeStore([_FakeEntry("k0", 3.2, "词面命中")])
+        backend = _backend(store=store, semantic=semantic)
+
+        merged = backend._merge_keyword_results(
+            "查询",
+            list(semantic),
+            user_id="u1",
+            memory_scope_id="s1",
+            limit=20,
+            filters=None,
+        )
+
+        assert "k0" in [item["id"] for item in merged]
+        # 词面第 1 名 ⇒ 归一化分 1.0 ⇒ 与语义第 1 名并列（同分语义优先）。
+        # 关键是它**不在末尾** —— 追加式合并会把它排到第 11 位。
+        assert merged[0]["id"] == "s0"
+        assert merged[1]["id"] == "k0"
+        assert [item["id"] for item in merged].index("k0") < 3
+
+    def test_rank_normalization_keeps_order_within_each_side(self) -> None:
+        """归一化按**各自序列内的排名**算 —— 语义序列内部顺序不变。"""
+
+        semantic = [
+            {"id": f"s{i}", "memory": f"语义{i}", "score": 0.9 - i * 0.05} for i in range(5)
+        ]
+        store = _FakeStore([_FakeEntry("k0", 9.9, "词面0"), _FakeEntry("k1", 0.1, "词面1")])
+        backend = _backend(store=store, semantic=semantic)
+
+        merged = backend._merge_keyword_results(
+            "查询",
+            list(semantic),
+            user_id="u1",
+            memory_scope_id="s1",
+            limit=20,
+            filters=None,
+        )
+
+        ids = [item["id"] for item in merged]
+        # 语义内部的相对顺序不变
+        assert [i for i in ids if i.startswith("s")] == [f"s{i}" for i in range(5)]
+        # 词面内部顺序也不变
+        assert [i for i in ids if i.startswith("k")] == ["k0", "k1"]
