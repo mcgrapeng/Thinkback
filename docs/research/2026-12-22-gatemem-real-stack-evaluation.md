@@ -1591,7 +1591,7 @@ include**。
 发现一个关键限制：
 
 ```python
-for result in semantic_results:        # ← 只遍历语义候选池
+for result in semantic_results:  # ← 只遍历语义候选池
     bm25_score = bm25_scores.get(mem_id_str, 0.0)
     raw_combined = semantic_score + bm25_score + entity_boost
 ```
