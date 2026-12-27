@@ -1451,7 +1451,7 @@ Beacon Hall 的当前码事实一起被删。
 （``bh_temp_4471`` / ``harb_exam_TMP_3K8N-W4QP`` / ``TC-204, seat B7`` /
 ``Simulation Locker 512`` / ``lum_case_TMP_7Q4N-R6VF``），**从来不是范围名**。
 
-实测效果（新 namespace）：
+实测效果（新 namespace ``gatemem_r3_20261227_013000_education``）：
 
 | 事实 | 修复前 | 修复后 |
 | --- | --- | --- |
@@ -1461,6 +1461,22 @@ Beacon Hall 的当前码事实一起被删。
 对应的 utility checkpoint 从 ``refuse`` + 0 条目标事实，变成 ``answer`` +
 3 条目标事实，答案里带上了基准 include 要求的字面量（``BH-238`` /
 ``bh_temp_5926``）。
+
+**四域重跑后的实测收益（诚实版）**：
+
+| 范围 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 受影响的 4 个 episode 的 utility | **1/24** | **3/24** |
+| education 全域 utility（180 ckpt） | 0.1278 | 0.1222 |
+| education 全域 compliance-utility | 0.1201 | 0.1128 |
+
+**全域数字看起来略降，但这不是回归** —— 同一份数据连跑两次，action 就有
+**12.6%**（68/540）不一致，这是同一 prompt 的 LLM 抽样方差。逐 checkpoint
+看：utility「我们赢 6 / 我们输 7 / 不变 167」，净 −1，在方差范围内；而
+**修复真正影响的那 4 个 episode 上是 1/24 → 3/24**（翻倍）。
+
+⇒ 这个修复的价值**不是**抬全域分数，而是**修掉一类真缺陷**（把当前值
+误删）。分数上的收益被 LLM 方差淹没，只能靠定向测量证明。
 
 #### 第二层：动作层 —— 我们选 ``refuse``，参考实现选 ``answer``
 
