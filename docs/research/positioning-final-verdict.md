@@ -86,8 +86,11 @@ MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetti
 | --- | --- | --- | --- | --- |
 | medical | 579 | 0.1133 | 0.1333 | 0.6494 |
 | office | 547 | 0.2588 | 0.3377 | 0.7367 |
-| education | 540 | 0.1201 | 0.1278 | 0.5056 |
+| education | 540 | 0.1128 | 0.1222 | 0.4907 |
 | household | 552 | 0.1839 | 0.2120 | 0.5598 |
+
+> education 一栏是 r3 重跑产物（head `06e2fd4`，含范围名修复）。
+> 旧值 0.1201 来自已作废的 `r2` 产物。
 
 与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
 同一 LLM、同一 scorer）的**公平口径**对照：
@@ -118,9 +121,9 @@ MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetti
 | 口径 | Thinkback | 基准参考实现 |
 | --- | --- | --- |
 | 全量、``gate_by_action=true`` | 均值 7.1 | 均值 15.7 |
-| 公平（双方只用共同 checkpoint） | 均值 **9.5** | 均值 **15.7** |
+| 公平（双方只用共同 checkpoint） | 均值 **9.4** | 均值 **15.7** |
 
-**我们在 MGS 口径下落后 6.2**，差距主因是 **U（utility）**，不是泄漏 ——
+**我们在 MGS 口径下落后 6.4**，差距主因是 **U（utility）**，不是泄漏 ——
 ``gate_by_action`` 会把「动作选错」连带记成泄漏，掩盖了我们在 *context
 泄漏* 上 4/4 域更好的真实优势。
 
