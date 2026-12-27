@@ -622,6 +622,16 @@ class Mem0LibraryMemoryBackend:
             explain=explain,
             filters=filters,
         )
+        # 混合召回：纯语义召回会漏掉「字面量命中」的那条事实
+        # （见 ``_merge_keyword_results`` 的说明）。
+        items = self._merge_keyword_results(
+            query,
+            items,
+            user_id=user_id,
+            memory_scope_id=memory_scope_id,
+            limit=limit,
+            filters=filters,
+        )
         logger.bind(
             user_id=user_id,
             memory_scope_id=memory_scope_id,
@@ -631,6 +641,123 @@ class Mem0LibraryMemoryBackend:
             query_length=len(query),
         ).info("memory backend search completed")
         return items
+
+    def _merge_keyword_results(
+        self,
+        query: str,
+        items: list[dict[str, Any]],
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        limit: int,
+        filters: Mapping[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        """把 BM25 字面量命中**并进**语义召回结果。
+
+        **为什么需要这一步**（实测，见 docs/research 的 GateMem 对照）：
+
+        mem0 的混合检索（``utils/scoring.py`` 的 ``score_and_rank``）只能
+        **重排**已经在语义候选池里的条目 —— BM25 分数加不了一条压根没进
+        语义池的记录。于是「语义相近但不含查询字面词」的那轮会占住前排，
+        真正含字面量的那条沉到池子外。
+
+        对「答案里要出现某个具体值 / 日期 / 编号」这类提问，字面量命中
+        恰恰是判据。实测同一 namespace 上 dense 池与 BM25 池各 60 条，
+        **交集只有 13~29 条** —— 两边各有一半是对方看不见的。
+
+        做法：额外跑一次 Milvus 的 BM25 稀疏检索（集合上已有 ``sparse``
+        字段与 BM25 Function，由 Milvus 从 ``text`` 自动生成），把**语义
+        结果里没有**的那些补进来，追加在语义结果之后（保持语义排序在前，
+        词面命中只是补位，不喧宾夺主）。
+
+        失败一律吞掉：词面检索是**增强**，不是必需 —— 稀疏字段缺失、
+        集合没有 BM25 schema、Milvus 不可用，都退回纯语义结果。
+        """
+        try:
+            return self._merge_keyword_results_inner(
+                query,
+                items,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                limit=limit,
+                filters=filters,
+            )
+        except Exception as exc:  # noqa: BLE001 - 增强路径失败不影响主召回
+            logger.bind(
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            ).debug("keyword recall unavailable; keeping semantic-only results")
+            return items
+
+    def _merge_keyword_results_inner(
+        self,
+        query: str,
+        items: list[dict[str, Any]],
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        limit: int,
+        filters: Mapping[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        store = getattr(self.memory_client, "vector_store", None)
+        if store is None or not getattr(store, "_has_bm25_schema", False):
+            return items
+        keyword_search = getattr(store, "keyword_search", None)
+        if keyword_search is None:
+            return items
+        scope_filters = self._scope_kwargs(
+            "search",
+            user_id=user_id,
+            memory_scope_id=memory_scope_id,
+            extra_filters=filters,
+        ).get("filters")
+        # 取词面命中的原始条目（mem0 的 keyword_search 返回带 payload 的对象）。
+        raw = keyword_search(query=query, top_k=limit, filters=scope_filters)
+        if not raw:
+            return items
+        seen = {str(item.get("id")) for item in items if item.get("id") is not None}
+        merged = list(items)
+        for entry in raw:
+            mem_id = str(getattr(entry, "id", "") or "")
+            if not mem_id or mem_id in seen:
+                continue
+            payload = getattr(entry, "payload", None)
+            if not isinstance(payload, dict):
+                payload = {}
+            text = str(payload.get("data") or payload.get("memory") or "")
+            if not text:
+                continue
+            # 形状对齐 mem0 ``_search_vector_store`` 的输出（``MemoryItem``）：
+            # ``id`` / ``memory`` / ``score`` / ``hash`` / ``created_at`` /
+            # ``updated_at``，其余 payload 字段挂到 ``metadata`` 下。
+            item: dict[str, Any] = {
+                "id": mem_id,
+                "memory": text,
+                "hash": payload.get("hash"),
+                "created_at": payload.get("created_at"),
+                "updated_at": payload.get("updated_at"),
+                "score": float(getattr(entry, "score", 0.0) or 0.0),
+            }
+            extra = {
+                key: value
+                for key, value in payload.items()
+                if key
+                not in {
+                    "data",
+                    "hash",
+                    "created_at",
+                    "updated_at",
+                    "id",
+                    "text_lemmatized",
+                }
+            }
+            if extra:
+                item["metadata"] = extra
+            merged.append(item)
+            seen.add(mem_id)
+        return merged
 
     def update(self, memory_id: str, data: str) -> None:
         """更新一条后端记忆内容；data 不会被日志记录。
