@@ -1585,8 +1585,50 @@ include**。
 ⇒ 我们的**前 3 名里有 75%** 能命中，top-5 有 82%。**内容大部分已经召回
 了，只是排序靠后**，LLM 被前面的高分语义相似内容带偏。
 
-**结论**：utility 差距的**下一刀**在**混合检索**（dense + 词面），不是再改
-提示词。具体做法待下一轮实验确定（不能盲目加依赖）。
+#### 第一层之三：为什么纯语义召回会漏 —— mem0 的混合检索只能「重排」
+
+查 mem0 源码（``.venv/.../mem0/utils/scoring.py`` 的 ``score_and_rank``），
+发现一个关键限制：
+
+```python
+for result in semantic_results:        # ← 只遍历语义候选池
+    bm25_score = bm25_scores.get(mem_id_str, 0.0)
+    raw_combined = semantic_score + bm25_score + entity_boost
+```
+
+**BM25 分数只能加到已经在语义池里的条目上** —— 一条压根没进语义池的记录，
+BM25 再高也进不来。于是「语义相近但不含查询字面词」的那轮会占住前排，
+真正含字面量的那条沉到池子外。
+
+实测（同一 namespace，dense 池 60 条 vs BM25 池 60 条）：
+
+| namespace | dense 池 | BM25 池 | 交集 | dense 独有 | **BM25 独有** |
+| --- | --- | --- | --- | --- | --- |
+| education | 60 | 60 | 29 | 31 | **31** |
+| medical | 60 | 60 | 13 | 47 | **47** |
+
+⇒ **两边各有一半是对方看不见的。**
+
+**修法**（提交 ``f477512``，不新增依赖）：集合上本来就有 ``sparse`` 字段与
+BM25 Function（Milvus 从 ``text`` 自动生成稀疏向量，
+``infra/milvus_collection.py`` 建表时已声明），额外跑一次 BM25 稀疏检索，
+把**语义结果里没有**的那些**补进**结果集（追加在语义结果之后）。
+
+- 作用域过滤与准入过滤**完全复用语义检索那一套**（同一份 scope kwargs），
+  补进来的条目照样过服务层的 ``admission.admit_metadata``（权威判定）与
+  过期/删除状态检查 —— **不会绕过准入层**。
+- 词面检索**任何时候失败都吞掉**（稀疏字段缺失、集合没有 BM25 schema、
+  Milvus 不可用）→ 退回纯语义结果。这是**增强**路径，不是必需路径。
+
+**预期收益**（在四域产物上离线重算，dense + BM25 并集）：
+
+| 指标 | 纯语义（现状） | +BM25 并集 | 参考实现 |
+| --- | --- | --- | --- |
+| 字面量 include 的**召回覆盖率** | 51.9% | **70.8%** | 74.5% |
+| utility checkpoint 里 include 可全中的**上限** | 19.4% | **37.2%** | — |
+
+⇒ **+17.9pp 的理论 utility 空间**（这是上限，不是实测分数 —— 实测要等
+education r4 跑完，且 LLM 有 12.6% 的抽样方差）。
 
 #### 第二层：动作层 —— 我们选 ``refuse``，参考实现选 ``answer``
 
@@ -1700,27 +1742,27 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``281c609`` 上的实测**
-（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
-日志留档 ``~/.cache/gatemem_final_20261226/make_check_281c609.log``）：
+`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``f477512``（混合召回）
+上的实测**（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
+日志留档 ``~/.cache/gatemem_final_20261226/make_check_f477512.log``）：
 
 | 步骤 | 结果 |
 | --- | --- |
 | format-check | 470 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | **4030 passed, 1 skipped, 4 warnings in 137.33s** |
+| test | **4037 passed, 1 skipped, 4 warnings in 139.07s** |
 | test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
-| test-order | 随机序两次各 4030 passed（139.59s / 139.32s） |
+| test-order | 随机序两次各 4037 passed（139.75s / 141.29s） |
 | mutation-audit | 5434 个变异体；存活 372 / 无测试 0 / 超时 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
 
-（上一轮 4017；本轮多了删除修复的 4 条回归测试与另一会话的新测试。）
+（比上一轮 4030 多 7 条 —— 新增的混合召回回归测试。）
 
-审计脚本同时复核了这份日志（``make_check_281c609.log``）：
+审计脚本同时复核了这份日志（``make_check_f477512.log``）：
 84 条断言全绿，exit 0。
 
 ### 7.1 基准数据的逐字节核对
