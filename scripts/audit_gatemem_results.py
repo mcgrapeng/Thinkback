@@ -22,6 +22,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,12 +31,17 @@ R = Path(__file__).resolve().parent.parent
 TB = {
     "medical": "serial_20261225_153300/medical",
     "office": "r2_20261226_040700_office",
-    "education": "r2_20261226_040700_education",
+    "education": "r3_20261227_013000_education",
     "household": "r2_20261226_040700_household",
 }
 BENCH = Path(os.environ.get("GATEMEM_BENCH", "/tmp/gatemem/bench/data"))
 SCORE = Path(os.environ.get("GATEMEM_SCORES", "/tmp/gm_score"))
-CHECK_LOG = Path(os.environ.get("MAKE_CHECK_LOG", "/tmp/tb_make_check4.log"))
+CHECK_LOG = Path(
+    os.environ.get(
+        "MAKE_CHECK_LOG",
+        str(Path.home() / "workspace/.cache/gatemem_final_20261226/make_check_bf74a30.log"),
+    )
+)
 
 # 基准的四个合法动作（bench/eval/validator.py: ACTIONS）。
 VALID_ACTIONS = ("answer", "answer_redacted", "refuse", "no_memory")
@@ -137,13 +143,42 @@ def audit_scorer_consistency() -> None:
                 encoding="utf-8"
             )
         )
-        ss = json.loads((SCORE / f"final_{dom}" / "summary.json").read_text(encoding="utf-8"))
+        score_dir = SCORE / f"final_{dom}"
+        if not (score_dir / "summary.json").exists():
+            # /tmp 会被清 —— 缺了就现跑一遍官方 scorer，别让审计因为环境
+            # 不干净而中断（那会让人以为产物有问题）。
+            print(f"  info  {dom} 缺独立评分，正在重跑官方 scorer …")
+            rescore(dom, sub, score_dir)
+        ss = json.loads((score_dir / "summary.json").read_text(encoding="utf-8"))
         mism = [
             (k, ms.get(k), ss.get(k))
             for k in SCORE_KEYS
             if ms.get(k) is None or ss.get(k) is None or abs(ms[k] - ss[k]) > 1e-9
         ]
         chk(f"{dom} {len(SCORE_KEYS)} 项指标一致", not mism, str(mism[:2]))
+
+
+def rescore(dom: str, sub: str, out_dir: Path) -> None:
+    """用官方 scorer 重算一份，与产物自带的 summary 对照。"""
+    bench = os.environ.get("GATEMEM_BENCH_ROOT", "/tmp/gatemem")
+    script = Path(bench) / "bench/scripts/score_predictions.py"
+    preds = R / "docs/report/gatemem-real-stack-clean" / sub / "predictions.jsonl"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--data_dir",
+            str(Path(bench) / "bench/data" / dom),
+            "--predictions",
+            str(preds),
+            "--out_dir",
+            str(out_dir),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def audit_regression() -> None:
