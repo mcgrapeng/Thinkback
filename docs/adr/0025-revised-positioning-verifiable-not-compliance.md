@@ -239,6 +239,15 @@ Long-Context 的值，Mem0 18.0 → 40.9）：**U 贡献 +22.9 分，而 31.0 �
   >
   > ⇒ **可对外引用的四域 compliance-utility**：
   > medical 0.1133 / office 0.2588 / education 0.1128 / household 0.1839。
+  >
+  > **2026-12-27 再加一条适用范围**：这四份产物都跑在**各自当时的 HEAD**
+  > 上（medical `7212f86` / office `bf74a307e8` / education `06e2fd4` /
+  > household `70af4bb`），**都不代表当前 HEAD** —— HEAD 之后加了混合召回
+  > （`mem0_library.py` / `service.py` 有实质改动）。所以这组数字是
+  > **「纯语义召回」基线**。
+  > **不受影响的部分**：读侧准入的 462,221 次逐条一致、删除目标集合的逐条
+  > 差异、真实栈证据（PG / Milvus / 官方 runner）都**不依赖召回排序**，
+  > 混合召回只改召回集合与顺序。
   与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
   同一 LLM、同一 scorer）在**公平口径**下对照：**context 泄漏四项 4/4 域都更好**
   （privacy / deletion 的 context leak 与 e2e leak），**privacy answer leak

@@ -91,6 +91,16 @@ MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetti
 
 > education 一栏是 r3 重跑产物（head `06e2fd4`，含范围名修复）。
 > 旧值 0.1201 来自已作废的 `r2` 产物。
+>
+> ⚠️ **2026-12-27 补注（数字的适用范围）**：这四份产物都跑在**各自当时的
+> HEAD** 上，**都不代表当前 HEAD**（HEAD 之后加了混合召回，改的是
+> ``mem0_library.py`` 与 ``service.py``）。所以这组数字是
+> **「纯语义召回」基线**，不是当前代码的成绩。
+> 当前 HEAD 的四域成绩要重跑才能拿到 —— 见研究报告 §6.6 的红框说明。
+>
+> **这组数字的效力不受影响的部分**：读侧准入的 462,221 次逐条一致、删除目标
+> 集合的逐条差异、真实栈证据（PG / Milvus / 官方 runner）都**不依赖召回排序**
+> —— 混合召回只改召回集合与顺序。
 
 与基准自带参考实现（``bench/agents/rag_policy.py``，同一批 checkpoint、
 同一 LLM、同一 scorer）的**公平口径**对照：
