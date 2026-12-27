@@ -1418,10 +1418,10 @@ household 0.806。
 **（二）走的确实是真 mem0 后端**（现场跑一行，不是读代码推断）：
 
 ```python
-s = eval_settings(Settings())          # 集合 → agent_semantic_memory_eval
+s = eval_settings(Settings())  # 集合 → agent_semantic_memory_eval
 b = get_memory_backend(s)
-print(type(b).__name__)                        # Mem0LibraryMemoryBackend
-print(isinstance(b, FakeMemoryBackend))        # False
+print(type(b).__name__)  # Mem0LibraryMemoryBackend
+print(isinstance(b, FakeMemoryBackend))  # False
 print(LegacyBackendEngine(b).capabilities)
 # RETAIN|RECALL|POINT_LOOKUP|BULK_LIST|SCOPED_ERASE|HISTORY_PURGE|
 # CALLER_EXTRACTION|SCORE_BREAKDOWN|SOURCE_REF_LOOKUP|RETRIEVE_FILTERS_BEFORE_TOPK
