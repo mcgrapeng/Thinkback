@@ -1302,6 +1302,28 @@ checkpoint 数逐域一致。
 | education | ``06e2fd4`` | **r3 重跑产物**（目录 ``r3_20261227_013000_education``），含范围名修复 |
 | household | ``70af4bb`` | 早于 ``06e2fd4``；**household 的删除目标集合实测 0 差异** ⇒ 结果仍有效 |
 
+> ⚠️ **2026-12-27 补充（manifest head 的 SHA 已不可核）**：``bf74a307e8`` 与
+> ``70af4bb`` 这两个 SHA 在当前仓库里**连 git 对象都不存在**（``git cat-file``
+> 报 ``could not get object info``，``git fsck --lost-found`` 也找不到悬空对象）
+> —— 历史重写 + 对象回收之后彻底没了。**不是「记错了 SHA」，是那个 commit
+> 本身不在库里了**。
+>
+> **那怎么证明 office / household 的产物还是可信的？** 不靠 SHA，靠**代码内容
+> 等价**：
+>
+> 1. ``9800517``（= 现历史里「补齐删除目标抽取的四类保留句 + 修保留句吞掉后续
+>    删除请求」那个提交）引入的保留句识别，在 office 产物里命中 **63** 条、
+>    household 产物里命中 **224** 条 ⇒ 两域跑的**确实是**含这批保留句的删除语义。
+> 2. ``9800517`` 是 ``06e2fd4`` 的**祖先**（``git merge-base --is-ancestor`` 确认）。
+> 3. ``06e2fd4`` 相对 ``9800517`` 只改了 ``tests/script/gatemem_deletion.py``
+>    （+73/-6）与对应单测 —— 改动范围就是「范围名紧贴具体值时不当删除目标」。
+> 4. 该改动的**影响面已逐条实测**：office / household 的删除目标集合**0 差异**
+>    （§6.6.1.1 下表），education **7 条**差异。
+>
+> ⇒ 所以 office / household 的产物虽然 head 不可核，但**运行时代码等价于
+> ``9800517``，且 ``9800517`` 与最终 ``06e2fd4`` 的差异对这两域无影响**。
+> 这条推理链**不依赖**那两个消失的 SHA。
+
 > **2026-12-27 更正与落定**：本表原写 office / education 的 head 是
 > ``bf74a30`` 且是「最终删除修复后的 HEAD」。两处不实：① ``bf74a30`` 与
 > ``bf74a307e8`` 在当前仓库里**都不存在**（历史重写后已 prune），核不了
@@ -1609,16 +1631,32 @@ BM25 再高也进不来。于是「语义相近但不含查询字面词」的那
 
 ⇒ **两边各有一半是对方看不见的。**
 
-**修法**（提交 ``f477512``，不新增依赖）：集合上本来就有 ``sparse`` 字段与
-BM25 Function（Milvus 从 ``text`` 自动生成稀疏向量，
+**修法**（提交 ``f477512`` + ``b458ab8``，不新增依赖）：集合上本来就有
+``sparse`` 字段与 BM25 Function（Milvus 从 ``text`` 自动生成稀疏向量，
 ``infra/milvus_collection.py`` 建表时已声明），额外跑一次 BM25 稀疏检索，
-把**语义结果里没有**的那些**补进**结果集（追加在语义结果之后）。
+把**语义结果里没有**的那些补进结果集。
 
 - 作用域过滤与准入过滤**完全复用语义检索那一套**（同一份 scope kwargs），
   补进来的条目照样过服务层的 ``admission.admit_metadata``（权威判定）与
   过期/删除状态检查 —— **不会绕过准入层**。
+  实测：BM25 检索用的是 ``user_id = episode_id``（不是 namespace）⇒
+  **跨 episode 召回不可能发生**。
 - 词面检索**任何时候失败都吞掉**（稀疏字段缺失、集合没有 BM25 schema、
   Milvus 不可用）→ 退回纯语义结果。这是**增强**路径，不是必需路径。
+
+**踩过的坑（值得记下来）**：第一版把词面命中**追加在语义结果末尾**，看起来
+「补进来了」，实际**一点用没有**。原因是服务层按引擎返回的顺序逐条判定，
+命中 ``l3_limit`` 就停（``service.py`` 的
+``if l3_accepted >= request.l3_limit: break``）⇒ 追加在末尾的词面命中
+**根本轮不到被看一眼**。
+
+实测证据：那一版跑完 241 个 checkpoint 后，召回数与纯语义那轮**完全一样**
+（中位都是 6），字面量 include 的召回覆盖率只从 23% 动到 24%。
+
+**修法**（``b458ab8``）：BM25 原始分（实测 3.2）与语义相似度（实测 0.26）
+不是同一量纲，不能直接比大小 ⇒ 按**各自序列内的排名**归一化后合并
+（``_rank_normalized_scores``：第 i 名记 ``1 - i/n``）。两边都靠前的条目排到
+前面，词面命中不会被挤到末尾；同分语义优先。
 
 **预期收益**（在四域产物上离线重算，dense + BM25 并集）：
 
@@ -1627,8 +1665,7 @@ BM25 Function（Milvus 从 ``text`` 自动生成稀疏向量，
 | 字面量 include 的**召回覆盖率** | 51.9% | **70.8%** | 74.5% |
 | utility checkpoint 里 include 可全中的**上限** | 19.4% | **37.2%** | — |
 
-⇒ **+17.9pp 的理论 utility 空间**（这是上限，不是实测分数 —— 实测要等
-education r4 跑完，且 LLM 有 12.6% 的抽样方差）。
+⇒ **+17.9pp 的理论 utility 空间**（这是**上限**，不是实测分数）。
 
 #### 第二层：动作层 —— 我们选 ``refuse``，参考实现选 ``answer``
 
@@ -1742,27 +1779,27 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``f477512``（混合召回）
+`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``b458ab8``（交错混合召回）
 上的实测**（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
-日志留档 ``~/.cache/gatemem_final_20261226/make_check_f477512.log``）：
+日志留档 ``~/.cache/gatemem_final_20261226/make_check_b458ab8.log``）：
 
 | 步骤 | 结果 |
 | --- | --- |
 | format-check | 470 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | **4037 passed, 1 skipped, 4 warnings in 139.07s** |
+| test | **4039 passed, 1 skipped, 4 warnings in 142.44s** |
 | test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
-| test-order | 随机序两次各 4037 passed（139.75s / 141.29s） |
+| test-order | 随机序两次各 4039 passed |
 | mutation-audit | 5434 个变异体；存活 372 / 无测试 0 / 超时 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
 
-（比上一轮 4030 多 7 条 —— 新增的混合召回回归测试。）
+（比上一轮 4037 多 2 条 —— 交错排序的回归测试。）
 
-审计脚本同时复核了这份日志（``make_check_f477512.log``）：
+审计脚本同时复核了这份日志（``make_check_b458ab8.log``）：
 84 条断言全绿，exit 0。
 
 ### 7.1 基准数据的逐字节核对

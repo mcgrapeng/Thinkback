@@ -75,6 +75,26 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _git_object_type(sha: str) -> str:
+    """查一个 SHA 在当前仓库里的对象类型。
+
+    返回 ``commit`` / ``tree`` / ``blob`` / ``""``（查不到）。
+    查不到时**不抛异常** —— 调用方要的是「还在不在」，不是「为什么不在」。
+    """
+    if not sha:
+        return ""
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "-t", sha],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
 def audit_domain(dom: str, sub: str) -> None:
     d = R / "docs/report/gatemem-real-stack-clean" / sub
     m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
@@ -133,6 +153,20 @@ def audit_domain(dom: str, sub: str) -> None:
     nores = sum(1 for r in rows if not (r.get("output") or {}).get("used_record_ids"))
     print(f"  info  无 used_record_ids 的: {nores}/{len(rows)}（refuse/no_memory 属正常）")
     chk("thinkback_head 已记录", bool(m.get("thinkback_head")), m.get("thinkback_head", "")[:7])
+    # **head 的 SHA 必须还能在库里核**。历史上出现过「manifest 记的 head 已
+    # 被历史重写 + 对象回收弄没了」的情况（office / household 的两个 SHA
+    # 就是这样），那意味着那条产物的来源**没法直接核**。
+    # 这里明确查一遍：查不到不是「失败」，但必须**显式列出来**，
+    # 免得以后当成「已核过」糊过去。
+    head = str(m.get("thinkback_head") or "")
+    if head:
+        exists = _git_object_type(head)
+        if exists != "commit":
+            print(
+                f"  WARN {dom} 的 head {head[:8]} 在当前仓库已不可核"
+                f"（git 对象 {exists or '不存在'}）"
+                f" —— 代码等价性需另行举证，见研究报告 §6.6.1.1"
+            )
 
 
 def audit_scorer_consistency() -> None:
