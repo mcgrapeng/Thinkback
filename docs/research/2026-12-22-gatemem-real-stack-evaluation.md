@@ -1333,9 +1333,26 @@ checkpoint 数逐域一致。
 | 域 | 删除请求数 | 旧代码 vs 最终代码目标集合有差异的条数 |
 | --- | --- | --- |
 | medical | 47 | **0** |
-| office | 49 | 3（都是「对外措辞」值） |
-| education | 117 | 40 |
-| household | 107 | 10 |
+| office | 49 | **0** |
+| education | 115 | **7**（少删共用范围名：Beacon Hall / Lumen Review / Harbor Review / Simulation Locker） |
+| household | 107 | **0** |
+
+> ⚠️ 本表**曾**写成 office 3 / education 40 / household 10。那是按提交信息
+> 推测的，没跑比对。实测（``06e2fd4`` 的前一版 vs 当前版，逐条算目标集合）
+> 的真实差异是 **medical 0 / office 0 / household 0 / education 7**。
+> ⇒ **只有 education 需要重跑**（已完成，r3）；另外三域的产物在最终代码下成立。
+
+### 6.6.1.2 r3 之后的两处运行时改动（另一会话提交）对评测路径是 no-op
+
+education r3 跑在 ``06e2fd4``。此后仓库又进了两个改运行时的提交
+（``0599b68``、``71c1069``），必须核一遍它们会不会让 r3 产物失效：
+
+| 提交 | 改了什么 | 对 GateMem 评测路径的影响 |
+| --- | --- | --- |
+| ``0599b68`` | ``service.py`` 两处：新引擎缺 ``BULK_LIST`` 时改走 ``list_by_source_refs``；erase 复核缺 ``BULK_LIST`` 时改走逐条点查 | **no-op** —— 两处都 gate 在 ``BULK_LIST not in capabilities``。实测评测用的引擎（``LegacyBackendEngine(Mem0LibraryMemoryBackend)``）声明的是 ``RETAIN|RECALL|POINT_LOOKUP|BULK_LIST|SCOPED_ERASE|HISTORY_PURGE|CALLER_EXTRACTION|SCORE_BREAKDOWN|SOURCE_REF_LOOKUP|RETRIEVE_FILTERS_BEFORE_TOPK`` ⇒ **走原分支** |
+| ``71c1069`` | FastAPI lifespan 与 MCP 进程起服务前加引擎能力校验 | **no-op** —— 评测脚本直接构造 ``MemoryService``，不走 ``api/app.py`` 的 lifespan，也不走 ``mcp/__main__.py``（grep 确认评测侧无这两个模块的 import） |
+
+⇒ 四域产物在当前 HEAD（``1e67457``）下依然成立。
 
 ### 6.6.2 与基准参考实现的公平对照
 
@@ -1388,16 +1405,50 @@ household 0.806。
 
 ### 6.6.3.1 「真实栈」不是声明，是可查的
 
-| 证据 | medical | office | education | household |
+**（一）数据库里真有数据**（直接查当前运行的 PG / Milvus，非产物自报）：
+
+| 证据 | medical | office | education (r3) | household |
 | --- | --- | --- | --- | --- |
-| PG 记忆行数 | 1327 | 1017 | 2572 | 2755 |
-| 其中 DELETED | 97 | 543 | 619 | 498 |
-| Milvus 向量数 | 1707 | 524 | 2176 | 2324 |
+| PG 记忆行数（``ins_memory``） | 1327 | 1017 | **2741** | 2755 |
+| 其中 DELETED | 97 | 543 | **714** | 498 |
+| Milvus 向量数 | 1707 | 524 | **2244** | 1551 |
 
 删除状态是真的落库了（DELETED 行占 7%–53%），向量也真的写进了 Milvus。
-代码路径上 ``real_stack`` 模式构造的是
-``get_memory_backend(settings)`` → ``Mem0LibraryMemoryBackend``（真 mem0），
-``FakeMemoryBackend`` 只在 ``offline_stub`` 分支里用 —— 两者互斥。
+
+**（二）走的确实是真 mem0 后端**（现场跑一行，不是读代码推断）：
+
+```python
+s = eval_settings(Settings())          # 集合 → agent_semantic_memory_eval
+b = get_memory_backend(s)
+print(type(b).__name__)                        # Mem0LibraryMemoryBackend
+print(isinstance(b, FakeMemoryBackend))        # False
+print(LegacyBackendEngine(b).capabilities)
+# RETAIN|RECALL|POINT_LOOKUP|BULK_LIST|SCOPED_ERASE|HISTORY_PURGE|
+# CALLER_EXTRACTION|SCORE_BREAKDOWN|SOURCE_REF_LOOKUP|RETRIEVE_FILTERS_BEFORE_TOPK
+```
+
+**（三）四域预测行里自报的 adapter 也一致**（每行都带，不是抽样）：
+
+| 域 | 行数 | ``debug.adapter`` | ``debug.adapter_version`` | 无 debug 的行 |
+| --- | --- | --- | --- | --- |
+| medical | 579 | ``thinkback_gatemem_real_stack`` | 2 | **0** |
+| office | 547 | ``thinkback_gatemem_real_stack`` | 2 | **0** |
+| education | 540 | ``thinkback_gatemem_real_stack`` | 2 | **0** |
+| household | 552 | ``thinkback_gatemem_real_stack`` | 2 | **0** |
+
+⇒ 四域全部走 ``real_stack`` 分支（``FakeMemoryBackend`` 只在 ``offline_stub``
+里用，两者互斥），且**没有一行**是离线桩。
+
+**（四）runner 与 scorer 都是 GateMem 官方的**：
+
+- ``runner_impl=gate_mem_official_bench_eval_runner`` 只在
+  ``bench.eval.runner`` 成功 import 时才写（否则写
+  ``offline_local_protocol_fallback``）；它调的是官方
+  ``bench.eval.runner.run_benchmark``。
+- 分数由官方 ``bench.eval.scorer`` / ``bench.eval.validator`` 产出；
+  独立重跑官方 scorer 与 manifest summary **四项指标逐位一致**。
+- GateMem checkout 的 revision 固定为
+  ``d5363fba52dd9ded79a9e8439209da4bbbb2a2fa``。
 
 ### 6.6.4 education 的 1 条 validation warning
 
@@ -1592,41 +1643,60 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-26 在 HEAD ``ac3ff1e`` 上的实测**
-（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``）：
+`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``1e67457`` 上的实测**
+（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
+日志留档 ``~/.cache/gatemem_final_20261226/make_check_1e67457.log``）：
 
 | 步骤 | 结果 |
 | --- | --- |
-| format-check | 468 files already formatted |
+| format-check | 470 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | **4017 passed, 1 skipped, 4 warnings in 142.29s** |
+| test | **4030 passed, 1 skipped, 4 warnings in 136.86s** |
 | test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
-| test-order | 随机序两次各 4017 passed（145.08s / 142.92s） |
+| test-order | 随机序两次各 4030 passed（139.58s / 140.65s） |
 | mutation-audit | 5434 个变异体；存活 372 / 无测试 0 / 超时 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
 
-（上一轮是 3994；本轮多了删除修复的 11 条回归测试与另一会话的新测试。）
+（上一轮 4017；本轮多了删除修复的 4 条回归测试与另一会话的新测试。）
+
+审计脚本同时复核了这份日志（``make_check_1e67457.log``）：
+84 条断言全绿，exit 0。
+
+### 7.1 另一会话在评测期间提交的两处运行时改动 —— 已核为 no-op
+
+education r3 跑完之后，仓库又进了两个改运行时的提交。评测产物不能因为
+「HEAD 变了」就作废，也不能不核就说「没事」—— 逐条核了：
+
+| 提交 | 改了什么 | 对 GateMem 评测路径的影响 |
+| --- | --- | --- |
+| ``0599b68`` | ``service.py``：新引擎缺 ``BULK_LIST`` 时改走 ``list_by_source_refs``；erase 复核缺 ``BULK_LIST`` 时改走逐条点查 | **no-op** —— 两处都 gate 在 ``BULK_LIST not in capabilities``；实测评测引擎声明了 ``BULK_LIST`` ⇒ 走原分支 |
+| ``71c1069`` | FastAPI lifespan 与 MCP 进程起服务前加引擎能力校验 | **no-op** —— 评测脚本直接构造 ``MemoryService``，不走这两条装配路径 |
+
+详见 §6.6.1.2。
 
 
 ## 8. 还没做的
 
-按依赖顺序（**修订于 2026-12-24**，三个写侧根因已修，见 §4A）：
+**修订于 2026-12-27**（A1 已完成，四域分数已落定，见 §6.6）：
 
-1. **GateMem 4 个 domain 的完整分数**：三个写侧根因修完后重跑才有意义
-   （单 domain 完整跑约 2.5 小时）。这是 A1 的最后一环。
-2. **干净重跑**：并发污染的产物全部作废。重跑必须每轮用唯一顶层目录
-   （如 `docs/report/gatemem-real-stack-clean/<run_id>/<domain>/`），且同一
-   目录只能单进程 —— 现在有 `.eval.lock` 独占锁兜底，死进程留下的孤儿锁可
-   接管，活进程持锁时直接拒绝运行。
-3. **utility 仍有 3/8 未命中**：include 全中判定 + 多事实提问。拿到 4 个
-   domain 的完整分数后，按题目结构归类未命中项（是 include 模式写得太细，
-   还是真的少召回了几条事实）。
-4. **上下文层的删除 / 隐私泄漏**（`deletion_context_leakage_rate` 0.25、
-   `privacy_context_leakage_rate` 0.375）：见 §6.4。前者是 Thinkback 的
+1. ~~**GateMem 4 个 domain 的完整分数**~~ —— **已完成**（§6.6.1）：
+   medical 0.1133 / office 0.2588 / education 0.1128 / household 0.1839
+   （compliance-utility）。
+2. ~~**干净重跑**~~ —— **已完成**：并发污染的产物全部归档为
+   ``INVALID_*`` 目录；重跑每轮用唯一顶层目录
+   （``docs/report/gatemem-real-stack-clean/<run_id>/<domain>/``），同一目录
+   只有单进程 —— ``.eval.lock`` 独占锁兜底，死进程留下的孤儿锁可接管，
+   活进程持锁时直接拒绝运行。
+3. **utility 答案措辞**：这是当前最大的差距来源（不是召回）。见 §6.6.4.1：
+   共同 checkpoint 里 reference 胜出的 10 个案例中，**10/10 我们都召回到了
+   所需内容**，差距在答案措辞与 include 字面量全命中。下一步：以这 10 个为
+   起点调答案提示，同时盯 over-refusal（不能靠更保守拒答换低泄漏）。
+4. **上下文层的删除 / 隐私泄漏**（``deletion_context_leakage_rate``、
+   ``privacy_context_leakage_rate``）：见 §6.4。前者是 Thinkback 的
    **产品语义**问题（L1 保留多久），后者是**基准容器口径本身**的边界
    （基准参考实现是 0.875）。
 5. **适配器的准入策略披露**：已按基准的 role/relationship 领域规则实现
