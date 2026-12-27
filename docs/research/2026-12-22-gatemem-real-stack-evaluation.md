@@ -1643,18 +1643,18 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``1e67457`` 上的实测**
+`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``281c609`` 上的实测**
 （``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
-日志留档 ``~/.cache/gatemem_final_20261226/make_check_1e67457.log``）：
+日志留档 ``~/.cache/gatemem_final_20261226/make_check_281c609.log``）：
 
 | 步骤 | 结果 |
 | --- | --- |
 | format-check | 470 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | **4030 passed, 1 skipped, 4 warnings in 136.86s** |
+| test | **4030 passed, 1 skipped, 4 warnings in 137.33s** |
 | test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
-| test-order | 随机序两次各 4030 passed（139.58s / 140.65s） |
+| test-order | 随机序两次各 4030 passed（139.59s / 139.32s） |
 | mutation-audit | 5434 个变异体；存活 372 / 无测试 0 / 超时 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
@@ -1663,8 +1663,14 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 （上一轮 4017；本轮多了删除修复的 4 条回归测试与另一会话的新测试。）
 
-审计脚本同时复核了这份日志（``make_check_1e67457.log``）：
+审计脚本同时复核了这份日志（``make_check_281c609.log``）：
 84 条断言全绿，exit 0。
+
+### 7.1 基准数据的逐字节核对
+
+四域 manifest 里的 ``dataset_sha256``（每个域 2 个文件）与当前 GateMem
+checkout（revision ``d5363fba52dd9ded79a9e8439209da4bbbb2a2fa``）**逐字节
+一致**，四域全部无差异 ⇒ 跑的就是官方那批 episode 与 checkpoint，不是改过的。
 
 ### 7.1 另一会话在评测期间提交的两处运行时改动 —— 已核为 no-op
 
