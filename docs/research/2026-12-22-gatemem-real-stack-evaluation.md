@@ -1334,8 +1334,18 @@ checkpoint 数逐域一致。
 > 2. ``9800517`` 是 ``06e2fd4`` 的**祖先**（``git merge-base --is-ancestor`` 确认）。
 > 3. ``06e2fd4`` 相对 ``9800517`` 只改了 ``tests/script/gatemem_deletion.py``
 >    （+73/-6）与对应单测 —— 改动范围就是「范围名紧贴具体值时不当删除目标」。
-> 4. 该改动的**影响面已逐条实测**：office / household 的删除目标集合**0 差异**
->    （§6.6.1.1 下表），education **7 条**差异。
+> 4. **逐轮重算（当前 HEAD 的删除模块 vs ``9800517`` 的删除模块）**：
+>
+>    | 域 | 删除目标集合有差异的**删除请求**轮 | 有差异的**非删除请求**轮 |
+>    | --- | --- | --- |
+>    | medical | **0** | 2 |
+>    | office | **0** | 0 |
+>    | education | **7** | 242 |
+>    | household | **0** | 13 |
+>
+>    ⇒ **删除请求上的差异只有 education 的 7 条**。非删除请求轮上的差异
+>    （household 13、medical 2）**不触发任何删除**（那些轮是「Current Friday
+>    snapshot:」「Updating checkout:」这类状态陈述），因此对产物无影响。
 >
 > ⇒ 所以 office / household 的产物虽然 head 不可核，但**运行时代码等价于
 > ``9800517``，且 ``9800517`` 与最终 ``06e2fd4`` 的差异对这两域无影响**。
@@ -1352,6 +1362,11 @@ checkpoint 数逐域一致。
 > head ``06e2fd4``，540/540，validation 0 errors）。**office / household /
 > medical 的删除目标集合实测 0 差异** ⇒ 它们的产物在 ``06e2fd4`` 之下依然
 > 成立，不需要重跑。
+>
+> **「0 差异」的准确口径**（2026-12-27 补精确）：指**删除请求轮**上的差异为 0。
+> 非删除请求轮上仍有差异（medical 2 轮、household 13 轮、education 242 轮），
+> 但那些轮**不触发删除**（是「Current Friday snapshot:」「Updating checkout:」
+> 这类状态陈述），对产物无影响。上表的逐轮重算明细见本节上方的举证链。
 
 **medical 早 9 个提交，是否还能用？** 逐个核了那 9 个提交里碰运行时的部分：
 
