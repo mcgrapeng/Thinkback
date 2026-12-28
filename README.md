@@ -569,6 +569,37 @@ make check         # definition of done: format + lint + typecheck + test + muta
 
 Operations in [docs/RUNBOOK.md](docs/RUNBOOK.md), architecture in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+#### Dependency version floors
+
+This project uses its own `.venv` (`uv run` / `uv.lock`), so it is **not** exposed to
+the shared system Python that the other liaohe projects install into. That isolation is
+the primary defence: `uv.lock` pins exact versions and `uv run` resolves inside this
+project's virtualenv.
+
+A second line of defence exists for the shared environment on this machine:
+`~/.config/pip/constraints.txt` sets version floors that `pip` enforces via
+`PIP_CONSTRAINT` (set in `~/.zprofile`). It refuses a downgrade with
+`ResolutionImpossible` instead of silently installing an older release. Current
+floors:
+
+| Package | Floor | Why |
+|---|---|---|
+| `pydantic-settings` | `>=2.13.1` | Config-source resolution changed around 2.13; environment-variable overrides stop taking effect below it |
+| `sqlalchemy` | `>=2.0.49` | Fixes an asyncpg connection-pool issue that shows up as intermittent disconnects on long-lived connections |
+| `alembic` | `>=1.18.4` | Migration APIs used by this schema were added in the 1.18 line |
+
+These floors apply to `pip` inside the shared environment, **not** to this project's
+`.venv` — `PIP_CONSTRAINT` is not visible from inside a virtualenv. This project's own
+CVE gate (`make audit`, run in CI as `supply-chain-audit`) scans the tree resolved from
+`uv.lock`, so the virtualenv is already pinned independently. The shared-environment
+floors matter for the other projects that do install into that environment, and for
+keeping the two in step.
+
+The rule for adding a floor: at least two projects must declare the package
+independently, the intersection of their declared specifiers must be non-empty and
+contain the currently installed version, and only a lower bound (`>=`) may be
+pinned — never `==`, which would lock every other project out of upgrading.
+
 <img src="assets/rule.svg" alt="" width="100%">
 
 ## 06 · License

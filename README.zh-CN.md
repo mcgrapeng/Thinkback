@@ -512,6 +512,30 @@ make check         # 完成定义：format + lint + typecheck + test + mutation 
 
 运维手册见 [docs/RUNBOOK.md](docs/RUNBOOK.md)，架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+#### 依赖版本下限
+
+本项目用自己的 `.venv`（`uv run` / `uv.lock`），**不受** liaohe 其它项目共用的系统
+Python 影响。隔离是第一道防线：`uv.lock` 钉死精确版本，`uv run` 只在本项目的虚拟环境
+里解析。
+
+共享环境上还有第二道防线：本机 `~/.config/pip/constraints.txt` 写版本下限，经
+`~/.zprofile` 的 `PIP_CONSTRAINT` 生效，pip 遇到低于下限的版本直接
+`ResolutionImpossible`，而不是静悄悄装上旧版。当前下限：
+
+| 包 | 下限 | 原因 |
+|---|---|---|
+| `pydantic-settings` | `>=2.13.1` | 2.13 前后配置来源解析行为有别，低于此版本环境变量覆盖会失效 |
+| `sqlalchemy` | `>=2.0.49` | 修了 asyncpg 驱动下的连接池问题，低于此版本长连接会偶发断连 |
+| `alembic` | `>=1.18.4` | 本仓 schema 用到的迁移 API 是 1.18 线才有的 |
+
+这些下限只作用于**共享环境**里的 pip，**不作用于**本项目的 `.venv`——虚拟环境里
+看不到 `PIP_CONSTRAINT`。本仓自己的 CVE 门禁（`make audit`，CI 里是
+`supply-chain-audit`）扫的是从 `uv.lock` 解析出的依赖树，虚拟环境已独立钉死。
+共享环境的下限对**装进那个环境的其它项目**才有约束力，作用是让两边版本保持同一条线。
+
+加下限的规则：至少两个项目独立声明该包、声明的交集非空且含当前安装版本、只钉下界
+`>=` 不钉 `==`——`==` 会把其它所有项目锁死在外。
+
 <img src="assets/rule.svg" alt="" width="100%">
 
 ## 06 · 许可证
