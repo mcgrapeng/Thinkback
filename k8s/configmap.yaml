@@ -32,6 +32,8 @@ data:
   MILVUS_DATABASE: default
 
   # LLM 和 Embedding 配置
+  # L3 记忆引擎：按这里选择引擎适配器，默认 mem0；未注册名字启动期报错。
+  MEMORY_ENGINE: mem0
   # OpenAI-compatible LLM endpoint 地址。
   MEMORY_LLM_BASE_URL: https://dashscope.aliyuncs.com/compatible-mode/v1
   # OpenAI-compatible Embedding endpoint 地址。

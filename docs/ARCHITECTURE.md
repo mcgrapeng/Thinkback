@@ -32,12 +32,12 @@ Milvus collection / `LONG_TERM_SCOPE_ID`）沿用 `thinkback`，
 │  service.py     MemoryService 编排器（append/recall/delete/…）   │
 │  schemas.py     API DTO（Pydantic，含校验器）                     │
 │  repositories/  MemoryRepository 端口实现（in_memory/sqlalchemy） │
-│  backends/      MemoryBackend 端口实现（fake/mem0_library）       │
+│  backends/      MemoryBackend 实现 + 引擎注册表（fake/mem0_library/registry）│
 ├─────────────────────────────────────────────────────────────────┤
 │  基础设施层 infra/                                               │
 │  config.py  pydantic-settings 配置（生产禁 .env 兜底）            │
 │  database/  async engine + ORM models + alembic migration        │
-│  readiness.py  database/milvus/mem0 三探针聚合                    │
+│  readiness.py  database + 当前 MEMORY_ENGINE 声明的探针聚合              │
 │  logging / structured_logging  loguru + trace_id + 指标           │
 ├─────────────────────────────────────────────────────────────────┤
 │  领域层 domain/（零外部依赖，仅标准库）                            │
@@ -63,7 +63,7 @@ Milvus collection / `LONG_TERM_SCOPE_ID`）沿用 `thinkback`，
 ```text
                     ┌──────────────────────────────┐
   会话网关 ──HTTP──▶ │ thinkback API (FastAPI)  │──▶ PostgreSQL (L1/L2/索引/任务)
-  (上游鉴权/限流)    │  + 内嵌 gRPC server           │──▶ Mem0 Library ─▶ Milvus (L3 向量)
+  (上游鉴权/限流)    │  + 内嵌 gRPC server           │──▶ 当前引擎（MEMORY_ENGINE，默认 mem0 Library ─▶ Milvus）
                     │  + L3 后台线程池(async 模式)   │──▶ LLM endpoint（mem0 抽取）
                     └──────────────────────────────┘         Embedding endpoint
 ```
@@ -101,12 +101,13 @@ src/thinkback/
 │   │   ├── in_memory.py       # 测试/开发实现
 │   │   └── sqlalchemy.py      # 生产实现（独立事件循环线程桥接 async PG）
 │   └── backends/
+│       ├── registry.py        # 引擎注册表：MEMORY_ENGINE → EngineFactory（默认 mem0）
 │       ├── fake.py            # 测试后端（对齐 _call 异常包装语义）
-│       └── mem0_library.py    # 生产后端（唯一接触 mem0/Milvus 的模块）
+│       └── mem0_library.py    # mem0 适配器后端（接触 mem0/Milvus）
 ├── infra/
 │   ├── config.py              # Settings（分组校验；生产禁 .env）
 │   ├── database/{engine,models,base,migration}.py
-│   ├── readiness.py           # database/milvus/mem0 并发探针（单探针超时收敛为 not_ready）
+│   ├── readiness.py           # database + 当前引擎声明探针并发聚合（单探针超时收敛为 not_ready）
 │   ├── milvus.py              # 启动期 lazy CREATE DATABASE
 │   ├── logging.py / structured_logging.py
 ├── api/                       # HTTP：app(工厂+lifespan) / health / memory / dependencies
@@ -248,8 +249,8 @@ GetTask / GetL3BackgroundStatus`，server reflection 已启用；
 `active|stale|dirty|rebuilding`；memory `ACTIVE|DELETED|SUPERSEDED|SUPPRESSED(未启用)`；
 task `pending|running|completed|failed|dead_letter`（重试上限 5 → dead_letter）。
 
-L3 向量数据在 Milvus（collection=thinkback，COSINE，1024 维），
-由 mem0 独占读写；PG 只存治理索引，召回过滤不得绕过 mem0 直查向量库。
+L3 向量数据由当前引擎（`MEMORY_ENGINE`，默认 mem0）与它的存储承载（默认 collection=thinkback，COSINE，1024 维）；
+PG 只存治理索引，召回过滤不得绕过引擎适配器直查向量库。
 
 ---
 

@@ -235,7 +235,7 @@ def test_default_memory_service_uses_sql_repository(monkeypatch) -> None:
             super().__init__()
 
     monkeypatch.setattr(dependencies, "_memory_service", None)
-    monkeypatch.setattr(dependencies, "Mem0LibraryMemoryBackend", FakeHttpBackend)
+    monkeypatch.setattr(dependencies, "get_memory_backend", lambda _s: FakeHttpBackend())
     service = dependencies.get_memory_service()
 
     assert isinstance(service.repository, SqlAlchemyMemoryRepository)

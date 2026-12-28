@@ -156,7 +156,7 @@ splitting state.
 | --- | --- |
 | `GET /health` | Basic process info (version, environment) |
 | `GET /health/live` | Liveness probe |
-| `GET /health/ready` | Readiness probe (PostgreSQL / Milvus / Mem0) |
+| `GET /health/ready` | Readiness probe (PostgreSQL + current `MEMORY_ENGINE` probes; default adapter checks Milvus / Mem0) |
 | `GET /health/metrics` | Prometheus metrics (text exposition) |
 
 ### Prometheus metrics

@@ -95,7 +95,7 @@ def _build_service_with_admission(monkeypatch: pytest.MonkeyPatch, enabled: bool
     monkeypatch.setattr(dependencies, "_memory_service", None, raising=False)
     monkeypatch.setattr(dependencies, "SqlAlchemyMemoryRepository", lambda **_: object())
     monkeypatch.setattr(dependencies, "get_memory_backend", lambda _s: object())
-    monkeypatch.setattr(dependencies, "Mem0EngineAdapter", lambda backend: object())
+    monkeypatch.setattr(dependencies, "get_memory_engine", lambda _backend, _s: object())
     monkeypatch.setattr(dependencies, "build_registry_provider", lambda _s: None)
     monkeypatch.setattr(dependencies, "get_l2_summary_composer", lambda _s: None)
     monkeypatch.setattr(dependencies, "build_decay_sweeper", lambda *_a, **_k: None)

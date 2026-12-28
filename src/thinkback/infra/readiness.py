@@ -1,6 +1,7 @@
 """Readiness aggregation for runtime dependencies.
 
-集中编排三项外部依赖（Postgres / Milvus / mem0）的健康检查：
+集中编排依赖健康检查：PostgreSQL + 当前 ``MEMORY_ENGINE`` 选定的引擎声明的探针
+（默认 mem0 适配器声明 Milvus 与 LLM 端点）：
 
 - 每项探针独立并发执行（``asyncio.gather``），单项超时不会拖垮整个
   readiness 端点；
@@ -59,7 +60,7 @@ async def _run_dependency_check(
 
 
 async def collect_readiness(timeout_seconds: float | None = None) -> dict[str, object]:
-    """聚合四项依赖探针，返回 ``{status, dependencies}``。
+    """聚合 PostgreSQL 与当前引擎的依赖探针，返回 ``{status, dependencies}``。
 
     任一 not_ready → 整体 not_ready，便于 K8s readiness 探针触发摘流。
     """
@@ -67,13 +68,17 @@ async def collect_readiness(timeout_seconds: float | None = None) -> dict[str, o
     effective_timeout_seconds = (
         settings.readiness_timeout_seconds if timeout_seconds is None else timeout_seconds
     )
-    readiness_log = logger.bind(timeout_seconds=effective_timeout_seconds)
+    readiness_log = logger.bind(
+        timeout_seconds=effective_timeout_seconds,
+        memory_engine=settings.memory_engine,
+    )
     readiness_log.debug("readiness aggregation started")
-    checks: dict[str, DependencyCheck] = {
-        "database": check_database,
-        "milvus": check_milvus,
-        "mem0": check_mem0_library,
-    }
+    checks: dict[str, DependencyCheck] = {"database": check_database}
+    # 引擎相关探针由注册表提供：换引擎后 readiness 检查的是当前引擎的依赖，
+    # 而不是固定检查 mem0 + Milvus。
+    from thinkback.memory.backends.registry import resolve_engine_factory
+
+    checks.update(resolve_engine_factory(settings.memory_engine).readiness_checks())
     dependencies = dict(
         await asyncio.gather(
             *(

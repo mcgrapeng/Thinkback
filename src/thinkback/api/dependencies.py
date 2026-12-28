@@ -1,8 +1,9 @@
 """API dependency accessors.
 
-提供 FastAPI Depends 注入所需的两个工厂：
+提供 FastAPI Depends 注入所需的工厂：
 - ``get_settings``：返回单例 ``Settings``，常用于业务端点按环境分支。
-- ``get_memory_backend``：按 ``Settings`` 构造 ``Mem0LibraryMemoryBackend``。
+- ``get_memory_backend``：按 ``MEMORY_ENGINE`` 从引擎注册表构造后端实例。
+- ``get_memory_engine``：把后端实例适配成当前引擎选择的 ``MemoryEngine``。
 - ``get_memory_service``：单例 ``MemoryService``，懒加载 + 双重检查锁。
 
 单例生命周期与 FastAPI lifespan 绑定；lifespan 退出时会调用
@@ -18,6 +19,7 @@ from typing import Any
 from loguru import logger
 
 from thinkback.domain.admission import DefaultAdmissionLayer
+from thinkback.domain.engine import MemoryEngine
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.domain.memory_types import (
     MemoryTypeRegistry,
@@ -29,13 +31,8 @@ from thinkback.domain.policy_validation import conflict_policy_findings
 from thinkback.domain.summarization import SummaryComposer
 from thinkback.infra.config import Settings, settings
 from thinkback.infra.llm import OpenAICompatibleLLMClient
-from thinkback.infra.milvus_collection import MilvusMirror
-from thinkback.memory.backends import (
-    Mem0EngineAdapter,
-    Mem0LibraryMemoryBackend,
-    MemoryBackend,
-    build_mem0_library_config,
-)
+from thinkback.memory.backends import MemoryBackend
+from thinkback.memory.backends.registry import resolve_engine_factory
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.l2_refresh import build_default_composer_with
 from thinkback.memory.repositories import SqlAlchemyMemoryRepository
@@ -106,15 +103,18 @@ def get_l2_summary_composer(config: Settings | None = None) -> SummaryComposer |
 
 
 def get_memory_backend(config: Settings | None = None) -> MemoryBackend:
-    """按 ``Settings`` 构造 ``Mem0LibraryMemoryBackend``。
+    """按 ``MEMORY_ENGINE`` 从引擎注册表构造后端实例。
 
-    每次调用都会返回一个新实例（依赖图层面），但 Mem0 内部的 ``Memory.from_config``
-    仍然昂贵，因此生产调用方应复用 ``get_memory_service`` 的后端引用。
+    每次调用都会返回一个新实例（依赖图层面），但多数引擎内部客户端构造
+    昂贵，因此生产调用方应复用 ``get_memory_service`` 的后端引用。
+    未注册的引擎名直接报错，不静默回落。
     """
 
     current_settings = config or settings
+    factory = resolve_engine_factory(current_settings.memory_engine)
     backend_log = logger.bind(
-        backend_type="mem0_library",
+        engine=current_settings.memory_engine,
+        backend_type=factory.name,
         milvus_database=current_settings.milvus_database,
         milvus_collection=current_settings.memory_milvus_collection,
         llm_model=current_settings.memory_llm_model,
@@ -124,39 +124,16 @@ def get_memory_backend(config: Settings | None = None) -> MemoryBackend:
         max_concurrent_reads=current_settings.memory_backend_max_concurrent_reads,
     )
     backend_log.debug("memory backend initialization started")
-    mem0_config = build_mem0_library_config(
-        llm_api_key=current_settings.llm_api_key or "not-required",
-        llm_base_url=current_settings.memory_llm_base_url,
-        embedding_api_key=current_settings.memory_embedding_api_key,
-        embedding_base_url=current_settings.memory_embedding_base_url,
-        milvus_url=current_settings.milvus_url,
-        milvus_token=current_settings.milvus_token,
-        milvus_database=current_settings.milvus_database,
-        collection_name=current_settings.memory_milvus_collection,
-        llm_model=current_settings.memory_llm_model,
-        embedding_model=current_settings.memory_embedding_model,
-        embedding_model_dims=current_settings.memory_embedding_dims,
-        history_db_path=current_settings.mem0_history_db_path,
-        http_client_proxies=current_settings.internal_endpoint_proxy or None,
-        llm_max_tokens=current_settings.memory_llm_max_tokens,
-    )
-    mirror = None
-    if current_settings.memory_milvus_mirror_collection:
-        mirror = MilvusMirror(
-            url=current_settings.milvus_url,
-            database=current_settings.milvus_database,
-            collection=current_settings.memory_milvus_mirror_collection,
-            token=current_settings.milvus_token,
-        )
-    backend = Mem0LibraryMemoryBackend(
-        config=mem0_config,
-        max_concurrent_writes=current_settings.memory_backend_max_concurrent_writes,
-        max_concurrent_reads=current_settings.memory_backend_max_concurrent_reads,
-        collection_analyzer=current_settings.memory_milvus_analyzer,
-        mirror=mirror,
-    )
+    backend = factory.build_backend(current_settings)
     backend_log.debug("memory backend initialized")
     return backend
+
+
+def get_memory_engine(backend: MemoryBackend, config: Settings | None = None) -> MemoryEngine:
+    """把后端实例适配到当前选择引擎的 ``MemoryEngine`` 端口。"""
+    current_settings = config or settings
+    factory = resolve_engine_factory(current_settings.memory_engine)
+    return factory.build_engine(backend)
 
 
 def build_registry_provider(
@@ -260,7 +237,8 @@ def get_memory_service() -> MemoryService:
             if _memory_service is None:  # double-checked locking
                 service_log = logger.bind(
                     repository_type="sqlalchemy",
-                    backend_type="mem0_library",
+                    engine=settings.memory_engine,
+                    backend_type=settings.memory_engine,
                     l3_write_mode=settings.memory_l3_write_mode,
                     l3_executor_workers=settings.memory_l3_executor_workers,
                     l3_max_pending_tasks=settings.memory_l3_max_pending_tasks,
@@ -283,7 +261,7 @@ def get_memory_service() -> MemoryService:
                 _memory_service = MemoryService(
                     repository=repository,
                     backend=backend,
-                    engine=Mem0EngineAdapter(backend),
+                    engine=get_memory_engine(backend, settings),
                     mem0_infer_facts=settings.memory_infer_facts,
                     registry_provider=build_registry_provider(settings),
                     l3_write_mode=settings.memory_l3_write_mode,

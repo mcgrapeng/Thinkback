@@ -112,6 +112,7 @@ kubectl apply -f k8s/secret.example.yaml
 | `MEMORY_EMBEDDING_API_KEY` | Embedding API key；当前 endpoint 不需要鉴权时留空。 |
 | `MEMORY_MILVUS_COLLECTION` | Mem0 写入 Milvus 的 collection 名称，当前为 `thinkback`。 |
 | `MEMORY_EMBEDDING_DIMS` | Embedding 向量维度，必须与 embedding 服务输出一致。 |
+| `MEMORY_ENGINE` | L3 记忆引擎的名字，从引擎注册表解析（默认 `mem0`）。未注册的名字在装配/启动期直接报错。 |
 | `MEMORY_LLM_MODEL` | LLM 模型名称，当前为 `qwen-plus-latest`。 |
 | `MEMORY_EMBEDDING_MODEL` | Embedding 模型名称，当前为 `default-embedding`。 |
 | `MEM0_HISTORY_DB_PATH` | Mem0 Library 本地历史数据库路径，需要挂载可写目录。 |

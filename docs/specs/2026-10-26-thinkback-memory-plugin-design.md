@@ -1,6 +1,6 @@
-# Thinkback 记忆插件化设计（Mem0 固定为 L3 引擎）
+# Thinkback 记忆插件化设计（可插拔 L3 引擎）
 
-日期：2026-10-26 · 状态：待批准 · 修订：v2
+日期：2026-10-26 · 状态：待批准 · 修订：v4
 
 关联文档：
 
@@ -11,6 +11,7 @@
 
 修订记录：
 
+- v4（2026-12-28）：按用户拍板的产品定位重写：**企业 AI 助手的可插拔记忆服务**——三层记忆与治理契约归 Thinkback，L3 记忆引擎可替换（默认 `mem0`）。原 D1「引擎固定为 Mem0」作废（见 D36）；`MEMORY_ENGINE` 与引擎注册表已落地。
 - v3（2026-10-28）：依据真实栈实测（`docs/report/2026-10-28-real-stack-mem0-capability-probe.md`）与一次 grilling 决议修订。混合检索的描述改为实测结论，硬过滤下线改为暂缓，排序与擦除口径补齐，新增 D11–D19。
 - v2 修正：既有计划多项已提交，原文误标为待做；L1 缓存 TTL 已完成；补全文件路径；补齐审计项的阶段归属；把 10-19 计划与“三层保留”冲突的三处显式列出；补入独立 reviewer 提出的 10 个待裁决问题。
 
@@ -20,12 +21,12 @@
 
 | 编号 | 决策 | 影响 |
 | --- | --- | --- |
-| D1 | 引擎固定为 Mem0（mem0ai 2.1.0，Milvus 为其存储） | 不评估 Zep/Graphiti/Letta 替换任何一层 |
+| D1 | （已废止）原「引擎固定为 Mem0」不成立。代码层的 `D1` 是接入层身份绑定，本 spec 不再把 `D1` 用于引擎决定 | 引擎决定改为 D36 |
 | D2 | 三层保留：L1 轮次原文、L2 会话上下文视图、L3 长期事实 | 三层语义由 Thinkback 定义并对外承诺 |
 | D3 | 插件形态是 sidecar/service，外部走版本化 API | 不做进程内嵌入式 SDK（理由见 §13） |
 | D4 | 不引入图存储、不引入 Redis/Celery | 进程内状态迁到 PostgreSQL，单副本起步 |
 | D5 | 服务从未上线，可做破坏性契约变更 | 直接设计 v2 契约，不需要兼容期 |
-| D6 | Mem0 + Milvus 默认开启，是 L3 的必需路径 | 10-19 Task 4.1「Milvus 默认关」不采纳；“纯 PG 跑通全部评测”不是目标 |
+| D6 | 默认引擎 `mem0`（Mem0 Library + Milvus）默认开启，是随包提供的 L3 路径 | 10-19 Task 4.1「Milvus 默认关」不采纳；“纯 PG 跑通全部评测”不是目标；换引擎由 D36 决定 |
 | D7 | L2 保留为层，重写实现而不是删层 | 10-19 Task 3.5「删 L2」不采纳，改为“有界 + 版本化 + 可失效”的上下文视图 |
 | D8 | legacy `/v2/memory/*` 在生产不可达 | 10-19 Task 3.1「旧路由保持可用」不采纳 |
 | D9 | 引擎优先原则：引擎能做的交给引擎，引擎做不好的才补，引擎完全没有的才自己做 | 见 §2.4 能力划分、§2.5 删除清单 |
@@ -55,8 +56,9 @@
 | D33 | 多副本开放有前置清单 | 单副本是当前发布边界，清单见 §6.3 |
 | D34 | 上下文视图是分段结构化的 | 降级版按同样段形状拼接；ADR-0013 |
 | D35 | 抽取指令在服务侧拼接后传给引擎 | 全局在前类型在后；ADR-0014 |
+| D36 | L3 记忆引擎可插拔：`MemoryEngine` 端口 + `EngineCapabilities` 声明 + 引擎注册表；`MEMORY_ENGINE` 选择，默认 `mem0`；未注册名字在装配/启动期直接失败，不静默回落 | 当前随包只注册 `mem0` 一个适配器（见 §3.4）；新增引擎 = 实现端口 + 声明能力 + 注册 `EngineFactory` |
 
-D1+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TTL + procedural + 承诺，Milvus 可选）不是三层模型。本设计保留它的**类型化思路**，但把类型放回三层之内。
+D2+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TTL + procedural + 承诺，Milvus 可选）不是三层模型。本设计保留它的**类型化思路**，但把类型放回三层之内。
 
 ## 1. 目标与非目标
 
@@ -71,7 +73,7 @@ D1+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TT
 
 1. 不做进程内嵌入式库（见 §13）。
 2. 不做知识图谱、多跳关系推理。
-3. 不替换 Mem0，也不承诺 Mem0 之外的抽取质量。
+3. 不在本仓库随包提供第二个引擎适配器；接入其它引擎需实现 `MemoryEngine` 端口并注册 `EngineFactory`（D36），抽取质量由所选引擎决定。
 4. 不在本次范围内重写治理台前端。
 
 ## 2. 与既有计划的关系
@@ -151,7 +153,7 @@ Mem0 OSS 2.1.0（当前安装版本）原生能力与缺口：
 | 删除时清理历史 | 没有 | `delete` 只删向量行，history 表保留旧值 |
 | token 预算 / 上下文装配 | 没有 | `search` 只返回 top-k 事实 |
 
-结论：**L3 的语义归 Mem0**。L1 事件账本、L2 会话上下文、租户与身份、可靠执行、上下文装配、擦除与审计、协议与 SDK 归 Thinkback，因为这些 Mem0 一个都不做。
+结论：**L3 的语义归所选引擎（默认 mem0）**。L1 事件账本、L2 会话上下文、租户与身份、可靠执行、上下文装配、擦除与审计、协议与 SDK 归 Thinkback，因为这些默认引擎一个都不做。
 
 ### 2.5 从 Thinkback 删除（重复造轮子）
 
@@ -162,7 +164,7 @@ Mem0 OSS 2.1.0（当前安装版本）原生能力与缺口：
 | 自造事实排序分（层优先级 + quality + strength） | 约 80 行 | 降为只做预算分配；允许叠加显式信号重排 | 引擎融合分负责同查询内相对序；ADR-0003 |
 | `src/thinkback/memory/decay.py` 清扫器 | 155 行 | 待决 | `expiration_date` 只隐藏不删除，是否保留物理保留期清扫需单独定，见第二轮边界 |
 | 本地 `valid_at/invalid_at` 生命周期 | 约 60 行 | 保留但收窄 | 事实时间 OSS 不支持，只能自建；先只做失效标记，不做 as-of 查询 |
-| 10-19 Task 4.1「Milvus 默认关」 | - | 不采纳 | 引擎既然固定，语义层不能用自造实现替代 |
+| 10-19 Task 4.1「Milvus 默认关」 | - | 不采纳 | 默认引擎需要语义层，不用自造实现替代；其他引擎由 D36 选择 |
 | 治理台 mem0 提示词编辑 | 已删 | 改为按类型传 `add(prompt=...)` | Mem0 原生每次写入可带抽取指令 |
 
 ## 3. 目标架构
@@ -199,7 +201,7 @@ get_source(source_ref)           -> SourceEvent
 | --- | --- | --- | --- |
 | L1 轮次原文 | PostgreSQL `ins_summary_round_journal` | `active / pending_append / deleted_tombstone` | 幂等写入；原文可回放；消息序列不限 user/assistant 两条（支持 tool 与中断回合）；不因召回策略丢失 |
 | L2 会话上下文视图 | PostgreSQL `ins_current_summary` | `active / stale / dirty / rebuilding` | 有界长度、版本化、可失效；陈旧必须标记；删除后不得被旧刷新复活；不复制原文当摘要 |
-| L3 长期事实 | Mem0 + Milvus，PG 侧存治理索引 | `ACTIVE / DELETED / SUPERSEDED / SUPPRESSED` | 语义由 Mem0 负责（抽取、混合检索、去重、过期）；Thinkback 只负责治理索引、来源引用与删除语义 |
+| L3 长期事实 | 由 `MEMORY_ENGINE` 选定的引擎 + 其存储（默认 `mem0` + Milvus），PG 侧存治理索引 | `ACTIVE / DELETED / SUPERSEDED / SUPPRESSED` | 语义由所选引擎负责（抽取、混合检索、去重、过期）；Thinkback 负责治理索引、来源引用与删除语义 |
 
 L2 的实现重写，但层的契约不变。10-19 对 L2 的批评成立：concat 是原文副本不是摘要，llm 模式每次全量刷是 O(N²)。保留层、重写实现：
 
@@ -228,15 +230,16 @@ MemoryScope    tenant_id, namespace, subject_id, session_id
 
 ### 3.4 扩展点
 
-只保留三处真正会变的接缝。
+只保留四处真正会变的接缝。
 
 | 接缝 | 职责 | 今天的实现 | 扩展方式 |
 | --- | --- | --- | --- |
 | `MemoryTypePolicy` | 某类记忆的抽取、准入、冲突、保留、召回路径、审批 | `src/thinkback/domain/slots/`（1,270 行，固定 8 槽位）+ `src/thinkback/memory/service.py` 中约 550 行引用 | 代码注册 + 配置选择 |
 | `MemoryStore` | 记忆记录与索引的持久化 | `src/thinkback/memory/repositories/sqlalchemy.py` | 新表或新后端实现同一契约 |
 | `TransportAdapter` | 外部协议 | HTTP v1、gRPC v1 | v2 契约 + MCP |
+| `MemoryEngine` + `EngineFactory` | L3 事实抽取与语义检索 | `src/thinkback/domain/engine.py` 端口与能力声明；注册表 `src/thinkback/memory/backends/registry.py`，随包适配器 `mem0` | 实现端口、声明能力、注册工厂；`MEMORY_ENGINE` 选择（默认 `mem0`），未注册名启动期失败 |
 
-Mem0 固定为 L3 的默认抽取实现，不作为可替换接缝暴露给调用方。
+治理层（三层记忆、准入、保留、擦除与审计、诚实降级）留在服务层，不随引擎改变。
 
 ## 4. 记忆类型与配置
 
@@ -399,7 +402,7 @@ types:
 
 `erase` 的级联清单必须逐项验证：journal messages、context view 文本、ins_memory 行、Milvus collection、Mem0 SQLite history、进程内缓存、审计日志原文。审计只留范围、数量、时间与操作人。
 
-Mem0 的公开 CRUD 不清理 history 与 messages 表，`delete` 还会追加保留旧值的历史行；history 表结构由 Mem0 内部定义且文件按 Pod 共享。Thinkback 保留对该 SQLite 的定向删除，固定 mem0 2.2.1，表结构或列名不匹配时 fail-visible 并让操作失败，不允许静默跳过。
+Mem0 的公开 CRUD 不清理 history 与 messages 表，`delete` 还会追加保留旧值的历史行；history 表结构由 Mem0 内部定义且文件按 Pod 共享。Thinkback 的 mem0 适配器保留对该 SQLite 的定向删除，为清理 history 绑定 mem0 2.2.1 的内部表结构；表结构或列名不匹配时 fail-visible 并让操作失败，不允许静默跳过。这是 mem0 适配器的实现级约束，不代表引擎不可替换（D36）。
 
 对外承诺分四档：不可召回、逻辑删除、物理擦除、备份过期。当前只宣称前两档与单副本下的第三档，第四档没有机制。单副本是当前发布边界；多副本开放前，引擎侧历史必须先外置。ADR-0001。
 
@@ -541,7 +544,7 @@ P0 与 P1 完成前不发布新接入方。P2 完成才算“插件形态”成�
 
 | # | 问题 | 结论 | 对应 |
 | --- | --- | --- | --- |
-| 4 | Mem0 history 的物理擦除机制 | 保留对 Mem0 SQLite 的定向删除，固定 mem0 2.2.1 并加表结构护栏；对外按四档声明，只宣称前两档与单副本下的第三档 | D11 / ADR-0001 |
+| 4 | Mem0 history 的物理擦除机制 | mem0 适配器保留对 Mem0 SQLite 的定向删除，为清理 history 绑定 mem0 2.2.1 内部表结构并加表结构护栏；对外按四档声明，只宣称前两档与单副本下的第三档 | D11 / ADR-0001 |
 | 5 | gRPC TLS 在哪终止 | 业务面不做 TLS，信任边界是网络；反射保留；并发上限从无限改为有限值 | D18 |
 | 6 | 分类由谁判定，“不落库”是否含 L1 | 判定权在服务端，调用方只能更严格；SENSITIVE/RESTRICTED 连 L1 都不写 | D12 / ADR-0002 |
 | 7 | v2 的 gRPC 是否同步升版；召回是否进幂等缓存 | gRPC 与 HTTP 同步升 v2，语义不分叉；召回不进幂等缓存，超时可安全重试 | D16 |
@@ -628,6 +631,6 @@ P0 与 P1 完成前不发布新接入方。P2 完成才算“插件形态”成�
 | 进程内嵌入式 Python SDK | Mem0 适配会改 Mem0 全局状态（`src/thinkback/memory/backends/mem0_library.py:562-579,764-807`），同进程多租户与依赖冲突不可控 |
 | 图存储 | 需求是事实与画像，不是多跳关系 |
 | 引入 Redis/Celery | 单副本起步；需要多副本时先把状态迁到 PG |
-| 替换 Mem0 | D1 |
+| 替换 L3 引擎（当前随包无第二适配器） | D36：引擎可插拔由端口 + 注册表 + `MEMORY_ENGINE` 承载；随包只注册 `mem0`，接入新引擎需实现端口并注册工厂 |
 | 治理台前端大改 | 后端契约稳定后再动 |
 | 完整多语言提示词体系 | 默认抽取指令已修（`a314900`：改为跟随对话语言、实体逐字保留），但指令仍偏长且有重复条目，v2 上线前做一次瘦身 |

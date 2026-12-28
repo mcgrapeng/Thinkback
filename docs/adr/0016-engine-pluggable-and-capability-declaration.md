@@ -5,10 +5,17 @@
 
 Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能力声明」：服务只依赖一个引擎中立的端口，每个引擎实现时声明自己支持哪些能力；服务按能力决定行为，缺失的可选能力走诚实降级，缺失的强制能力在启动期硬失败。
 
-> **2026-12-27 更正**：本节原写「引擎注册表 + 能力声明」。代码里**没有注册表**——
+> **2026-12-27 更正**：本节原写「引擎注册表 + 能力声明」。当时代码里**没有注册表**——
 > `domain/engine.py` 与 `memory/backends/__init__.py` 都不含 registry，实现是
 > 1 个真适配器（`mem0_adapter.py`）+ 1 个过渡桥（`legacy_bridge.py`）+ 1 个测试
-> 替身（`fake.py`）。端口中立与能力声明已落地，注册表没有。
+> 替身（`fake.py`）。
+>
+> **2026-12-28 已落地注册表**：`src/thinkback/memory/backends/registry.py` 提供服务
+> （`register_engine` / `available_engines` / `resolve_engine_factory`），
+> `dependencies.py` 与 `readiness.py` 按 `Settings.memory_engine` 取引擎工厂；
+> 随包注册的适配器只有 `mem0`，`MEMORY_ENGINE` 默认 `mem0`，未注册名字抛
+> `UnknownEngineError` 不回落。验收测试：`tests/unit/test_engine_registry.py`、
+> `tests/unit/test_engine_selection_wiring.py`。
 
 ## 为什么现在做
 
@@ -18,7 +25,7 @@ Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能�
 - **Hindsight 在引擎层明显更强**：4 路检索（语义 / BM25 / 图 / 时间）、RRF 或 interleave 可配、`source_fact_ids` + `proof_count` 证据链、抽取 prompt 强制同语种保留。
 - **但三家引擎都有治理缺口**：Hindsight 默认把原文写进 `llm_requests` 且单条删除不清理；MemOS 的 `tree.py:410` 把删除失败吞成 `logger.warning`；mem0 的 `add()` 会静默失败（issue #7997）。
 
-结论是：**治理层（事件契约、类型注册表、策略版本、审计账本、擦除档位）留在 Thinkback，引擎层可替换**。但现有 `MemoryBackend` 端口是 mem0 形状——`add` 的返回 dict 依赖 `{"id","memory","event"}` 形状，`search` 的 `explain` 依赖 mem0 的三路分数分解，`purge_history` 直接操作 mem0 的 SQLite 内部表（ADR-0001 的代价是「固定 mem0 版本为 2.2.1」）。换引擎不是「加个 Adapter」。
+结论是：**治理层（事件契约、类型注册表、策略版本、审计账本、擦除档位）留在 Thinkback，引擎层可替换**。但现有 `MemoryBackend` 端口是 mem0 形状——`add` 的返回 dict 依赖 `{"id","memory","event"}` 形状，`search` 的 `explain` 依赖 mem0 的三路分数分解，`purge_history` 直接操作 mem0 的 SQLite 内部表（ADR-0001 当时的代价是「固定 mem0 版本为 2.2.1」，2026-12-28 起改写为 mem0 适配器的实现级约束）。换引擎不是「加个 Adapter」。
 
 ## 决定
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — memory service for AI conversations" width="100%">
+<img src="assets/hero.svg" alt="Thinkback — pluggable memory service for enterprise AI assistants" width="100%">
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
@@ -19,11 +19,13 @@
 
 **English** · [Chinese](README.zh-CN.md)
 
-**Memory governance you can actually verify.** Three explicit layers, access control that
-filters before retrieval (opt-in: `MEMORY_ADMISSION_ENABLED=false` by default), an erase that
-tells you where the text still is, and one honest `degraded` flag.
-
-Two anchors define what that means. [OWASP's Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/) names the risks — LLM04 data and model poisoning, LLM08 vector and embedding weaknesses, whose mitigation reads "implement fine-grained access controls and permission-aware vector and embedding stores". [GateMem](https://github.com/rzhub/GateMem) supplies the measurement — `MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetting Failure Rate)`, the score for memory governance in multi-principal shared-memory agents, where its own leaderboard says no method yet achieves strong utility, robust access control *and* reliable active forgetting at once.
+**A pluggable memory service for enterprise AI assistants.** Thinkback turns assistant
+events into recallable, governable memory across three layers — raw rounds (L1), session
+context (L2), durable facts (L3) — exposed over HTTP, gRPC and MCP. The L3 memory engine is
+pluggable: a capability-declaring engine port plus an engine registry, selected with
+`MEMORY_ENGINE` (default `mem0`). Governance stays in the service layer and does not change
+when the engine does: pre-retrieval admission, retention, erase with per-location proof, an
+append-only audit trail, and an honest `degraded` flag.
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -86,8 +88,8 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 | | Section | What it covers |
 | --- | --- | --- |
-| **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | The four problems it solves, and the parts nobody else ships |
-| **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow, the pluggable engine port |
+| **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | Three-layer memory, a pluggable L3 engine, and the governance contract built into the service |
+| **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow, the pluggable engine port and registry |
 | **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall, then gate recall by identity |
 | **04** | [Admin console](#04--admin-console) | Seven pages |
 | **05** | [Operating it](#05--operating-it) | Performance, config, layout |
@@ -100,79 +102,49 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 Most AI applications do well in the first conversation and fall apart by the tenth: the
 assistant forgets a stated preference, forgets yesterday's problem, forgets the tool call
-you spent three rounds getting right.
-
-Adding a memory store fixes the forgetting. It creates four new problems that a plain
-memory store does not answer — and those four are what Thinkback is built around.
-
-They are not invented problems. OWASP's LLM applications list names two of them outright:
-LLM04 covers data and model poisoning through embeddings, LLM08 covers vector and
-embedding weaknesses, with the risk that "in multi-tenant environments where multiple
-classes of users or applications share the same vector database, there is a risk of
-context leakage between users" and the mitigation "implement fine-grained access
-controls and permission-aware vector and embedding stores". GateMem turned the same
-concern into a score: its `MGS` multiplies utility by one minus the access-control
-violation rate by one minus the active-forgetting failure rate, so a memory system that
-leaks another user's fact does not lose points — it scores zero.
+you spent three rounds getting right. Adding a memory store fixes the forgetting — and
+introduces a second set of problems: who may see each memory, how long it lives, what
+happens when the user asks for it to be gone, and what happens when the engine underneath
+changes. Thinkback is a service built for both halves of that job.
 
 <table>
 <tr>
-<th width="25%" align="left">Problem</th>
-<th width="40%" align="left">What a plain memory store does</th>
-<th width="35%" align="left">What Thinkback returns</th>
+<th width="25%" align="left">What you need</th>
+<th width="75%" align="left">What Thinkback gives you</th>
 </tr>
 <tr>
-<td><b>Who may see this?</b></td>
-<td>Returns whatever is most similar. In a shared vector index that means another
-user's private fact can land in your prompt.</td>
-<td>An <b>admission layer</b> that filters <b>before</b> retrieval. The response says
-which action the caller should take: <code>answer</code> / <code>answer_redacted</code> /
-<code>refuse</code> / <code>no_memory</code>.</td>
+<td><b>Memory that survives the session</b></td>
+<td>Three explicit layers — L1 raw conversation rounds, L2 session context view, L3 durable
+facts — written in one direction, with provenance back to the original event.</td>
 </tr>
 <tr>
-<td><b>Is it really gone?</b></td>
-<td>Answers "deleted" — while the original text may still sit in engine history, a
-backup, or a vector row nobody checked.</td>
-<td>An <b>erase proof</b>: per-location salted digests, per-location scan verdicts
-(including "could not scan"), and an explicit list of
-<code>residual_locations</code>.</td>
+<td><b>Not locked to one engine</b></td>
+<td>L3 sits behind a capability-declaring engine port and an engine registry.
+<code>MEMORY_ENGINE</code> selects the adapter (default <code>mem0</code>). Swapping the
+engine changes the L3 adapter, not L1/L2 or the governance contract.</td>
 </tr>
 <tr>
-<td><b>Where did this fact come from?</b></td>
-<td>Gives you a string and a similarity score.</td>
-<td>A back-link to the conversation rounds it was extracted from, highlighted against
-the original journal text — plus a policy version stamped into the memory metadata at
-write time.</td>
-</tr>
-<tr>
-<td><b>Did the answer get worse?</b></td>
-<td>Silently returns fewer results when the vector store or LLM is down.</td>
-<td><code>degraded=true</code> and <code>degradation_reasons</code>. A partial answer is
-never dressed up as a complete one.</td>
+<td><b>Memory you can operate</b></td>
+<td>Identity-gated recall that filters before retrieval, scoped delete and erase with
+per-location proof, retention, an append-only audit trail, and <code>degraded</code> +
+<code>degradation_reasons</code> on every recall.</td>
 </tr>
 </table>
 
-### The parts that are hard to find elsewhere
+### Built in, not delegated to the assistant
 
-Thinkback does not claim to top GateMem's leaderboard — that board only lists verified paper
-results, and Thinkback's own run used the benchmark's rule-based scorer (no LLM judge), so it
-is not comparable to those numbers. For scale: the strongest baseline there (long-context,
-which stuffs all history into the prompt) scores 49.0 MGS against Mem0's 18.0, with most of
-that gap in utility. What Thinkback does is make those three dimensions **attributable**: a miss
-can be traced to a specific memory rather than to a single score. `GET /v2/memory/export` returns
-what is actually known per memory — `policy_version`, `extraction_prompt_version`,
-`extractor`, `trust_level`, `suppressed_reason`, `processing_stopped` — so a score is
-explainable instead of just reported. (An access-control miss is attributable on the
-recall path instead: `suggested_action` plus `filtered_out` say how many memories were
-withheld, without their content.)
+Traceability is part of the contract: `GET /v2/memory/export` returns what is known per
+memory — `policy_version`, `extraction_prompt_version`, `extractor`, `trust_level`,
+`suppressed_reason`, `processing_stopped` — and a recall reports `suggested_action` plus
+`filtered_out`, a count only and never the blocked content.
 
-| Capability | What makes it different |
+| Capability | What it does |
 | --- | --- |
 | **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". **The caller supplies `requester` and `group_ids`; the service does not authenticate them.** Set `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to have the authenticating gateway inject both values and make the service reject mismatched claims. The gateway must strip client-supplied copies of these headers. A requester may differ from `user_id` for legitimate proxy access. |
 | **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
 | **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". `vector_store`, `engine_history` and `local_index` are really re-queried; `backups` is always reported `not_scannable` because snapshots are out of the service's hands. The proof is still service-attested. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
-| **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` would require an engine without scoped erase, which the startup capability check rejects. |
-| **A pluggable engine port with declared capabilities** (ADR-0016) | The engine is a port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Only 5 of them change service behaviour: `RETRIEVE_FILTERS_BEFORE_TOPK`, `POINT_LOOKUP`, `HISTORY_PURGE`, `SOURCE_REF_LOOKUP` and `SCOPED_ERASE`. The other 8 are declared but do not gate behaviour — `RETAIN` / `RECALL` are checked at startup only, `SCORE_BREAKDOWN` only in the transition bridge, and `BULK_LIST` / `CALLER_EXTRACTION` / `HYBRID_KEYWORD_SEARCH` / `NATIVE_REFLECT` / `TEMPORAL_QUERY` are never read. Only mem0 is implemented; there is no engine registry. Missing a capability downgrades honestly and visibly: with no `RETRIEVE_FILTERS_BEFORE_TOPK`, admission cannot narrow the query and has to trim after retrieval; with no `POINT_LOOKUP`, write verification is skipped rather than crashing |
+| **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` is the ceiling when the engine lacks scope deletion. |
+| **A pluggable engine port with declared capabilities** (ADR-0016) | The L3 engine sits behind the `MemoryEngine` port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). The service gates behaviour on the declaration: a missing required capability (`RETAIN` / `RECALL` / `SCOPED_ERASE`) fails at startup, and a missing optional one degrades visibly (no `HISTORY_PURGE` caps the erase tier at `logical`). An engine registry (`memory/backends/registry.py`) maps `MEMORY_ENGINE` to an adapter factory; the bundled adapter is `mem0` (Mem0 Library + Milvus). Unknown engine names fail at assembly/startup instead of falling back. |
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console reads the same `/health/detail` and L3 queue status the service exposes. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
 
@@ -203,9 +175,11 @@ React 19 console: inspect every memory, follow every task, delete, update or reb
 </td>
 <td width="50%" valign="top">
 
-**You stay in control**
+**Built on open source, and not tied to one engine**
 
-Postgres, Milvus and Mem0 are all open source. Kubernetes-native, with liveness and readiness probes plus Prometheus metrics.
+PostgreSQL, Milvus and the default L3 adapter (Mem0) are all open source, and the L3 engine
+is selectable through `MEMORY_ENGINE`. Kubernetes-native, with liveness and readiness probes
+plus Prometheus metrics.
 
 </td>
 </tr>
@@ -576,7 +550,7 @@ src/thinkback/
 ├── api/           FastAPI routers (business /v2/memory, admin /admin/api)
 ├── domain/        Entities, enums, type registry, admission, erase proof, engine port
 ├── infra/         Configuration, database, models, milvus
-├── memory/        MemoryService, repositories, extraction, backends
+├── memory/        MemoryService, repositories, extraction, backends (registry + mem0 adapter)
 ├── mcp/           MCP server
 └── rpc/           Generated gRPC code
 web/               React 19 admin console
@@ -636,7 +610,14 @@ Health endpoints: `/health` (basic status / version / environment), `/health/liv
 <details>
 <summary><b>Why not just wire up Mem0 directly?</b></summary>
 
-Mem0 is the L3 engine, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail, the admission layer, the erase proof and the admin console.
+Mem0 is the default L3 engine adapter, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail, the admission layer, the erase proof and the admin console. You can also point `MEMORY_ENGINE` at another registered engine; L1/L2 and the governance contract stay the same.
+
+</details>
+
+<details>
+<summary><b>How do I swap the L3 engine?</b></summary>
+
+Implement the `MemoryEngine` port (`src/thinkback/domain/engine.py`) and declare capabilities in `EngineCapabilities`, then register an `EngineFactory` in `src/thinkback/memory/backends/registry.py` and set `MEMORY_ENGINE=<name>`. The registry ships with one adapter, `mem0` (Mem0 Library + Milvus). Unregistered names fail at assembly/startup; there is no silent fallback.
 
 </details>
 
@@ -713,7 +694,7 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 
 ### Acknowledgments
 
-The long-term memory engine is based on [Mem0](https://github.com/mem0ai/mem0). Vector storage is based on [Milvus](https://milvus.io).
+The default long-term memory engine adapter is built on [Mem0](https://github.com/mem0ai/mem0); vector storage is [Milvus](https://milvus.io). The L3 engine port and registry are Thinkback's own.
 
 ## Star history
 

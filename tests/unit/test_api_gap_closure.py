@@ -133,6 +133,9 @@ def test_p0_slots_and_namespace_warnings_are_logged_at_service_startup(
         dependencies_module, "SqlAlchemyMemoryRepository", lambda **kwargs: object()
     )
     monkeypatch.setattr(dependencies_module, "get_memory_backend", lambda settings: object())
+    monkeypatch.setattr(
+        dependencies_module, "get_memory_engine", lambda backend, settings: object()
+    )
 
     try:
         dependencies_module.get_memory_service()

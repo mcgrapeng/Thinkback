@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     milvus_password: str = ""
 
     # ── 记忆后端 ──────────────────────────────────────────────────────
+    # L3 记忆引擎名（引擎注册表里的名字）。默认 "mem0"。
+    # 换引擎只换 L3 适配层，L1/L2 与治理契约（准入、擦除、保留、审计）不变；
+    # 未注册的名字在装配/启动期直接报错，不静默回落。
+    memory_engine: str = "mem0"
     memory_llm_key: str = Field(
         default="",
         description="LLM API key; optional — leave empty when the endpoint needs no auth",
@@ -263,6 +267,15 @@ class Settings(BaseSettings):
     grpc_shutdown_grace_seconds: float = 5.0
 
     # ── 字段校验 ──────────────────────────────────────────────────────
+    @field_validator("memory_engine")
+    @classmethod
+    def validate_memory_engine(cls, value: str) -> str:
+        """引擎名不能为空；规范化成小写，避免同一引擎因大小写被判成未知。"""
+        normalized = value.strip().lower()
+        if not normalized:
+            raise ValueError("memory_engine must not be empty")
+        return normalized
+
     @field_validator("trusted_requester_header", "trusted_groups_header")
     @classmethod
     def validate_trusted_requester_headers(cls, value: str, info: ValidationInfo) -> str:
