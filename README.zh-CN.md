@@ -126,7 +126,7 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
 | **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。`vector_store`、`engine_history` 与 `local_index` 是真回查的；`backups` 恒为 `not_scannable`（快照不在服务控制范围内）。这份证明仍属服务自证。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
 | **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。真实部署里一次擦除落在 `logical`（某个可控位置仍可能留有正文，或引擎清不掉历史）或 `backup_expiry` / `processing_stopped`，因为 `backups` 恒为 `not_scannable`、因而恒为残留；`physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报；`unreachable` 需要引擎缺范围擦除能力。 |
-| **声明能力位的可插拔引擎端口**（ADR-0016） | 引擎是一个带 13 个能力位的端口（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。其中只有 5 个真正改变服务层行为：`RETRIEVE_FILTERS_BEFORE_TOPK`、`POINT_LOOKUP`、`HISTORY_PURGE`、`SOURCE_REF_LOOKUP` 与 `SCOPED_ERASE`。另外 8 个只声明、不参与行为判定 —— `RETAIN` / `RECALL` 只在启动期校验，`SCORE_BREAKDOWN` 只在过渡桥里用，`BULK_LIST` / `CALLER_EXTRACTION` / `HYBRID_KEYWORD_SEARCH` / `NATIVE_REFLECT` / `TEMPORAL_QUERY` 无人读取。引擎注册表（`memory/backends/registry.py`）把 `MEMORY_ENGINE` 映射到适配器工厂；随包提供的适配器是 `mem0`（Mem0 Library + Milvus）。未注册的名字在装配/启动期直接报错，不静默回落。缺哪一项就诚实且可见地降级：没有 `RETRIEVE_FILTERS_BEFORE_TOPK` 时…… |
+| **声明能力位的可插拔引擎端口**（ADR-0016） | L3 引擎位于带 13 个能力位的 `MemoryEngine` 端口之后（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。服务在启动期校验必需能力（`RETAIN` / `RECALL` / `SCOPED_ERASE`），缺可选能力时可见地降级（没有 `HISTORY_PURGE` 时擦除档位封顶为 `logical`）。引擎注册表（`memory/backends/registry.py`）把 `MEMORY_ENGINE` 映射到适配器工厂；随包提供的适配器是 `mem0`（Mem0 Library + Milvus）。未注册的名字在装配/启动期直接报错，不静默回落。 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台读的是服务同一套 `/health/detail` 与 L3 队列状态。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
 
@@ -342,7 +342,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 ### 读擦除证明
 
-`POST /v2/memory/erase` 完成后返回 `erase_tier` 与 `erase_proof`。下面是真实响应的形态（`MEMORY` 作用域、mem0 后端）：
+`POST /v2/memory/erase` 完成后返回 `erase_tier` 与 `erase_proof`。下面是真实响应的形态（`MEMORY` 作用域，默认 mem0 适配器示例）：
 
 ```json
 {
@@ -378,7 +378,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 - 散列按位置加盐 —— 盐就在证明里，核对者能拿原文重算，而拿到证明的人无法反推原文。
 - 扫描结论有三态：`not_found` / `found` / `not_scannable`。(「没法看」是独立状态，绝不并进「不在了」—— 备份恒被报成 `not_scannable`，而不是假定干净。)
 - 某个可控位置仍可能留有正文，或引擎清不掉历史时，`logical` 是封顶；否则一次擦除落在 `backup_expiry` —— 或者部署显式声明「停止处理、只保留存储」时落在 `processing_stopped`。一次彻底成功的擦除里 `residual_locations` 永远非空（备份不在服务控制范围内），所以 `physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报。
-- `verified_at` / `verified_method` 会被真实填上（复核时间 + 复核方法），`attestation_level` 标为 `service_attested` —— 也就是说它明确说清「这是服务自证的」，不冒充第三方核验。独立核验由 `thinkback-verify-erase` 单独完成（ADR-0024）—— 它不启动服务、不采信服务结论，直接查 PG 本地索引 / L1 / L2、mem0 的 history 与 messages，可选再查 Milvus，并把结论分三态报出来（退出码 0 = 干净，1 = 发现残留，2 = 存储不可达、无法核验）。
+- `verified_at` / `verified_method` 会被真实填上（复核时间 + 复核方法），`attestation_level` 标为 `service_attested` —— 也就是说它明确说清「这是服务自证的」，不冒充第三方核验。独立核验由 `thinkback-verify-erase` 单独完成（ADR-0024）—— 它不启动服务、不采信服务结论，直接查 PG 本地索引 / L1 / L2、默认 mem0 适配器的 history 与 messages，可选再查 Milvus，并把结论分三态报出来（退出码 0 = 干净，1 = 发现残留，2 = 存储不可达、无法核验）。
 
 ### 接入业务系统
 
