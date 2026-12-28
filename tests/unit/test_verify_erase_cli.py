@@ -277,6 +277,75 @@ def test_the_digest_helper_is_salted_and_verifiable() -> None:
     assert digest_matches("other", first) is False
 
 
+# ── 按引擎分派历史扫描 ─────────────────────────────────────────────
+
+
+def _engine_history_scan(report: dict[str, Any]) -> dict[str, Any]:
+    for scan in report["scans"]:
+        if scan["location"] == "engine_history":
+            return scan
+    raise AssertionError("报告里没有 engine_history 这一项")
+
+
+def test_a_mem0_proof_is_scanned_through_the_sqlite_history() -> None:
+    """mem0 的引擎侧历史在进程本地 SQLite —— 走 SQLite 扫描器。"""
+
+    db = _history_db(Path("/tmp") / "verify-erase-engine-mem0.db")
+    try:
+        report = build_verification_report(
+            _proof(engine_id="mem0"),
+            repository=_CleanRepository(),
+            history_db=str(db),
+            milvus_url=None,
+        )
+    finally:
+        db.unlink(missing_ok=True)
+
+    assert _engine_history_scan(report)["outcome"] == ScanOutcome.NOT_FOUND.value
+
+
+def test_a_hindsight_proof_reports_the_engine_history_as_not_scannable() -> None:
+    """Hindsight 的引擎侧历史没有 HTTP 读入口 —— 扫不了就说扫不了。
+
+    拿 mem0 的 SQLite 扫描器去查 Hindsight 会得到「表里没有」这种**看起来
+    像干净**的假象 —— 那是「根本没看过」，不是「没找到」。
+    """
+
+    db = _history_db(Path("/tmp") / "verify-erase-engine-hindsight.db")
+    try:
+        report = build_verification_report(
+            _proof(engine_id="hindsight"),
+            repository=_CleanRepository(),
+            history_db=str(db),
+            milvus_url=None,
+        )
+    finally:
+        db.unlink(missing_ok=True)
+
+    scan = _engine_history_scan(report)
+    assert scan["outcome"] == ScanOutcome.NOT_SCANNABLE.value
+    assert "hindsight" in scan["detail"]
+
+
+def test_an_unknown_engine_is_not_scannable_rather_than_clean() -> None:
+    """没见过的引擎 → 没有对应扫描器 → 报扫不了，不报干净。"""
+
+    db = _history_db(Path("/tmp") / "verify-erase-engine-unknown.db")
+    try:
+        report = build_verification_report(
+            _proof(engine_id="graphiti"),
+            repository=_CleanRepository(),
+            history_db=str(db),
+            milvus_url=None,
+        )
+    finally:
+        db.unlink(missing_ok=True)
+
+    scan = _engine_history_scan(report)
+    assert scan["outcome"] == ScanOutcome.NOT_SCANNABLE.value
+    assert "graphiti" in scan["detail"]
+
+
 # ── CLI 退出码 ─────────────────────────────────────────────────────
 
 

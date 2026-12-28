@@ -21,6 +21,7 @@ from typing import Any
 
 from loguru import logger
 
+from thinkback.domain.engine import EngineScope
 from thinkback.domain.entities import AdminAuditEntry, MemoryIndexEntry
 
 #: 到期后到物理清理之间的宽限天数（ADR-0010）。
@@ -80,20 +81,26 @@ class RetentionCleaner:
 
     依赖注入而不是自己造：作业要能离线跑（单元测试），也要能被脚本或
     CronJob 调用。
+
+    **引擎侧操作走 ``MemoryEngine`` 端口，不直接调 backend**：保留期清理
+    是「物理删除」，不同引擎的删除形态完全不同（mem0 走 ``delete`` +
+    ``purge_history`` 清 SQLite 里的抽取历史；Hindsight 的 HTTP 面**没有**
+    单条删除路由，只能按 document 级联删）。直接调 backend 会让这个作业
+    绑死 mem0 形状 —— 换引擎时保留期清理静默失效（删不掉也不报错）。
     """
 
     def __init__(
         self,
         *,
         repository: Any,
-        backend: Any,
+        engine: Any,
         grace_days: int = DEFAULT_GRACE_DAYS,
         batch_size: int = DEFAULT_BATCH_SIZE,
         memory_scope_id: str | None = None,
         user_id: str | None = None,
     ) -> None:
         self.repository = repository
-        self.backend = backend
+        self.engine = engine
         self.grace_days = grace_days
         self.batch_size = batch_size
         self.memory_scope_id = memory_scope_id or None
@@ -127,11 +134,15 @@ class RetentionCleaner:
             if dry_run:
                 continue
             try:
-                self.backend.delete(entry.backend_memory_id)
-                purged = self.backend.purge_history(
+                scope = EngineScope(
                     user_id=entry.user_id,
-                    memory_ids=[entry.backend_memory_id],
+                    memory_scope_id=entry.memory_scope_id,
                     namespace=entry.memory_scope_id,
+                )
+                receipt = self.engine.erase([entry.backend_memory_id], scope=scope)
+                residue = self.engine.purge_residue(
+                    scope=scope,
+                    memory_ids=[entry.backend_memory_id],
                     message_texts=[],
                     purge_all_messages=False,
                 )
@@ -146,8 +157,15 @@ class RetentionCleaner:
                 ).warning("retention purge failed for one memory")
                 continue
             report.purged += 1
-            report.backend_records_deleted += 1
-            report.history_rows_deleted += int(purged.get("history", 0))
+            # ``backend_records_deleted`` 数的是**删掉的引擎侧记录条数**，
+            # 不是引擎侧历史行数（那是 ``history_rows_deleted``）。
+            #
+            # 数回执里的 ``memory_ids`` —— 那是引擎确认删掉的 ID 集合。
+            # **不拿「至少 1 条」兜底**：引擎报 0 个 ID 就是「它没确认删掉
+            # 任何东西」（例如该 ID 早已不在引擎侧），此时计 1 是在替引擎
+            # 声称一次删除 —— 审计里那 1 条是假的。
+            report.backend_records_deleted += len(receipt.memory_ids)
+            report.history_rows_deleted += int(residue.history_rows)
         logger.bind(
             **report.as_audit_detail(),
             dry_run=dry_run,

@@ -105,6 +105,83 @@ def _scan_vector_store(
         )
 
 
+def _scan_engine_history(
+    *,
+    engine_id: str,
+    history_db: str | None,
+    user_id: str,
+    namespace: str,
+    memory_ids: list[str],
+    message_texts: list[str],
+    purge_all_messages: bool,
+) -> ScanRecord:
+    """按**产出这份证明的引擎**选扫描实现。
+
+    为什么必须分派：mem0 的引擎侧历史在**进程本地 SQLite**（``history`` /
+    ``messages`` 表），Hindsight 的引擎侧历史在**它自己的 PostgreSQL** 里、
+    且 HTTP 面没有读入口。两者的扫描路径完全不同 —— 拿 mem0 的扫描器去查
+    Hindsight 的库会得到「表里没有」这种**看起来像干净**的假象，而实际上
+    是**根本没看过**。
+
+    引擎对不上（证明来自 ``hindsight``，但只给了 mem0 的 history.db 路径）
+    时报 ``not_scannable``：扫不了就是扫不了。
+    """
+    if engine_id in ("", "mem0"):
+        raw_history = scan_history_sqlite(
+            history_db,
+            user_id=user_id,
+            namespace=namespace,
+            memory_ids=memory_ids,
+            message_texts=message_texts,
+            purge_all_messages=purge_all_messages,
+        )
+        if not raw_history.get("supported"):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail=str(raw_history.get("detail") or "history scan unsupported"),
+            )
+        if not raw_history.get("history_scanned") or (
+            (purge_all_messages or bool(message_texts)) and not raw_history.get("messages_scanned")
+        ):
+            return ScanRecord(
+                location="engine_history",
+                outcome=ScanOutcome.NOT_SCANNABLE,
+                detail=str(raw_history.get("detail") or "history scan incomplete"),
+            )
+        remaining = int(raw_history.get("history", 0) or 0) + int(
+            raw_history.get("messages", 0) or 0
+        )
+        return ScanRecord(
+            location="engine_history",
+            outcome=ScanOutcome.FOUND if remaining else ScanOutcome.NOT_FOUND,
+            residual_count=remaining,
+            detail=(
+                f"history={raw_history.get('history', 0)}, "
+                f"messages={raw_history.get('messages', 0)}"
+            ),
+        )
+
+    if engine_id == "hindsight":
+        # Hindsight 的引擎侧历史（llm_requests / audit_log）没有 HTTP 读入口。
+        # 唯一能复核的是「记忆单元还在不在」—— 那是向量库位置，不是引擎
+        # 历史位置。所以引擎历史这一项**扫不了**，如实报。
+        return ScanRecord(
+            location="engine_history",
+            outcome=ScanOutcome.NOT_SCANNABLE,
+            detail=(
+                "hindsight engine-side history tables (llm_requests / audit_log) "
+                "have no HTTP read path — not scannable by the independent verifier"
+            ),
+        )
+
+    return ScanRecord(
+        location="engine_history",
+        outcome=ScanOutcome.NOT_SCANNABLE,
+        detail=f"no independent scanner for engine {engine_id!r}",
+    )
+
+
 def _scan_all(
     proof: dict[str, Any],
     *,
@@ -146,47 +223,17 @@ def _scan_all(
             )
         )
 
-    raw_history = scan_history_sqlite(
-        history_db,
-        user_id=user_id,
-        namespace=namespace,
-        memory_ids=memory_ids,
-        message_texts=message_texts,
-        purge_all_messages=scope == "all",
+    scans.append(
+        _scan_engine_history(
+            engine_id=str(proof.get("engine_id") or ""),
+            history_db=history_db,
+            user_id=user_id,
+            namespace=namespace,
+            memory_ids=memory_ids,
+            message_texts=message_texts,
+            purge_all_messages=scope == "all",
+        )
     )
-    if not raw_history.get("supported"):
-        scans.append(
-            ScanRecord(
-                location="engine_history",
-                outcome=ScanOutcome.NOT_SCANNABLE,
-                detail=str(raw_history.get("detail") or "history scan unsupported"),
-            )
-        )
-    elif not raw_history.get("history_scanned") or (
-        (scope == "all" or bool(message_texts)) and not raw_history.get("messages_scanned")
-    ):
-        scans.append(
-            ScanRecord(
-                location="engine_history",
-                outcome=ScanOutcome.NOT_SCANNABLE,
-                detail=str(raw_history.get("detail") or "history scan incomplete"),
-            )
-        )
-    else:
-        remaining = int(raw_history.get("history", 0) or 0) + int(
-            raw_history.get("messages", 0) or 0
-        )
-        scans.append(
-            ScanRecord(
-                location="engine_history",
-                outcome=ScanOutcome.FOUND if remaining else ScanOutcome.NOT_FOUND,
-                residual_count=remaining,
-                detail=(
-                    f"history={raw_history.get('history', 0)}, "
-                    f"messages={raw_history.get('messages', 0)}"
-                ),
-            )
-        )
 
     if milvus_url:
         scans.append(
@@ -261,7 +308,7 @@ def build_verification_report(
     milvus_url: str | None = None,
     milvus_token: str = "",
     milvus_database: str = "default",
-    collection: str = "agent_semantic_memory_v2",
+    collection: str = "thinkback",
     contents: list[str] | None = None,
 ) -> dict[str, Any]:
     """独立扫描并对照证明，返回可离线校验的报告。"""
@@ -371,7 +418,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--milvus-token", default="")
     parser.add_argument("--milvus-database", default="default")
     parser.add_argument(
-        "--collection", default="agent_semantic_memory_v2", help="Milvus collection 名"
+        "--collection",
+        default="thinkback",
+        help="Milvus collection 名（默认与服务默认集合同名）",
     )
     parser.add_argument(
         "--content",

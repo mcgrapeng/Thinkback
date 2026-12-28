@@ -53,7 +53,12 @@ MemoryState = Literal["active", "invalidated"]
 #: ``backup_expiry`` 在 Thinkback 里**没有机制**，不宣称（ADR-0001）。
 #: 保留这个取值是为了让「引擎侧残留只能等过期」这件事有地方说，
 #: 而不是被笼统地算成「逻辑删除」。
-EraseTier = Literal["unreachable", "logical", "physical", "backup_expiry"]
+#:
+#: ``processing_stopped`` 是 ADR-0026 的第五档（处理显式停止 + 可控位置全净
+#: + 不可控位置已声明）。它与 ``domain/erase.py`` 的 ``ERASE_TIERS`` 是同一
+#: 个集合 —— 两处曾分叉（引擎端口漏了这个取值），擦除回执的档位因此被
+#: 类型系统挡下。现在两处对齐。
+EraseTier = Literal["unreachable", "logical", "physical", "backup_expiry", "processing_stopped"]
 
 
 class EngineCapabilities(Flag):

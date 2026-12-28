@@ -690,27 +690,30 @@ class MemoryService:
             filtered_out=0,
         )
 
-    def _engine_delete_one(self, memory_id: str) -> None:
+    def _engine_delete_one(self, memory_id: str, *, scope: EngineScope) -> None:
         """删一条引擎侧记录。
 
-        **作用域不参与判断**：旧路径的 ``backend.delete(memory_id)`` 同样
-        不带作用域——mem0 的 delete 按记录 ID 走，隔离由服务层保证
-        （调用方只会传自己作用域内写出的 ID）。
+        **作用域要传下去**：端口签名里 ``scope`` 不是装饰。mem0 的删除按
+        记录 ID 走（它的适配器忽略 ``scope``，行为不变），但 Hindsight 的
+        隔离单元是 **bank**，bank 由 ``(user_id, memory_scope_id)`` 派生 ——
+        没有作用域就不知道去哪个 bank 删。
 
-        所以这里传 :meth:`EngineScope.unscoped`：它明确表示「本次操作
-        不带范围约束」，而不是拿一个空 ``user_id`` 冒充某个作用域。
+        旧路径传 :meth:`EngineScope.unscoped`（「不带范围约束」）在 mem0
+        时代成立，在多引擎下不成立：它把「引擎不判归属」误当成「引擎不
+        需要知道位置」。隔离仍然由服务层保证（调用方只会传自己作用域内
+        写出的 ID），但引擎需要作用域才能定位记录。
         """
-        self.engine.erase([memory_id], scope=EngineScope.unscoped())
+        self.engine.erase([memory_id], scope=scope)
 
-    def _engine_delete_many(self, memory_ids: list[str]) -> None:
+    def _engine_delete_many(self, memory_ids: list[str], *, scope: EngineScope) -> None:
         """批量删引擎侧记录。语义同 :meth:`_engine_delete_one`。"""
         if not memory_ids:
             return
-        self.engine.erase(list(memory_ids), scope=EngineScope.unscoped())
+        self.engine.erase(list(memory_ids), scope=scope)
 
-    def _engine_update(self, memory_id: str, data: str) -> None:
+    def _engine_update(self, memory_id: str, data: str, *, scope: EngineScope) -> None:
         """改一条引擎侧记录。语义同 :meth:`_engine_delete_one`。"""
-        self.engine.update(memory_id, data, scope=EngineScope.unscoped())
+        self.engine.update(memory_id, data, scope=scope)
 
     @staticmethod
     def _scope(user_id: str, memory_scope_id: str) -> EngineScope:
@@ -1621,7 +1624,9 @@ L2 更新 (缓存失效)
 
         self._mutate_task_with_retry(task_id, mutate)
 
-    def _delete_backend_memory(self, memory_id: str, task_id: str | None = None) -> bool:
+    def _delete_backend_memory(
+        self, memory_id: str, task_id: str | None = None, *, scope: EngineScope
+    ) -> bool:
         if self.l3_write_mode == "async":
             self._register_pending_l3_cleanup(task_id)
             context = copy_context()
@@ -1630,6 +1635,7 @@ L2 更新 (缓存失效)
                     context.run,
                     self._engine_delete_one,
                     memory_id,
+                    scope=scope,
                 )
             except Exception:
                 self._unregister_pending_l3_cleanup(task_id)
@@ -1639,11 +1645,11 @@ L2 更新 (缓存失效)
                 lambda done_future: context.run(self._finish_l3_cleanup, done_future, task_id),
             )
             return True
-        self._engine_delete_one(memory_id)
+        self._engine_delete_one(memory_id, scope=scope)
         return False
 
     def _schedule_backend_delete(
-        self, memory_id: str, task_id: str | None = None
+        self, memory_id: str, task_id: str | None = None, *, scope: EngineScope
     ) -> bool | _BackendDeleteSync:
         """H-3: 调度 backend.delete，最小化 _index_mutation_lock 持锁期。
 
@@ -1652,14 +1658,16 @@ L2 更新 (缓存失效)
         这样持锁期间不会执行 mem0 网络 I/O，避免串行化其他同 user L3 写。
         """
         if self.l3_write_mode == "async":
-            self._delete_backend_memory(memory_id, task_id=task_id)
+            self._delete_backend_memory(memory_id, task_id=task_id, scope=scope)
             return True
         return _BackendDeleteSync(
             memory_id=memory_id,
-            callback=partial(self._engine_delete_one, memory_id),
+            callback=partial(self._engine_delete_one, memory_id, scope=scope),
         )
 
-    def _delete_backend_memories(self, memory_ids: list[str], task_id: str | None = None) -> bool:
+    def _delete_backend_memories(
+        self, memory_ids: list[str], task_id: str | None = None, *, scope: EngineScope
+    ) -> bool:
         backend_memory_ids = [memory_id for memory_id in memory_ids if memory_id]
         if not backend_memory_ids:
             return False
@@ -1668,7 +1676,7 @@ L2 更新 (缓存失效)
             context = copy_context()
             try:
                 future = self._l3.executor.submit(
-                    context.run, self._engine_delete_many, backend_memory_ids
+                    context.run, self._engine_delete_many, backend_memory_ids, scope=scope
                 )
             except Exception:
                 self._unregister_pending_l3_cleanup(task_id)
@@ -1678,7 +1686,7 @@ L2 更新 (缓存失效)
                 lambda done_future: context.run(self._finish_l3_cleanup, done_future, task_id),
             )
             return True
-        self._engine_delete_many(backend_memory_ids)
+        self._engine_delete_many(backend_memory_ids, scope=scope)
         return False
 
     def _complete_async_l3_write(
@@ -2391,6 +2399,13 @@ L2 更新 (缓存失效)
         # 引擎若不支持这个能力位，服务层退化为「取回后裁剪」并如实说明
         # （见 ``_engine_admission_filter``）。
         admission_filter = self._engine_admission_filter(admission)
+        # **缺可选能力要如实说**（ADR-0016 §2）：准入层装着、引擎又不支持
+        # 「过滤发生在 ANN 之前」，那么越权记录会占掉 top-k 名额 —— 裁剪后
+        # 剩下的条数可能不够，而调用方看到的响应里没有任何提示。这是**真实
+        # 的后端差异**（不是实现瑕疵），所以报降级：调用方据此知道「这次
+        # 召回可能条数偏少 / 越权泄漏率偏高」。
+        if admission is not None and admission_filter is None:
+            degradation_reasons.append("engine_admission_filter_unsupported")
         try:
             backend_items = self.engine.recall(
                 request.query,
@@ -2461,7 +2476,7 @@ L2 更新 (缓存失效)
                 MemoryItem(
                     layer="L3",
                     content=indexed_memory.memory_text,
-                    source="mem0",
+                    source=self.engine.engine_id,
                     memory_id=indexed_memory.memory_id,
                     score=item.score,
                     metadata=l3_metadata,
@@ -3217,7 +3232,10 @@ L2 更新 (缓存失效)
                     )
                     targets_to_delete = list(dict.fromkeys([*backend_ids, *sibling_ids]))
                     if targets_to_delete:
-                        self._engine_delete_many(targets_to_delete)
+                        self._engine_delete_many(
+                            targets_to_delete,
+                            scope=self._scope(request.user_id, namespace),
+                        )
                     deleted_backend_ids = targets_to_delete
                 # 删除后复核：后端 delete 对「不可见」的记忆按幂等跳过处理，
                 # 光凭调用返回无法证明记录真的没了。列出残留，残留就是擦除
@@ -3948,6 +3966,9 @@ L2 更新 (缓存失效)
             operation_id=request.operation_id,
             operator=request.user_id,
             scope=scope_value,
+            # 独立核验器据此选扫描实现（mem0 → SQLite history 表；
+            # hindsight → HTTP 点查）。引擎对不上时报 not_scannable。
+            engine_id=self.engine.engine_id,
         )
         existing = self.repository.get_task(f"memory-erase:{request.operation_id}")
         if existing is not None:
@@ -4642,6 +4663,7 @@ L2 更新 (缓存失效)
                         if self._is_backend_managed_memory_id(memory.backend_memory_id)
                     ],
                     task_id=task.task_id,
+                    scope=self._scope(request.user_id, l3_scope_id),
                 ):
                     pending_cleanup_tasks += 1
                 for memory in stale_memories:
@@ -5300,7 +5322,10 @@ L2 更新 (缓存失效)
                         memory_id=current.backend_memory_id,
                         data=request.content,
                         callback=partial(
-                            self._engine_update, current.backend_memory_id, request.content
+                            self._engine_update,
+                            current.backend_memory_id,
+                            request.content,
+                            scope=self._scope(request.user_id, l3_scope_id),
                         ),
                     )
                 )
@@ -5356,7 +5381,10 @@ L2 更新 (缓存失效)
                         memory_id=previous_backend_memory_id,
                         data=previous_memory_text,
                         callback=partial(
-                            self._engine_update, previous_backend_memory_id, previous_memory_text
+                            self._engine_update,
+                            previous_backend_memory_id,
+                            previous_memory_text,
+                            scope=self._scope(request.user_id, l3_scope_id),
                         ),
                     )
                 )
@@ -5492,7 +5520,11 @@ L2 更新 (缓存失效)
         # 内部已提交到 _l3_executor，锁内只做 bookkeeping，立即返回 True。
         deferred_backend_deletes: list[Any] = []
         if self._is_backend_managed_memory_id(memory.backend_memory_id):
-            deferred = self._schedule_backend_delete(memory.backend_memory_id, task_id=task_id)
+            deferred = self._schedule_backend_delete(
+                memory.backend_memory_id,
+                task_id=task_id,
+                scope=self._scope(request.user_id, l3_scope_id),
+            )
             if isinstance(deferred, _BackendDeleteSync):
                 deferred_backend_deletes.append(deferred)
             elif deferred is True:
@@ -5580,6 +5612,7 @@ L2 更新 (缓存失效)
                         deferred = self._schedule_backend_delete(
                             memory.backend_memory_id,
                             task_id=f"memory-delete:{request.operation_id}",
+                            scope=self._scope(request.user_id, l3_scope_id),
                         )
                         if isinstance(deferred, _BackendDeleteSync):
                             deferred_backend_deletes.append(deferred)
@@ -5855,6 +5888,7 @@ L2 更新 (缓存失效)
                 deferred = self._schedule_backend_delete(
                     memory.backend_memory_id,
                     task_id=f"memory-delete:{request.operation_id}",
+                    scope=self._scope(request.user_id, l3_scope_id),
                 )
                 if isinstance(deferred, _BackendDeleteSync):
                     deferred_backend_deletes.append(deferred)
@@ -6573,7 +6607,8 @@ L2 更新 (缓存失效)
                     str(event.get("id", ""))
                     for event in events
                     if self._is_backend_managed_memory_id(str(event.get("id", "")))
-                ]
+                ],
+                scope=self._scope(user_id, memory_scope_id),
             )
             add_log.bind(reason="source_ref_excluded", backend_event_count=len(events)).info(
                 "memory l3 add skipped"
@@ -7054,7 +7089,11 @@ L2 更新 (缓存失效)
             pending_backend_writes.append(
                 _BackendDeleteSync(
                     memory_id=backend_id,
-                    callback=partial(self._engine_delete_one, backend_id),
+                    callback=partial(
+                        self._engine_delete_one,
+                        backend_id,
+                        scope=self._scope(user_id, memory_scope_id),
+                    ),
                 )
             )
             index_log.bind(reason="source_ref_excluded").info("memory l3 event indexing skipped")
@@ -7102,7 +7141,11 @@ L2 更新 (缓存失效)
                 pending_backend_writes.append(
                     _BackendDeleteSync(
                         memory_id=backend_id,
-                        callback=partial(self._engine_delete_one, backend_id),
+                        callback=partial(
+                            self._engine_delete_one,
+                            backend_id,
+                            scope=self._scope(user_id, memory_scope_id),
+                        ),
                     )
                 )
                 index_log.bind(reason="unsupported_by_source").info(
@@ -7133,7 +7176,12 @@ L2 更新 (缓存失效)
                     _BackendUpdate(
                         memory_id=backend_id,
                         data=memory_text,
-                        callback=partial(self._engine_update, backend_id, memory_text),
+                        callback=partial(
+                            self._engine_update,
+                            backend_id,
+                            memory_text,
+                            scope=self._scope(user_id, memory_scope_id),
+                        ),
                     )
                 )
             index_log.bind(index_action="updated").info("memory l3 event indexed")
@@ -7172,7 +7220,12 @@ L2 更新 (缓存失效)
                         _BackendUpdate(
                             memory_id=backend_id,
                             data=memory_text,
-                            callback=partial(self._engine_update, backend_id, memory_text),
+                            callback=partial(
+                                self._engine_update,
+                                backend_id,
+                                memory_text,
+                                scope=self._scope(user_id, memory_scope_id),
+                            ),
                         )
                     )
                 index_log.bind(index_action="materialized_local_p0").info("memory l3 event indexed")
@@ -7188,7 +7241,11 @@ L2 更新 (缓存失效)
                 pending_backend_writes.append(
                     _BackendDeleteSync(
                         memory_id=backend_id,
-                        callback=partial(self._engine_delete_one, backend_id),
+                        callback=partial(
+                            self._engine_delete_one,
+                            backend_id,
+                            scope=self._scope(user_id, memory_scope_id),
+                        ),
                     )
                 )
                 index_log.bind(reason="older_than_active_conflict").info(
@@ -7230,7 +7287,12 @@ L2 更新 (缓存失效)
                 _BackendUpdate(
                     memory_id=backend_id,
                     data=memory_text,
-                    callback=partial(self._engine_update, backend_id, memory_text),
+                    callback=partial(
+                        self._engine_update,
+                        backend_id,
+                        memory_text,
+                        scope=self._scope(user_id, memory_scope_id),
+                    ),
                 )
             )
         index_log.bind(index_action="created").info("memory l3 event indexed")
@@ -7349,7 +7411,10 @@ L2 更新 (缓存失效)
                 continue
             superseded_ids.append(memory.memory_id)
             if self._is_backend_managed_memory_id(memory.backend_memory_id):
-                deferred = self._schedule_backend_delete(memory.backend_memory_id)
+                deferred = self._schedule_backend_delete(
+                    memory.backend_memory_id,
+                    scope=self._scope(user_id, memory_scope_id),
+                )
                 if isinstance(deferred, _BackendDeleteSync):
                     pending_backend_writes.append(deferred)
                 # async 模式：_schedule_backend_delete 已提交到 _l3.executor，

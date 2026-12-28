@@ -34,6 +34,16 @@ data:
   # LLM 和 Embedding 配置
   # L3 记忆引擎：按这里选择引擎适配器，默认 mem0；未注册名字启动期报错。
   MEMORY_ENGINE: mem0
+  # Hindsight 适配器（MEMORY_ENGINE=hindsight 时生效）。客户端配置（Thinkback
+  # 调 Hindsight 服务端用），命名空间与下方 Hindsight 服务端的 HINDSIGHT_API_*
+  # 刻意分开，避免契约测试把客户端变量当成上游服务端变量。
+  # Hindsight 服务端地址：端口与下方 HINDSIGHT_API_PORT 对齐。主机名是
+  # 平台侧提供的 Hindsight Service DNS 名（Thinkback 仓库不部署 Hindsight）。
+  MEMORY_HINDSIGHT_URL: "http://hindsight:8888"
+  # 调 Hindsight 的 HTTP 超时（秒）。
+  MEMORY_HINDSIGHT_TIMEOUT_SECONDS: "60"
+  # Hindsight 侧显式出网代理（留空 = 直连）。
+  MEMORY_HINDSIGHT_PROXY: ""
   # OpenAI-compatible LLM endpoint 地址。
   MEMORY_LLM_BASE_URL: https://dashscope.aliyuncs.com/compatible-mode/v1
   # OpenAI-compatible Embedding endpoint 地址。

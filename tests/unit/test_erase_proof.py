@@ -277,10 +277,39 @@ def test_erasing_produces_a_proof_a_third_party_can_verify() -> None:
     assert original not in json.dumps(proof.model_dump(), ensure_ascii=False)
 
 
+def test_the_proof_records_the_engine_that_produced_it() -> None:
+    """独立核验器据此选扫描实现 —— 引擎对不上就报「扫不了」。
+
+    没有这一栏，核验器只能默认按 mem0 扫；拿 mem0 的扫描器去查另一个
+    引擎的库会得到「表里没有」这种**看起来像干净**的假象。
+    """
+    from thinkback.memory.schemas import DeleteMemoryRequest, DeleteScope
+
+    service, repository = _service()
+    _append(service, "round-1", "一条记忆")
+    memory = repository.active_memories("user-1", "thinkback")[0]
+
+    response = service.erase(
+        DeleteMemoryRequest(
+            request_id="req-erase",
+            user_id="user-1",
+            scope=DeleteScope.MEMORY,
+            operation_id="op-erase",
+            memory_id=memory.memory_id,
+        )
+    )
+
+    proof = response.erase_proof
+    assert proof is not None
+    assert proof.engine_id == "mem0"
+    # 对外的 JSON 形态也带上 —— 独立核验器读的是落盘的 JSON。
+    assert proof.model_dump()["engine_id"] == "mem0"
+
+
 def test_the_proof_declares_the_scanned_locations() -> None:
     """证明要覆盖每一个「原文可能在的地方」。
 
-    少扫一个位置 = 证明在那���位置上是空白，核对者会误以为那里是干净的。
+    少扫一个位置 = 证明在那个位置上是空白，核对者会误以为那里是干净的。
     """
     from thinkback.memory.schemas import DeleteMemoryRequest, DeleteScope
 

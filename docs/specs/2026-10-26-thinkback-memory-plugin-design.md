@@ -11,6 +11,16 @@
 
 修订记录：
 
+- v6（2026-12-28）：§15 任务 1 与任务 2 落地。第二个随包引擎适配器 **Hindsight**
+  （`memory/backends/hindsight_adapter.py` + `hindsight_client.py` +
+  `hindsight_erase.py`），`MEMORY_ENGINE=hindsight` 真实栈跑通 write → recall →
+  erase；未知引擎在解析与装配两处都失败不回落；缺可选能力时召回响应带
+  `degraded` + `degradation_reasons`（`engine_admission_filter_unsupported`）。
+  漂移修复：`EraseTier` 补 `processing_stopped`；mem0 适配器补声明
+  `HYBRID_KEYWORD_SEARCH`；verifier 默认 collection 对齐 `thinkback`；召回项
+  `source` 改为引擎 id；保留期清理走引擎端口；引擎删改传真实作用域（不再是
+  `EngineScope.unscoped()`）；擦除证明记 `engine_id`，独立核验器据此选扫描
+  实现（mem0 走 SQLite / hindsight 报 `not_scannable`）。
 - v5（2026-12-28）：清除「固定 Mem0」残留口径：能力评估表限定为默认适配器 mem0 2.2.1；示例 extractor 改用实际注册值 `mem0`；删除/擦除、门禁与扩展点中的 mem0 表述改为「默认适配器 / 所选引擎」；新增 §15 下一步任务计划。
 - v4（2026-12-28）：按用户拍板的产品定位重写：**企业 AI 助手的可插拔记忆服务**——三层记忆与治理契约归 Thinkback，L3 记忆引擎可替换（默认 `mem0`）。原 D1「引擎固定为 Mem0」作废（见 D36）；`MEMORY_ENGINE` 与引擎注册表已落地。
 - v3（2026-10-28）：依据真实栈实测（`docs/report/2026-10-28-real-stack-mem0-capability-probe.md`）与一次 grilling 决议修订。混合检索的描述改为实测结论，硬过滤下线改为暂缓，排序与擦除口径补齐，新增 D11–D19。
@@ -57,7 +67,7 @@
 | D33 | 多副本开放有前置清单 | 单副本是当前发布边界，清单见 §6.3 |
 | D34 | 上下文视图是分段结构化的 | 降级版按同样段形状拼接；ADR-0013 |
 | D35 | 抽取指令在服务侧拼接后传给引擎 | 全局在前类型在后；ADR-0014 |
-| D36 | L3 记忆引擎可插拔：`MemoryEngine` 端口 + `EngineCapabilities` 声明 + 引擎注册表；`MEMORY_ENGINE` 选择，默认 `mem0`；未注册名字在装配/启动期直接失败，不静默回落 | 当前随包只注册 `mem0` 一个适配器（见 §3.4）；新增引擎 = 实现端口 + 声明能力 + 注册 `EngineFactory` |
+| D36 | L3 记忆引擎可插拔：`MemoryEngine` 端口 + `EngineCapabilities` 声明 + 引擎注册表；`MEMORY_ENGINE` 选择，默认 `mem0`；未注册名字在装配/启动期直接失败，不静默回落 | 随包注册 `mem0`（默认）与 `hindsight` 两个适配器（见 §3.4）；新增引擎 = 实现端口 + 声明能力 + 注册 `EngineFactory` |
 
 D2+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TTL + procedural + 承诺，Milvus 可选）不是三层模型。本设计保留它的**类型化思路**，但把类型放回三层之内。
 
@@ -74,7 +84,7 @@ D2+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TT
 
 1. 不做进程内嵌入式库（见 §13）。
 2. 不做知识图谱、多跳关系推理。
-3. 不在本仓库随包提供第二个引擎适配器；接入其它引擎需实现 `MemoryEngine` 端口并注册 `EngineFactory`（D36），抽取质量由所选引擎决定。
+3. 随包只提供两个引擎适配器：`mem0`（默认）与 `hindsight`；接入第三个引擎需实现 `MemoryEngine` 端口并注册 `EngineFactory`（D36），抽取质量由所选引擎决定。
 4. 不在本次范围内重写治理台前端。
 
 ## 2. 与既有计划的关系
@@ -238,7 +248,7 @@ MemoryScope    tenant_id, namespace, subject_id, session_id
 | `MemoryTypePolicy` | 某类记忆的抽取、准入、冲突、保留、召回路径、审批 | `src/thinkback/domain/slots/`（1,270 行，固定 8 槽位）+ `src/thinkback/memory/service.py` 中约 550 行引用 | 代码注册 + 配置选择 |
 | `MemoryStore` | 记忆记录与索引的持久化 | `src/thinkback/memory/repositories/sqlalchemy.py` | 新表或新后端实现同一契约 |
 | `TransportAdapter` | 外部协议 | HTTP v1、gRPC v1 | v2 契约 + MCP |
-| `MemoryEngine` + `EngineFactory` | L3 事实抽取与语义检索 | `src/thinkback/domain/engine.py` 端口与能力声明；注册表 `src/thinkback/memory/backends/registry.py`，随包适配器 `mem0` | 实现端口、声明能力、注册工厂；`MEMORY_ENGINE` 选择（默认 `mem0`），未注册名启动期失败 |
+| `MemoryEngine` + `EngineFactory` | L3 事实抽取与语义检索 | `src/thinkback/domain/engine.py` 端口与能力声明；注册表 `src/thinkback/memory/backends/registry.py`，随包适配器 `mem0`（默认）与 `hindsight` | 实现端口、声明能力、注册工厂；`MEMORY_ENGINE` 选择（默认 `mem0`），未注册名启动期失败 |
 
 治理层（三层记忆、准入、保留、擦除与审计、诚实降级）留在服务层，不随引擎改变。
 
@@ -595,7 +605,7 @@ P0 与 P1 完成前不发布新接入方。P2 完成才算“插件形态”成�
 | 进程内嵌入式 Python SDK | Mem0 适配会改 Mem0 全局状态（`src/thinkback/memory/backends/mem0_library.py:562-579,764-807`），同进程多租户与依赖冲突不可控 |
 | 图存储 | 需求是事实与画像，不是多跳关系 |
 | 引入 Redis/Celery | 单副本起步；需要多副本时先把状态迁到 PG |
-| 随包提供第二个引擎适配器 | D36：引擎可插拔由端口 + 注册表 + `MEMORY_ENGINE` 承载；随包只注册 `mem0`，接入其它引擎需实现端口并注册工厂 |
+| 随包提供第三个及以上引擎适配器 | D36：引擎可插拔由端口 + 注册表 + `MEMORY_ENGINE` 承载；随包注册 `mem0`（默认）与 `hindsight`，再接一个引擎需实现端口并注册工厂 |
 | 治理台前端大改 | 后端契约稳定后再动 |
 | 完整多语言提示词体系 | 默认抽取指令已修（`a314900`：改为跟随对话语言、实体逐字保留），但指令仍偏长且有重复条目，v2 上线前做一次瘦身 |
 

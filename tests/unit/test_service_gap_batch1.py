@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from tests.unit.test_memory_service import make_append
+from thinkback.domain.engine import EngineScope
 from thinkback.domain.entities import TaskEntry
 from thinkback.domain.enums import OperationType, TaskStatus
 from thinkback.memory.backends import FakeMemoryBackend
@@ -190,7 +191,10 @@ def test_a_sync_delete_runs_inline_and_reports_no_async_tracking() -> None:
     service = _service()
     service.backend = backend  # noqa: SLF001
 
-    deleted_inline = service._delete_backend_memory("whatever-id")  # noqa: SLF001
+    deleted_inline = service._delete_backend_memory(  # noqa: SLF001
+        "whatever-id",
+        scope=EngineScope.unscoped(),
+    )
 
     assert deleted_inline is False
 
@@ -211,7 +215,11 @@ def test_a_failed_batch_delete_submit_unregisters_the_pending_cleanup() -> None:
     service._l3.executor.submit = _boom  # type: ignore[method-assign]  # noqa: SLF001
 
     with pytest.raises(RuntimeError, match="executor closed"):
-        service._delete_backend_memories(["m-1", "m-2"], task_id=task.task_id)  # noqa: SLF001
+        service._delete_backend_memories(  # noqa: SLF001
+            ["m-1", "m-2"],
+            task_id=task.task_id,
+            scope=EngineScope.unscoped(),
+        )
 
     stored = service.repository.get_task(task.task_id)
     assert stored is not None

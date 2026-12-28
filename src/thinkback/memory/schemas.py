@@ -784,6 +784,14 @@ class EraseProofDetail(BaseModel):
     )
     round_ids: list[str] = Field(default_factory=list, description="被擦除的 L1 轮次 ID 列表。")
     sessions: list[str] = Field(default_factory=list, description="被擦除的会话作用域 ID 列表。")
+    engine_id: str = Field(
+        default="",
+        description=(
+            "产出这份证明的引擎 id（mem0 / hindsight / …）。"
+            "独立核验器据此选扫描实现 —— 引擎对不上时报「扫不了」，"
+            "不能拿另一个引擎的扫描器冒充「没找到」。"
+        ),
+    )
     scanner_version: str = Field(default="1", description="扫描器与证明生成协议版本。")
     processing_stopped: bool = Field(
         default=False, description="本次擦除是否显式声明停止处理（ADR-0026）。"

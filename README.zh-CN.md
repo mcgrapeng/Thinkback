@@ -105,7 +105,7 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 </tr>
 <tr>
 <td><b>不被单一引擎锁定</b></td>
-<td>L3 位于声明能力的引擎端口与引擎注册表之后，<code>MEMORY_ENGINE</code> 选择适配器（默认 <code>mem0</code>）。换引擎只换 L3 适配器，不动 L1 / L2 与治理契约。</td>
+<td>L3 位于声明能力的引擎端口与引擎注册表之后，<code>MEMORY_ENGINE</code> 选择适配器（默认 <code>mem0</code>；随包另提供 <code>hindsight</code> 适配器）。换引擎只换 L3 适配器，不动 L1 / L2 与治理契约。</td>
 </tr>
 <tr>
 <td><b>能运营的记忆</b></td>
@@ -126,7 +126,7 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
 | **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。`vector_store`、`engine_history` 与 `local_index` 是真回查的；`backups` 恒为 `not_scannable`（快照不在服务控制范围内）。这份证明仍属服务自证。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
 | **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。真实部署里一次擦除落在 `logical`（某个可控位置仍可能留有正文，或引擎清不掉历史）或 `backup_expiry` / `processing_stopped`，因为 `backups` 恒为 `not_scannable`、因而恒为残留；`physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报；`unreachable` 需要引擎缺范围擦除能力。 |
-| **声明能力位的可插拔引擎端口**（ADR-0016） | L3 引擎位于带 13 个能力位的 `MemoryEngine` 端口之后（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。服务在启动期校验必需能力（`RETAIN` / `RECALL` / `SCOPED_ERASE`），缺可选能力时可见地降级（没有 `HISTORY_PURGE` 时擦除档位封顶为 `logical`）。引擎注册表（`memory/backends/registry.py`）把 `MEMORY_ENGINE` 映射到适配器工厂；随包提供的适配器是 `mem0`（Mem0 Library + Milvus）。未注册的名字在装配/启动期直接报错，不静默回落。 |
+| **声明能力位的可插拔引擎端口**（ADR-0016） | L3 引擎位于带 13 个能力位的 `MemoryEngine` 端口之后（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。服务在启动期校验必需能力（`RETAIN` / `RECALL` / `SCOPED_ERASE`），缺可选能力时可见地降级（没有 `HISTORY_PURGE` 时擦除档位封顶为 `logical`）。引擎注册表（`memory/backends/registry.py`）把 `MEMORY_ENGINE` 映射到适配器工厂；随包提供两个适配器 —— `mem0`（默认：Mem0 Library + Milvus）与 `hindsight`（Hindsight HTTP API）。未注册的名字在装配/启动期直接报错，不静默回落。 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台读的是服务同一套 `/health/detail` 与 L3 队列状态。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
 
@@ -159,7 +159,7 @@ React 19 控制台：查看每条记忆、重放每个任务、按需吊销或�
 
 **建在开源之上，且不绑死单一引擎**
 
-PostgreSQL、Milvus 与默认 L3 适配器（Mem0）全部开源，L3 引擎通过 `MEMORY_ENGINE` 选择。K8s 原生，带存活与就绪探针和 Prometheus 指标。
+PostgreSQL、Milvus 与默认 L3 适配器（Mem0）全部开源，L3 引擎通过 `MEMORY_ENGINE` 选择 —— 随包另提供 `hindsight` 适配器。K8s 原生，带存活与就绪探针和 Prometheus 指标。
 
 </td>
 </tr>
@@ -256,7 +256,7 @@ L3 抽取是异步的：写入返回 `status="accepted"`，轮询 `GET /v2/memor
 
 ### 跑起来
 
-需要 Python 3.12+、PostgreSQL 与 Milvus。
+需要 Python 3.12+、PostgreSQL 与 Milvus（Milvus 是默认 `mem0` 适配器的向量存储）。
 
 ```bash
 make dev          # API 在 :7002，治理台在 :7001
@@ -493,7 +493,7 @@ src/thinkback/
 ├── api/           FastAPI 路由（业务面 /v2/memory，管理面 /admin/api）
 ├── domain/        实体、枚举、类型注册表、准入层、擦除证明、引擎端口
 ├── infra/         配置、数据库、模型、milvus
-├── memory/        MemoryService、仓储、抽取、后端适配（注册表 + mem0 适配器）
+├── memory/        MemoryService、仓储、抽取、后端适配（注册表 + 引擎适配器）
 ├── mcp/           MCP server
 └── rpc/           gRPC 生成代码
 web/               React 19 治理台
@@ -576,14 +576,14 @@ Apache 2.0 还包含一条明确的专利授权：贡献者就其贡献授予使
 <details>
 <summary><b>为什么不直接使用 Mem0？</b></summary>
 
-Mem0 是默认的 L3 引擎适配器，不是完整服务。Thinkback 补上 L1 / L2 两层、双时态有效性、作用域删除与墓碑、任务状态机、审计留痕、准入层、擦除证明和治理台。你也可以把 `MEMORY_ENGINE` 指向另一个已注册引擎，L1 / L2 与治理契约不变。
+Mem0 是默认的 L3 引擎适配器，不是完整服务。Thinkback 补上 L1 / L2 两层、双时态有效性、作用域删除与墓碑、任务状态机、审计留痕、准入层、擦除证明和治理台。你也可以把 `MEMORY_ENGINE` 指向另一个随包适配器（`hindsight`，走 Hindsight HTTP 服务）或你自己注册的引擎，L1 / L2 与治理契约不变。
 
 </details>
 
 <details>
 <summary><b>怎么替换 L3 引擎？</b></summary>
 
-实现 `MemoryEngine` 端口（`src/thinkback/domain/engine.py`）并在 `EngineCapabilities` 中声明能力，然后在 `src/thinkback/memory/backends/registry.py` 注册一个 `EngineFactory`，再设 `MEMORY_ENGINE=<name>`。注册表随包提供一个适配器 `mem0`（Mem0 Library + Milvus）。未注册的名字在装配/启动期直接失败，不静默回落。
+实现 `MemoryEngine` 端口（`src/thinkback/domain/engine.py`）并在 `EngineCapabilities` 中声明能力，然后在 `src/thinkback/memory/backends/registry.py` 注册一个 `EngineFactory`，再设 `MEMORY_ENGINE=<name>`。注册表随包提供两个适配器 —— `mem0`（默认：Mem0 Library + Milvus）与 `hindsight`（Hindsight HTTP API）—— 由 `MEMORY_ENGINE` 选一个。未注册的名字在装配/启动期直接失败，不静默回落。
 
 </details>
 
@@ -661,7 +661,7 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 
 ### 致谢
 
-默认的长期记忆引擎适配器基于 [Mem0](https://github.com/mem0ai/mem0)；向量存储使用 [Milvus](https://milvus.io)。L3 引擎端口与注册表是 Thinkback 自己的实现。
+默认的长期记忆引擎适配器基于 [Mem0](https://github.com/mem0ai/mem0)；向量存储使用 [Milvus](https://milvus.io)。第二个随包适配器走 [Hindsight](https://github.com/hindsightai/hindsight) HTTP 服务。L3 引擎端口与注册表是 Thinkback 自己的实现。
 
 ## Star 历史
 

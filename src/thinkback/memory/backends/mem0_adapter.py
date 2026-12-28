@@ -20,6 +20,9 @@ Milvus growing segment 的退避重试）。那些**不该**被搬进引擎中�
   适配器把它如实反映在回执上，而不是藏起来。
 - ``CALLER_EXTRACTION`` —— 有（``infer=False``）。
 - ``SCORE_BREAKDOWN`` —— 有（``explain=True``）。
+- ``HYBRID_KEYWORD_SEARCH`` —— 有（Milvus 集合带 ``text`` + ``sparse``
+  字段时跑 BM25 分路；集合没有 BM25 schema 时退化为纯语义并记 warning，
+  readiness 在 schema 缺失时报 not_ready）。
 - ``NATIVE_REFLECT`` / ``TEMPORAL_QUERY`` —— 没有。
 
 擦除档位：适配器**不判定**档位。回执里的 ``tier_achieved`` 填 ``logical``，
@@ -100,6 +103,17 @@ class Mem0EngineAdapter:
             | EngineCapabilities.SCORE_BREAKDOWN
             | EngineCapabilities.SOURCE_REF_LOOKUP
             | EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK
+            # BM25 分路：Milvus 集合上有 ``text`` + ``sparse`` 字段时 mem0
+            # 会跑词面检索并并进语义结果（``mem0_library.py`` 的
+            # ``_merge_keyword_hits``）。集合没有 BM25 schema 时**退化成纯
+            # 语义**（记 warning，不静默）。
+            #
+            # 声明这一位的前提是「默认部署真的有第二路信号」——Milvus 是
+            # mem0 适配器的默认存储，而 ADR-0007 预建的集合带 BM25 schema。
+            # 退化到纯语义时 readiness 会在集合 schema 缺失时报 not_ready
+            # （``check_milvus``），所以「声明了但实际没有」这个窗口是
+            # 启动期可见的，不是静默降级。
+            | EngineCapabilities.HYBRID_KEYWORD_SEARCH
         )
 
     # -- 写入 ---------------------------------------------------------------

@@ -202,8 +202,27 @@ def test_real_mem0_backend_declares_the_full_capability_set() -> None:
         EngineCapabilities.HISTORY_PURGE,
         EngineCapabilities.CALLER_EXTRACTION,
         EngineCapabilities.SCORE_BREAKDOWN,
+        EngineCapabilities.SOURCE_REF_LOOKUP,
+        EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK,
     ):
         assert capability in caps, f"{capability} 未被声明"
+
+
+def test_real_mem0_backend_declares_hybrid_keyword_search() -> None:
+    """mem0 的 Milvus 后端有 BM25 分路（集合带 ``text`` + ``sparse`` 字段时）。
+
+    ADR-0019 的向量库分档：Milvus 支持 BM25，所以 mem0 适配器要声明
+    ``HYBRID_KEYWORD_SEARCH`` —— 中文垂类召回不该退化成纯语义。
+    """
+    from thinkback.memory.backends.mem0_adapter import Mem0EngineAdapter
+
+    class _Backend:
+        def add(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    caps = Mem0EngineAdapter(_Backend()).capabilities  # type: ignore[arg-type]
+
+    assert EngineCapabilities.HYBRID_KEYWORD_SEARCH in caps
 
 
 def test_real_mem0_backend_declares_filters_before_topk() -> None:

@@ -148,6 +148,67 @@ async def check_mem0_library() -> dict[str, str]:
     return {"status": "ready", "detail": "configured"}
 
 
+async def check_hindsight() -> dict[str, str]:
+    """检查 Hindsight 服务端可达，且带**本适配器要用的路由**。
+
+    Hindsight 是**独立服务**：它自己管 PostgreSQL、LLM 与 embedding。Thinkback
+    侧只能探「HTTP 面通不通」—— 上游的 LLM/embedding 配置在 Hindsight 服务
+    自己的进程里，Thinkback 探不到（也不该探：那是它的配置，不是我们的）。
+
+    探两件事：
+
+    1. ``/health`` —— 上游有这条路由（``api/http.py``），不需要认证，
+       也不碰 bank；它验证的是数据库可达。
+    2. **``PATCH /memories/{memory_id}`` 路由是否存在** —— 适配器的单条
+       失效（``state="invalidated"``）走它。它在 v1.3.2 与 v1.4.1 上都有，
+       但确认一下比事后 404 好。
+
+       怎么探：用 OpenAPI 文档（``/openapi.json``）查路径表 —— 比「发一个
+       故意无效的请求看状态码」更明确（405 与 422 的区分依赖上游的错误
+       处理细节，而路径表是确定的事实）。
+    """
+    check_log = logger.bind(memory_hindsight_url=settings.memory_hindsight_url)
+    check_log.debug("hindsight readiness check started")
+
+    def _probe() -> None:
+        import httpx
+
+        client = httpx.Client(
+            base_url=settings.memory_hindsight_url.rstrip("/"),
+            timeout=min(settings.memory_hindsight_timeout_seconds, 10.0),
+            trust_env=False,
+            proxy=settings.memory_hindsight_proxy or None,
+        )
+        try:
+            response = client.get("/health")
+            if response.status_code >= 400:
+                raise RuntimeError(f"hindsight health returned {response.status_code}")
+            spec = client.get("/openapi.json")
+            if spec.status_code >= 400:
+                raise RuntimeError(
+                    f"hindsight openapi spec returned {spec.status_code}; "
+                    "cannot confirm the routes this adapter needs"
+                )
+            paths = spec.json().get("paths") or {}
+            required = "/v1/default/banks/{bank_id}/memories/{memory_id}"
+            if required not in paths:
+                raise RuntimeError(
+                    f"hindsight server does not expose {required} — "
+                    "this adapter curates memories through that route "
+                    "(single-record invalidate would 404)"
+                )
+        finally:
+            client.close()
+
+    try:
+        await asyncio.to_thread(_probe)
+    except Exception as exc:
+        check_log.bind(error_type=type(exc).__name__).warning("hindsight readiness check failed")
+        return {"status": "not_ready", "detail": str(exc)}
+    check_log.bind(status="ready").debug("hindsight readiness check completed")
+    return {"status": "ready", "detail": "reachable"}
+
+
 async def check_milvus() -> dict[str, str]:
     """检查 Milvus 向量库连接 + collection schema 与 BM25 兼容。
 

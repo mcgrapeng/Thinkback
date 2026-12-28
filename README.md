@@ -120,7 +120,8 @@ facts — written in one direction, with provenance back to the original event.<
 <tr>
 <td><b>Not locked to one engine</b></td>
 <td>L3 sits behind a capability-declaring engine port and an engine registry.
-<code>MEMORY_ENGINE</code> selects the adapter (default <code>mem0</code>). Swapping the
+<code>MEMORY_ENGINE</code> selects the adapter (default <code>mem0</code>; the package also
+ships a <code>hindsight</code> adapter). Swapping the
 engine changes the L3 adapter, not L1/L2 or the governance contract.</td>
 </tr>
 <tr>
@@ -144,7 +145,7 @@ memory — `policy_version`, `extraction_prompt_version`, `extractor`, `trust_le
 | **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
 | **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". `vector_store`, `engine_history` and `local_index` are really re-queried; `backups` is always reported `not_scannable` because snapshots are out of the service's hands. The proof is still service-attested. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
 | **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` is the ceiling when the engine lacks scope deletion. |
-| **A pluggable engine port with declared capabilities** (ADR-0016) | The L3 engine sits behind the `MemoryEngine` port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Required capabilities (`RETAIN` / `RECALL` / `SCOPED_ERASE`) are validated at startup; a missing optional one degrades visibly (no `HISTORY_PURGE` caps the erase tier at `logical`). An engine registry (`memory/backends/registry.py`) maps `MEMORY_ENGINE` to an adapter factory; the bundled adapter is `mem0` (Mem0 Library + Milvus). Unknown engine names fail at assembly/startup instead of falling back. |
+| **A pluggable engine port with declared capabilities** (ADR-0016) | The L3 engine sits behind the `MemoryEngine` port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Required capabilities (`RETAIN` / `RECALL` / `SCOPED_ERASE`) are validated at startup; a missing optional one degrades visibly (no `HISTORY_PURGE` caps the erase tier at `logical`). An engine registry (`memory/backends/registry.py`) maps `MEMORY_ENGINE` to an adapter factory; two adapters ship with the package — `mem0` (the default: Mem0 Library + Milvus) and `hindsight` (Hindsight HTTP API). Unknown engine names fail at assembly/startup instead of falling back. |
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console reads the same `/health/detail` and L3 queue status the service exposes. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
 
@@ -178,8 +179,8 @@ React 19 console: inspect every memory, follow every task, delete, update or reb
 **Built on open source, and not tied to one engine**
 
 PostgreSQL, Milvus and the default L3 adapter (Mem0) are all open source, and the L3 engine
-is selectable through `MEMORY_ENGINE`. Kubernetes-native, with liveness and readiness probes
-plus Prometheus metrics.
+is selectable through `MEMORY_ENGINE` — the package also ships a `hindsight` adapter.
+Kubernetes-native, with liveness and readiness probes plus Prometheus metrics.
 
 </td>
 </tr>
@@ -285,7 +286,7 @@ Two hard rules exist so admission cannot fail open:
 
 ### Run the service
 
-Requires Python 3.12+, PostgreSQL and Milvus.
+Requires Python 3.12+, PostgreSQL and Milvus (Milvus is the default `mem0` adapter's vector store).
 
 ```bash
 make dev          # API on :7002, console on :7001
@@ -550,7 +551,7 @@ src/thinkback/
 ├── api/           FastAPI routers (business /v2/memory, admin /admin/api)
 ├── domain/        Entities, enums, type registry, admission, erase proof, engine port
 ├── infra/         Configuration, database, models, milvus
-├── memory/        MemoryService, repositories, extraction, backends (registry + mem0 adapter)
+├── memory/        MemoryService, repositories, extraction, backends (registry + engine adapters)
 ├── mcp/           MCP server
 └── rpc/           Generated gRPC code
 web/               React 19 admin console
@@ -641,14 +642,14 @@ Health endpoints: `/health` (basic status / version / environment), `/health/liv
 <details>
 <summary><b>Why not just wire up Mem0 directly?</b></summary>
 
-Mem0 is the default L3 engine adapter, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail, the admission layer, the erase proof and the admin console. You can also point `MEMORY_ENGINE` at another registered engine; L1/L2 and the governance contract stay the same.
+Mem0 is the default L3 engine adapter, not a complete service. Thinkback adds the L1 / L2 layers, bi-temporal validity, scoped delete with tombstones, the task state machine, audit trail, the admission layer, the erase proof and the admin console. You can also point `MEMORY_ENGINE` at the other bundled adapter (`hindsight`, which talks to a Hindsight HTTP service) or at any engine you register; L1/L2 and the governance contract stay the same.
 
 </details>
 
 <details>
 <summary><b>How do I swap the L3 engine?</b></summary>
 
-Implement the `MemoryEngine` port (`src/thinkback/domain/engine.py`) and declare capabilities in `EngineCapabilities`, then register an `EngineFactory` in `src/thinkback/memory/backends/registry.py` and set `MEMORY_ENGINE=<name>`. The registry ships with one adapter, `mem0` (Mem0 Library + Milvus). Unregistered names fail at assembly/startup; there is no silent fallback.
+Implement the `MemoryEngine` port (`src/thinkback/domain/engine.py`) and declare capabilities in `EngineCapabilities`, then register an `EngineFactory` in `src/thinkback/memory/backends/registry.py` and set `MEMORY_ENGINE=<name>`. The registry ships with two adapters — `mem0` (the default: Mem0 Library + Milvus) and `hindsight` (Hindsight HTTP API) — and picks one with `MEMORY_ENGINE`. Unregistered names fail at assembly/startup; there is no silent fallback.
 
 </details>
 
@@ -726,7 +727,7 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 
 ### Acknowledgments
 
-The default long-term memory engine adapter is built on [Mem0](https://github.com/mem0ai/mem0); vector storage is [Milvus](https://milvus.io). The L3 engine port and registry are Thinkback's own.
+The default long-term memory engine adapter is built on [Mem0](https://github.com/mem0ai/mem0); vector storage is [Milvus](https://milvus.io). The second bundled adapter talks to a [Hindsight](https://github.com/hindsightai/hindsight) HTTP service. The L3 engine port and registry are Thinkback's own.
 
 ## Star history
 

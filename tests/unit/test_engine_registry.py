@@ -43,6 +43,29 @@ def test_mem0_is_registered_with_its_readiness_checks() -> None:
     assert set(checks) >= {"milvus", "mem0"}
 
 
+def test_hindsight_is_registered_as_the_second_bundled_engine() -> None:
+    """随包提供**两个**引擎适配器 —— 「可插拔」不是文档措辞。"""
+    assert "hindsight" in available_engines()
+    factory = resolve_engine_factory("hindsight")
+    assert factory.name == "hindsight"
+    assert "hindsight" in factory.readiness_checks()
+
+
+def test_the_hindsight_factory_builds_an_engine_from_settings() -> None:
+    """注册表的 ``build_backend`` + ``build_engine`` 对 hindsight 也成立。"""
+    factory = resolve_engine_factory("hindsight")
+    backend = factory.build_backend(_settings(memory_hindsight_url="http://hindsight.test:8899"))
+    engine = factory.build_engine(backend)
+
+    from thinkback.domain.engine import EngineCapabilities, MemoryEngine
+
+    assert isinstance(engine, MemoryEngine)
+    assert engine.engine_id == "hindsight"
+    assert EngineCapabilities.RETAIN in engine.capabilities
+    assert EngineCapabilities.RECALL in engine.capabilities
+    assert EngineCapabilities.SCOPED_ERASE in engine.capabilities
+
+
 def test_resolve_is_case_insensitive() -> None:
     assert resolve_engine_factory("MEM0") is resolve_engine_factory("mem0")
 

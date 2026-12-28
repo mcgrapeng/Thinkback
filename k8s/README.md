@@ -4,8 +4,12 @@
 迁移 Job、Service、NetworkPolicy、ConfigMap 和 Secret 示例。
 
 生产环境需要由平台或运维先准备 PostgreSQL、OpenAI-compatible LLM endpoint、
-独立 OpenAI-compatible embedding endpoint，以及独立共享 Milvus 服务。
-Mem0 以 Library 方式运行在 `thinkback` 进程内，并通过 Milvus 承载 L3 向量写入和语义检索。
+独立 OpenAI-compatible embedding endpoint，以及独立共享 Milvus 服务（Milvus 是默认
+适配器 mem0 的依赖）。
+L3 记忆引擎可插拔：`MEMORY_ENGINE` 从引擎注册表选择适配器。默认适配器 mem0 以
+Library 方式运行在 `thinkback` 进程内，并通过 Milvus 承载 L3 向量写入和语义检索；
+换用 `hindsight` 适配器时，依赖随之改变 —— 改为连接 Hindsight 服务端（它自带自己的
+PostgreSQL），而不再依赖 Milvus。L1/L2 与治理契约不随引擎改变。
 短期记忆（L1/L2）只落 PostgreSQL，服务不依赖 Redis 等外部缓存，也没有独立 worker 进程。
 
 thinkback 是 Thinkback 内部服务，进程内不做调用方鉴权；公网入口、流量准入由网关、mTLS、服务身份或内网 ACL 在上游解决。
@@ -63,7 +67,7 @@ kubectl label namespace <你的网关 namespace> thinkback.io/allowed-caller-nam
 | 幂等缓存 | `src/thinkback/api/idempotency.py` | 同一个 `Idempotency-Key` 在两个 Pod 上都被执行 |
 | 限流桶 | `src/thinkback/api/ratelimit.py` | 按客户端 IP 分桶，配额实际翻倍 |
 | L1 短期记忆缓存 | `src/thinkback/memory/repositories/_l1_cache.py` | 旧 Pod 的缓存可能把已删除的记忆召回回来（复活） |
-| Mem0 history.db | `src/thinkback/infra/config.py`（`mem0_history_db_path`） | 每个 Pod 各一份本地 SQLite，多副本擦除要逐副本做 |
+| Mem0 history.db（默认适配器 mem0） | `src/thinkback/infra/config.py`（`mem0_history_db_path`） | 每个 Pod 各一份本地 SQLite，多副本擦除要逐副本做 |
 | 滑动窗口 metrics | `src/thinkback/api/metrics.py` | 进程内计数，重启清零，多副本需外部聚合 |
 
 发布策略用 `strategy: Recreate`：旧 Pod 先退出 Service endpoints、SIGTERM 后不再接新
@@ -110,20 +114,24 @@ kubectl apply -f k8s/secret.example.yaml
 | `MEMORY_LLM_BASE_URL` | OpenAI-compatible LLM endpoint 地址。 |
 | `MEMORY_EMBEDDING_BASE_URL` | OpenAI-compatible Embedding endpoint 地址。 |
 | `MEMORY_EMBEDDING_API_KEY` | Embedding API key；当前 endpoint 不需要鉴权时留空。 |
-| `MEMORY_MILVUS_COLLECTION` | Mem0 写入 Milvus 的 collection 名称，当前为 `thinkback`。 |
+| `MEMORY_MILVUS_COLLECTION` | 默认适配器 mem0 写入 Milvus 的 collection 名称，当前为 `thinkback`。 |
 | `MEMORY_EMBEDDING_DIMS` | Embedding 向量维度，必须与 embedding 服务输出一致。 |
-| `MEMORY_ENGINE` | L3 记忆引擎的名字，从引擎注册表解析（默认 `mem0`）。未注册的名字在装配/启动期直接报错。 |
+| `MEMORY_ENGINE` | L3 记忆引擎适配器的名字，从引擎注册表解析（默认 `mem0`；随包另提供 `hindsight`）。未注册的名字在装配/启动期直接报错。 |
+| `MEMORY_HINDSIGHT_URL` | 选用 `hindsight` 适配器时连接的 Hindsight 服务端地址（端口与 `HINDSIGHT_API_PORT` 对齐）。 |
+| `MEMORY_HINDSIGHT_API_KEY` | 调 Hindsight 服务端时带的租户 key；与 `HINDSIGHT_API_TENANT_API_KEY` 同值，放 Secret。 |
+| `MEMORY_HINDSIGHT_TIMEOUT_SECONDS` | 调 Hindsight 的 HTTP 超时（秒），默认 `60`。 |
+| `MEMORY_HINDSIGHT_PROXY` | 调 Hindsight 的显式出网代理；留空 = 直连。 |
 | `MEMORY_LLM_MODEL` | LLM 模型名称，当前为 `qwen-plus-latest`。 |
 | `MEMORY_EMBEDDING_MODEL` | Embedding 模型名称，当前为 `default-embedding`。 |
-| `MEM0_HISTORY_DB_PATH` | Mem0 Library 本地历史数据库路径，需要挂载可写目录。 |
+| `MEM0_HISTORY_DB_PATH` | 默认适配器 mem0 的 Mem0 Library 本地历史数据库路径，需要挂载可写目录。 |
 | `MEMORY_L3_WRITE_MODE` | L3 写入模式；`async` 表示后台抽取长期记忆。 |
 | `MEMORY_API_WORKER_LIMIT` | `/memory/*` 读池和写池各自的同步工作线程并发上限，当前基线为 `8`。 |
 | `MEMORY_API_WORKER_WAIT_SECONDS` | `/memory/*` 路由进入同步 worker 并等待返回的总时间窗口，当前基线为 `5`。 |
 | `MEMORY_L3_EXECUTOR_WORKERS` | L3 后台抽取线程数，当前基线为 `16`。 |
 | `MEMORY_L3_MAX_PENDING_TASKS` | L3 后台写入队列容量，当前基线为 `256`。 |
 | `MEMORY_L3_QUEUE_WAIT_SECONDS` | L3 队列满前的最长等待秒数，当前基线为 `5`。 |
-| `MEMORY_BACKEND_MAX_CONCURRENT_WRITES` | 单进程内 Mem0 Library 后端**写**并发上限，当前基线为 `4`。 |
-| `MEMORY_BACKEND_MAX_CONCURRENT_READS` | 单进程内 Mem0 Library 后端**读**并发上限，当前基线为 `8`。 |
+| `MEMORY_BACKEND_MAX_CONCURRENT_WRITES` | 单进程内引擎后端**写**并发上限（当前基线按默认适配器 mem0 定的为 `4`）。 |
+| `MEMORY_BACKEND_MAX_CONCURRENT_READS` | 单进程内引擎后端**读**并发上限（当前基线按默认适配器 mem0 定的为 `8`）。 |
 | `READINESS_TIMEOUT_SECONDS` | 单个依赖 readiness 检查超时时间，当前基线为 `3` 秒。 |
 
 这些基线值不是线上容量承诺。真实流量、Pod 资源和外部模型限流明确后，需要重新校准。

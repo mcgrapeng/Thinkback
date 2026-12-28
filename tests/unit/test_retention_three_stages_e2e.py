@@ -19,8 +19,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+from thinkback.domain.engine import MemoryEngine
 from thinkback.domain.enums import DeleteScope
 from thinkback.memory.backends import FakeMemoryBackend
+from thinkback.memory.backends.legacy_bridge import LegacyBackendEngine
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.repositories import InMemoryMemoryRepository
 from thinkback.memory.retention import RetentionCleaner
@@ -35,7 +37,13 @@ TEXT = "RCA 槽排在第 3 道"
 def _seed(
     *,
     expires_at: datetime | None,
-) -> tuple[InMemoryMemoryRepository, FakeMemoryBackend, MemoryService, str]:
+) -> tuple[
+    InMemoryMemoryRepository,
+    FakeMemoryBackend,
+    MemoryEngine,
+    MemoryService,
+    str,
+]:
     """造一条带到期日的记忆（本地索引 + 引擎各一份）。"""
     repository = InMemoryMemoryRepository()
     backend = FakeMemoryBackend()
@@ -58,7 +66,7 @@ def _seed(
         memory_text=TEXT,
         expires_at=expires_at,
     )
-    return repository, backend, service, entry.memory_id
+    return repository, backend, LegacyBackendEngine(backend), service, entry.memory_id
 
 
 def _recall(service: MemoryService) -> list[str]:
@@ -76,7 +84,7 @@ def test_an_expired_fact_is_not_recalled() -> None:
     （``memory_is_expired``）。引擎侧那条记录此刻还在 —— 物理删除是第三段
     的事。
     """
-    repository, backend, service, _ = _seed(expires_at=datetime(2020, 1, 1, tzinfo=UTC))
+    repository, backend, engine, service, _ = _seed(expires_at=datetime(2020, 1, 1, tzinfo=UTC))
 
     assert _recall(service) == [], "过期事实进了召回上下文"
 
@@ -88,7 +96,7 @@ def test_an_expired_fact_is_not_recalled() -> None:
 
 def test_an_expired_fact_is_not_listed() -> None:
     """过期事实不进管理台列表 —— 与召回同一道闸。"""
-    repository, backend, service, _ = _seed(expires_at=datetime(2020, 1, 1, tzinfo=UTC))
+    repository, backend, engine, service, _ = _seed(expires_at=datetime(2020, 1, 1, tzinfo=UTC))
 
     listed = service.list_memory_items(user_id=USER_ID, namespace=SCOPE_ID)
 
@@ -97,7 +105,7 @@ def test_an_expired_fact_is_not_listed() -> None:
 
 def test_a_not_yet_expired_fact_is_recalled() -> None:
     """对照组：没到期的必须能召回（否则上面两条全是假红）。"""
-    repository, backend, service, _ = _seed(expires_at=datetime(2099, 1, 1, tzinfo=UTC))
+    repository, backend, engine, service, _ = _seed(expires_at=datetime(2099, 1, 1, tzinfo=UTC))
 
     assert _recall(service), "没到期的记忆召不回来"
 
@@ -109,9 +117,9 @@ def test_a_fact_within_the_grace_period_is_not_purged() -> None:
     """到期但还在宽限期内 → 保留期作业**不删**（留出「用户改口」的挽回窗口）。"""
     now = datetime(2026, 12, 1, tzinfo=UTC)
     expires_at = now - timedelta(days=1)
-    repository, backend, service, _ = _seed(expires_at=expires_at)
+    repository, backend, engine, service, _ = _seed(expires_at=expires_at)
 
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=now)
 
     assert report.purged == 0, "宽限期内就删了 —— 「用户改口」无法挽回"
@@ -127,19 +135,19 @@ def test_the_grace_period_boundary_is_inclusive() -> None:
     now = datetime(2026, 12, 8, tzinfo=UTC)
     # 到期日 = now - 7 天 = 宽限期边界
     expires_at = now - timedelta(days=7)
-    repository, backend, service, _ = _seed(expires_at=expires_at)
+    repository, backend, engine, service, _ = _seed(expires_at=expires_at)
 
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=now)
 
     assert report.purged == 1, "宽限期满了还没删"
 
     # 差一秒仍在宽限期内 —— 不删
-    repository2, backend2, service2, _ = _seed(
+    repository2, backend2, engine2, service2, _ = _seed(
         expires_at=now - timedelta(days=7) + timedelta(seconds=1)
     )
     cleaner2 = RetentionCleaner(
-        repository=repository2, backend=backend2, grace_days=7, batch_size=100
+        repository=repository2, engine=engine2, grace_days=7, batch_size=100
     )
     assert cleaner2.run(now=now).purged == 0, "宽限期内就删了"
 
@@ -154,9 +162,9 @@ def test_a_fact_past_the_grace_period_is_purged_everywhere() -> None:
     """
     now = datetime(2026, 12, 1, tzinfo=UTC)
     expires_at = now - timedelta(days=30)
-    repository, backend, service, _ = _seed(expires_at=expires_at)
+    repository, backend, engine, service, _ = _seed(expires_at=expires_at)
 
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=now)
 
     assert report.purged == 1, "宽限期满了还没删"
@@ -167,9 +175,9 @@ def test_a_fact_past_the_grace_period_is_purged_everywhere() -> None:
 def test_the_purge_only_touches_expired_facts() -> None:
     """对照组：没到期的不能被顺手删掉。"""
     now = datetime(2026, 12, 1, tzinfo=UTC)
-    repository, backend, service, _ = _seed(expires_at=datetime(2099, 1, 1, tzinfo=UTC))
+    repository, backend, engine, service, _ = _seed(expires_at=datetime(2099, 1, 1, tzinfo=UTC))
 
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=now)
 
     assert report.purged == 0
@@ -186,14 +194,14 @@ def test_the_three_stages_run_in_order() -> None:
     """
     now = datetime(2026, 12, 1, tzinfo=UTC)
     expires_at = now - timedelta(days=30)
-    repository, backend, service, _ = _seed(expires_at=expires_at)
+    repository, backend, engine, service, _ = _seed(expires_at=expires_at)
 
     # 第一段：到期 → 不进召回，但数据还在
     assert _recall(service) == [], "第一段没挡住"
     assert "backend-retention" in backend.memories, "第一段不该删数据"
 
     # 第二段：把时钟拨到刚过期（仍在宽限期内）→ 作业不删
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=expires_at + timedelta(days=1))
     assert report.purged == 0, "第二段提前删了"
     assert "backend-retention" in backend.memories
@@ -212,9 +220,9 @@ def test_a_purged_fact_does_not_come_back() -> None:
     重建（rebuild）会把过期事实重新抽一遍写回索引。
     """
     now = datetime(2026, 12, 1, tzinfo=UTC)
-    repository, backend, service, _ = _seed(expires_at=now - timedelta(days=30))
+    repository, backend, engine, service, _ = _seed(expires_at=now - timedelta(days=30))
 
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     cleaner.run(now=now)
 
     assert _recall(service) == [], "清理后还能召回 —— 过期事实回流了"
@@ -222,7 +230,9 @@ def test_a_purged_fact_does_not_come_back() -> None:
 
 def test_the_erase_scope_still_works_for_expired_facts() -> None:
     """到期 ≠ 已删：过期事实仍可被显式擦除（用户主动要求删除优先）。"""
-    repository, backend, service, memory_id = _seed(expires_at=datetime(2020, 1, 1, tzinfo=UTC))
+    repository, backend, engine, service, memory_id = _seed(
+        expires_at=datetime(2020, 1, 1, tzinfo=UTC)
+    )
 
     service.erase(
         _erase_request(memory_id=memory_id),
@@ -263,7 +273,7 @@ def test_decay_does_not_block_the_retention_purge() -> None:
     """
     now = datetime(2026, 12, 1, tzinfo=UTC)
     expires_at = now - timedelta(days=30)
-    repository, backend, service, _ = _seed(expires_at=expires_at)
+    repository, backend, engine, service, _ = _seed(expires_at=expires_at)
 
     # 让 decay 真的能抑制它：「持有很久」且「久未被召回」。
     # 不做这一步，decay 会因为 recorded_at 太新而跳过，测不出交互缺陷。
@@ -283,7 +293,7 @@ def test_decay_does_not_block_the_retention_purge() -> None:
     assert suppressed == 0, "decay 抑制了已到期的记忆 —— 职责越界"
 
     # 无论 decay 抑不抑制，保留期作业都必须能清掉这条已到期的记忆
-    cleaner = RetentionCleaner(repository=repository, backend=backend, grace_days=7, batch_size=100)
+    cleaner = RetentionCleaner(repository=repository, engine=engine, grace_days=7, batch_size=100)
     report = cleaner.run(now=now)
 
     assert report.purged == 1, (

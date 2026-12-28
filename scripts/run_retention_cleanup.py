@@ -50,7 +50,7 @@ def _load_env(env_file: str | None) -> None:
 
 _load_env(sys.argv[sys.argv.index("--env-file") + 1] if "--env-file" in sys.argv else None)
 
-from thinkback.api.dependencies import get_memory_backend  # noqa: E402
+from thinkback.api.dependencies import get_memory_backend, get_memory_engine  # noqa: E402
 from thinkback.infra.config import get_settings  # noqa: E402
 from thinkback.memory.repositories import SqlAlchemyMemoryRepository  # noqa: E402
 from thinkback.memory.retention import RetentionCleaner  # noqa: E402
@@ -79,7 +79,7 @@ def main() -> int:
     backend = get_memory_backend(settings)
     cleaner = RetentionCleaner(
         repository=repository,
-        backend=backend,
+        engine=get_memory_engine(backend, settings),
         grace_days=(
             args.grace_days if args.grace_days is not None else settings.memory_retention_grace_days
         ),

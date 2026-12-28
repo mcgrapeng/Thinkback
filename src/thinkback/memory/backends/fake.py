@@ -41,6 +41,16 @@ class FakeMemoryBackend:
     #: 查询」—— 那是 ADR-0022 §2 的硬约束：过滤必须发生在 ANN 之前。
     searched: list[dict[str, Any]] = field(default_factory=list)
 
+    @property
+    def engine_id(self) -> str:
+        """这个替身模拟的是 mem0 适配器。
+
+        不是装饰：召回项的 ``source`` 字段填的是**引擎 id**（ADR-0016 之后
+        不再硬编码 ``"mem0"``），所以替身必须报出真实的引擎名，测试断言的
+        才是「召回项标注了它来自哪个引擎」。
+        """
+        return "mem0"
+
     def _call(self, operation: str, *args: Any, **kwargs: Any) -> Any:
         """N-6: 与 ``Mem0LibraryMemoryBackend._call`` 对齐的轻量包装。
 

@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **验收测试:** `tests/unit/test_hindsight_deployment_contract.py`; `tests/unit/test_env_centralization_contract.py`
-**说明:** 部署契约与 ConfigMap 已落地；Hindsight 引擎适配器本体不在当前树中。
+**说明:** 部署契约与 ConfigMap 已落地；Hindsight 引擎适配器本体见 `src/thinkback/memory/backends/hindsight_adapter.py`（+ `hindsight_client.py` + `hindsight_erase.py`，`MEMORY_ENGINE=hindsight`），验收测试 `tests/unit/test_hindsight_adapter.py`、`test_hindsight_archive.py`、`test_hindsight_readiness.py`。
 
 Thinkback 以 Hindsight 作为 L3 引擎时，服务端必须按本基线配置。基线里的每一条都对应 Hindsight 的一个**默认配置缺口**：不配就会继承它。这些不是建议，是**接入 Hindsight 的准入条件**——任一条不满足，Thinkback 不能对外声明其治理契约。
 
@@ -17,6 +17,30 @@ Thinkback 以 Hindsight 作为 L3 引擎时，服务端必须按本基线配置�
 5. 服务默认监听 **0.0.0.0**（`DEFAULT_HOST = "0.0.0.0"`），不配 `HINDSIGHT_API_HOST` 就是全网卡暴露。
 
 这五条都有配置解。**Thinkback 在这件事上的价值不是「不用 Hindsight」，而是把这些约束变成可审计、可验证、不可静默失效的部署契约。**
+
+Thinkback 侧的 Hindsight 客户端配置（`MEMORY_ENGINE=hindsight` 时生效）用
+**`MEMORY_HINDSIGHT_*`** 前缀（`MEMORY_HINDSIGHT_URL` / `MEMORY_HINDSIGHT_API_KEY` /
+`MEMORY_HINDSIGHT_TIMEOUT_SECONDS` / `MEMORY_HINDSIGHT_PROXY`），与服务端基线
+`HINDSIGHT_API_*` 刻意分开：两者混在同一命名空间里时，「变量名必须与上游逐字一致」
+的契约测试会分不清哪个是客户端变量、哪个是上游服务端变量。
+
+### 服务端版本：适配器不设版本前置条件
+
+适配器的单条失效兜底走 **`PATCH /v1/default/banks/{bank_id}/memories/{memory_id}`**
+带 `state="invalidated"`（上游 v1.3.2 与 v1.4.x 都有这条路由，语义是
+「改写或改状态」，`UpdateMemoryRequest` 的 `state` / `reason` 两个字段就是
+为此）。所以 Thinkback 侧**没有**「必须 v1.4.x」这类版本前置条件 ——
+用 v1.3.2 部署的服务端同样满足接入条件。
+
+但「变量名清单」与「版本」是两件事，别混：
+
+- 下文「变量名对照上游」一节钉的环境变量清单是 **v1.3.2** 的清单
+  （`docs/research/upstream/hindsight-v1.3.2-env-vars.txt`）。上游**新增**
+  变量时这份清单不会自动更新 —— 清单保证的是「当下写下的变量名上游都认」，
+  不保证「上游新增的变量也被我们用上」。需要用到新变量时，人工更新清单。
+- 路由是否齐备由 readiness 探针确认：读服务端的 `/openapi.json` 路径表，
+  确认 `PATCH /v1/default/banks/{bank_id}/memories/{memory_id}` 存在；缺失即
+  报 `not_ready` —— 路由对不上在启动期可见，不等到第一次单条擦除才 404。
 
 ## 基线
 

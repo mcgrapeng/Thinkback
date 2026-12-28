@@ -79,6 +79,24 @@ class Settings(BaseSettings):
     # 换引擎只换 L3 适配层，L1/L2 与治理契约（准入、擦除、保留、审计）不变；
     # 未注册的名字在装配/启动期直接报错，不静默回落。
     memory_engine: str = "mem0"
+    # ── Hindsight 适配器（MEMORY_ENGINE=hindsight 时生效）─────────────
+    # Hindsight 服务端的 base URL。Hindsight 是**独立服务**（自带自己的
+    # PostgreSQL 与 LLM/embedding 配置），Thinkback 只调它的 HTTP API。
+    #
+    # 变量名用 ``MEMORY_HINDSIGHT_*`` 而不是 ``HINDSIGHT_*``：后者是
+    # **Hindsight 服务端**的命名空间（ADR-0017 部署基线，变量名必须与上游
+    # 逐字一致）。两个命名空间混在一起，「上游不认识的变量名」那条契约就
+    # 分不清谁是谁 —— 客户端变量会被当成服务端变量去比对上游清单。
+    memory_hindsight_url: str = "http://localhost:8888"
+    # Hindsight 租户 key（``Authorization: Bearer <key>``）。留空 = 不带认证头
+    # （Hindsight 未开 ``HINDSIGHT_API_TENANT_EXTENSION`` 时）。
+    memory_hindsight_api_key: str = ""
+    # 调 Hindsight 的 HTTP 超时（秒）。retain 走引擎侧 LLM 抽取，比 recall 慢，
+    # 所以默认给得比普通 LLM 调用宽。
+    memory_hindsight_timeout_seconds: float = 60.0
+    # Hindsight 侧的显式出网代理（留空 = 直连）。与 ``internal_endpoint_proxy``
+    # 同口径：出口写在配置里，可审计。
+    memory_hindsight_proxy: str = ""
     memory_llm_key: str = Field(
         default="",
         description="LLM API key; optional — leave empty when the endpoint needs no auth",

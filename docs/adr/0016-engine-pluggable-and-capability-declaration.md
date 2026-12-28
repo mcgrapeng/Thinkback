@@ -13,9 +13,17 @@ Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能�
 > **2026-12-28 已落地注册表**：`src/thinkback/memory/backends/registry.py` 提供服务
 > （`register_engine` / `available_engines` / `resolve_engine_factory`），
 > `dependencies.py` 与 `readiness.py` 按 `Settings.memory_engine` 取引擎工厂；
-> 随包注册的适配器只有 `mem0`，`MEMORY_ENGINE` 默认 `mem0`，未注册名字抛
-> `UnknownEngineError` 不回落。验收测试：`tests/unit/test_engine_registry.py`、
+> `MEMORY_ENGINE` 默认 `mem0`，未注册名字抛 `UnknownEngineError` 不回落。
+> 验收测试：`tests/unit/test_engine_registry.py`、
 > `tests/unit/test_engine_selection_wiring.py`。
+>
+> **2026-12-28 第二个随包适配器落地**（spec §15 任务 1）：随包注册 `mem0`
+> （默认）与 `hindsight`（`memory/backends/hindsight_adapter.py` +
+> `hindsight_client.py` + `hindsight_erase.py`，走 Hindsight HTTP API）两个适配器；`hindsight` 缺 `HISTORY_PURGE` / `CALLER_EXTRACTION` /
+> `RETRIEVE_FILTERS_BEFORE_TOPK` 三项可选能力，按本 ADR §2 诚实降级
+> （擦除档位封顶 `logical`、拒绝 `extraction_mode=own`、准入取回后裁剪并
+> 在 `degradation_reasons` 标注）。验收测试：`tests/unit/test_hindsight_adapter.py`、
+> `test_hindsight_archive.py`、`test_hindsight_readiness.py`。
 
 ## 为什么现在做
 
@@ -35,7 +43,7 @@ Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能�
 
 | 类型 | 作用 | 取代什么 |
 | --- | --- | --- |
-| `EngineCapabilities`（Flag） | 能力声明：`RETAIN` / `RECALL` / `POINT_LOOKUP` / `BULK_LIST` / `SCOPED_ERASE` / `HISTORY_PURGE` / `CALLER_EXTRACTION` / `SCORE_BREAKDOWN` / `NATIVE_REFLECT` / `TEMPORAL_QUERY` | `getattr(backend, "get", None)` 这类隐式探测 |
+| `EngineCapabilities`（Flag） | 能力声明：`RETAIN` / `RECALL` / `POINT_LOOKUP` / `BULK_LIST` / `SCOPED_ERASE` / `HISTORY_PURGE` / `CALLER_EXTRACTION` / `SCORE_BREAKDOWN` / `HYBRID_KEYWORD_SEARCH` / `NATIVE_REFLECT` / `TEMPORAL_QUERY` / `SOURCE_REF_LOOKUP` / `RETRIEVE_FILTERS_BEFORE_TOPK` | `getattr(backend, "get", None)` 这类隐式探测 |
 | `WriteEvent` | 类型化的写入结果：`memory_id` / `text` / `kind`（`created`/`updated`/`removed`）/ `state`（`active`/`invalidated`） | `{"id","memory","event":"ADD"}` |
 | `RecallHit` | 类型化的召回结果：`score`（可为 `None`）/ `breakdown`（可为 `None`）/ `source_refs` | mem0 的 `explain` 字典 |
 | `EraseReceipt` | 擦除回执：`scope` / `memory_ids` / `engine_rows_purged` / `residual_verified` / `tier_achieved` | `purge_history` 的 `{"history":n,"messages":n,"supported":bool}` |
@@ -56,6 +64,9 @@ Thinkback 的 L3 引擎从「mem0 单绑定」改为「引擎中立端口 + 能�
 | `HISTORY_PURGE` | 可选 | 擦除档位封顶为「逻辑删除」，且必须声明残留位置与期限 |
 | `CALLER_EXTRACTION` | 可选 | 归属校验降级为「不可用」，并在 `degradation_reasons` 说明 |
 | `SCORE_BREAKDOWN` | 可选 | 不暴露分数分解（ADR-0003 的可观测性前提） |
+| `HYBRID_KEYWORD_SEARCH` | 可选 | 只有语义单路；中文垂类召回落回纯向量（ADR-0004 / ADR-0019） |
+| `SOURCE_REF_LOOKUP` | 可选 | 按条/按会话擦除找不到同源兄弟事实；`engine_sibling_facts` 记 `not_scannable`（ADR-0027） |
+| `RETRIEVE_FILTERS_BEFORE_TOPK` | 可选 | 准入退化为取回后裁剪；召回响应 `degraded` + `degradation_reasons` 标 `engine_admission_filter_unsupported`（ADR-0022） |
 | `NATIVE_REFLECT` / `TEMPORAL_QUERY` | 可选 | 通过 `native(capability, **kwargs)` 逃生舱调用，不被统一接口抹平 |
 
 强制项的判据是：**没有它，Thinkback 对外声明的四项契约里有任何一项无法兑现**。
@@ -110,9 +121,8 @@ HISTORY_PURGE + 复核通过  → 物理擦除（引擎侧残留已清）
 - `MemoryBackend` 的 `dict[str, Any]` 返回类型被换成具体类型后，所有构造测试数据的地方要改——这是最琐碎的部分，但也是把隐式约定钉死的过程。
 - 引擎从 1 个变 2 个（mem0 + Hindsight）后，**擦除降级语义有两套路径要测**。这是多引擎的真实成本，也是「不同时接第三个引擎」的理由。
 
-  > **2026-12-27 更正**：Hindsight 适配器**不存在**——`memory/backends/` 下只有
-  > `fake.py` / `legacy_bridge.py` / `mem0_adapter.py` / `mem0_library.py`。引擎
-  > 仍只有 mem0 一个，上面这条代价尚未发生；它描述的是「接第二个引擎时会发生
-  > 什么」，不是已发生的事。
+  > **2026-12-28 更新**：第二个适配器 `hindsight_adapter.py` 已落地（见上文落地
+  > 记录），上面这条代价已经发生；`HISTORY_PURGE` / `CALLER_EXTRACTION` /
+  > `RETRIEVE_FILTERS_BEFORE_TOPK` 缺能力的降级路径有独立测试覆盖。
 - 第 4 步改变保留期行为，需要产品侧确认。
 - `expiration_date` 移除后，引擎侧不再有 TTL 兜底——若服务层保留期作业被误关，到期记忆会一直可召回。这依赖 ADR-0010 的作业默认开启或明确的运维承诺。

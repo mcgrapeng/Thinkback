@@ -8,7 +8,7 @@ Thinkback is Kubernetes-native. The guide covers local, Docker, and K8s deployme
 git clone https://github.com/mcgrapeng/thinkback.git
 cd thinkback
 uv sync --frozen --group dev && cd web && npm install && cd ..
-cp .env.example .env   # fill in LLM/embedding + Milvus
+cp .env.example .env   # fill in LLM/embedding + Milvus (default adapter mem0's deps)
 make dev
 ```
 
@@ -45,8 +45,9 @@ contain the admin console — that is the separate `web/` vite app, built and se
 its own, so there is no `7001` port to publish from this image.
 
 The image carries no database, vector store, or model endpoint. `docker run` only
-works once PostgreSQL, Milvus, and the LLM/embedding endpoints are reachable from the
-container.
+works once PostgreSQL and the dependencies of the selected `MEMORY_ENGINE` adapter are
+reachable from the container — for the default adapter `mem0` that means Milvus plus the
+LLM/embedding endpoints.
 
 ## Docker Compose
 
@@ -55,9 +56,9 @@ docker compose up -d
 ```
 
 Compose starts **PostgreSQL only** (18.3, published on `5432`), as a local-isolation or
-CI dependency stack. It does not start the API, the console, Milvus, or any model
-endpoint — those come from elsewhere (your `.env` may point at a shared PostgreSQL
-instead).
+CI dependency stack. It does not start the API, the console, Milvus (the default
+adapter's vector store), or any model endpoint — those come from elsewhere (your `.env`
+may point at a shared PostgreSQL instead).
 
 ## Kubernetes
 
@@ -118,7 +119,7 @@ keeps state **in the process**:
 | Idempotency cache | `src/thinkback/api/idempotency.py` | the same `Idempotency-Key` is accepted and executed again on the other pod |
 | Rate-limit buckets | `src/thinkback/api/ratelimit.py` | buckets are keyed per client IP per process, so the effective quota doubles |
 | L1 short-term cache | `src/thinkback/memory/repositories/_l1_cache.py` | the old pod can still recall memories that were deleted (resurrection) |
-| Mem0 `history.db` | `src/thinkback/infra/config.py` (`mem0_history_db_path`) | each pod keeps its own local SQLite file; erasure has to be replayed per pod |
+| Mem0 `history.db` (default adapter `mem0` only) | `src/thinkback/infra/config.py` (`mem0_history_db_path`) | each pod keeps its own local SQLite file; erasure has to be replayed per pod |
 | Sliding-window metrics | `src/thinkback/api/metrics.py` | counters are in-process and reset on restart; multi-pod values need external aggregation |
 
 Do not raise `replicas` until all of the above live in shared storage (Redis /
@@ -131,7 +132,7 @@ what each unmet one would break. Two of them are configurable today:
 ```bash
 MEMORY_MULTI_REPLICA=true      # declare multi-replica (the guard then checks)
 MEMORY_L1_CACHE_ENABLED=false  # L1 reads through to PostgreSQL
-MEMORY_HISTORY_DB_SHARED=true  # mem0 history.db is on a shared volume
+MEMORY_HISTORY_DB_SHARED=true  # mem0 history.db (default adapter) is on a shared volume
 ```
 
 The idempotency cache and the rate-limit buckets are still process-local, so the
@@ -156,7 +157,7 @@ splitting state.
 | --- | --- |
 | `GET /health` | Basic process info (version, environment) |
 | `GET /health/live` | Liveness probe |
-| `GET /health/ready` | Readiness probe (PostgreSQL + current `MEMORY_ENGINE` probes; default adapter checks Milvus / Mem0) |
+| `GET /health/ready` | Readiness probe (PostgreSQL + the probes declared by the selected `MEMORY_ENGINE` adapter; the default `mem0` adapter checks Milvus / Mem0) |
 | `GET /health/metrics` | Prometheus metrics (text exposition) |
 
 ### Prometheus metrics
@@ -233,10 +234,21 @@ See [README](../README.md#configuration). Key environment variables:
 | `MEMORY_LLM_KEY` | — | Required |
 | `MEMORY_LLM_BASE_URL` | — | OpenAI-compatible |
 | `MEMORY_EMBEDDING_API_KEY` | — | Optional; empty when the endpoint needs no auth |
-| `MILVUS_URL` | `http://localhost:19530` | |
+| `MILVUS_URL` | `http://localhost:19530` | Default adapter `mem0` only |
+| `MEMORY_ENGINE` | `mem0` | L3 engine adapter name; unregistered names fail at startup (no silent fallback) |
+| `MEMORY_HINDSIGHT_URL` | `http://localhost:8888` | Hindsight adapter only: Hindsight service base URL |
+| `MEMORY_HINDSIGHT_API_KEY` | — | Hindsight adapter only: tenant key (`Authorization: Bearer`); from Secret |
+| `MEMORY_HINDSIGHT_TIMEOUT_SECONDS` | `60` | Hindsight adapter only: HTTP timeout |
+| `MEMORY_HINDSIGHT_PROXY` | — | Hindsight adapter only: explicit egress proxy; empty = direct |
 | `MEMORY_L3_WRITE_MODE` | `async` | `sync` for debugging |
 | `MEMORY_L3_EXECUTOR_WORKERS` | `16` | Scale for throughput |
 | `GRPC_ENABLED` | `true` | Set `false` to disable gRPC |
+
+Dependencies follow the selected adapter: Milvus, the Mem0 history database and the
+LLM/embedding endpoints are the **default adapter `mem0`**'s dependencies, not the
+service's own. Changing `MEMORY_ENGINE` changes them — the `hindsight` adapter talks to a
+Hindsight HTTP service (which brings its own PostgreSQL) instead of Milvus, while L1/L2
+and the governance contract stay on Thinkback's PostgreSQL.
 
 ## Scaling
 
@@ -245,7 +257,7 @@ See [README](../README.md#configuration). Key environment variables:
 - **Horizontal**: **not yet** — see [Replicas must stay at 1](#replicas-must-stay-at-1).
   Moving the process-local state to shared storage first is the prerequisite.
 - **Database**: PostgreSQL can be external RDS / Cloud SQL.
-- **Milvus**: use managed Milvus (Zilliz Cloud) for production.
+- **Milvus** (default adapter `mem0`): use managed Milvus (Zilliz Cloud) for production.
 
 ## Monitoring
 

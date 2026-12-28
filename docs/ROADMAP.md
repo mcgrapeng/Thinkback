@@ -41,10 +41,11 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 
 Positioning: **a pluggable memory service for enterprise AI assistants.** Three-layer memory
 and the governance contract stay in the service; the L3 engine is selectable through
-`MEMORY_ENGINE` (registry: `src/thinkback/memory/backends/registry.py`, default `mem0`).
+`MEMORY_ENGINE` (registry: `src/thinkback/memory/backends/registry.py`, default `mem0`,
+with `hindsight` as the second bundled adapter).
 
-1. **P0 · Host a second engine adapter.** Implement a `MemoryEngine` adapter beyond the
-   bundled `mem0` (required: `RETAIN`, `RECALL`, `SCOPED_ERASE`; optional capabilities
+1. **P0 · Second engine adapter (in progress).** Land a `MemoryEngine` adapter beyond the
+   default `mem0` (required: `RETAIN`, `RECALL`, `SCOPED_ERASE`; optional capabilities
    declare themselves and degrade visibly). Generalize the mem0-bound erase scanner and
    `thinkback-verify-erase`; align the verifier's default collection with the service
    default; declare `HYBRID_KEYWORD_SEARCH` on the mem0 adapter; include

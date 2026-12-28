@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from loguru import logger
 
+from thinkback.domain.engine import EngineScope, EraseReceipt
 from thinkback.domain.entities import AdminAuditEntry, MemoryIndexEntry
 from thinkback.memory.retention import (
     DEFAULT_GRACE_DAYS,
@@ -76,8 +77,12 @@ def _format_utc_offset(offset: timedelta) -> str:
     return f"{sign}{hours:02d}:{minutes:02d}"
 
 
-class _RecordingBackend:
-    """记录每次调用的参数 —— 参数传错是这里的头号风险。"""
+class _RecordingEngine:
+    """记录每次调用的参数 —— 参数传错是这里的头号风险。
+
+    保留期清理走引擎端口（ADR-0016），所以替身实现的是 ``erase`` /
+    ``purge_residue``，不是 mem0 形状的 ``delete`` / ``purge_history``。
+    """
 
     def __init__(self, *, fail_on: str | None = None, history: int | None = 1) -> None:
         self.fail_on = fail_on
@@ -85,16 +90,46 @@ class _RecordingBackend:
         self.deleted: list[str] = []
         self.purged: list[dict[str, Any]] = []
 
-    def delete(self, memory_id: str) -> None:
-        if memory_id == self.fail_on:
-            raise RuntimeError("backend delete failed")
-        self.deleted.append(memory_id)
+    def erase(self, memory_ids: list[str], *, scope: EngineScope) -> EraseReceipt:
+        for memory_id in memory_ids:
+            if memory_id == self.fail_on:
+                raise RuntimeError("backend delete failed")
+            self.deleted.append(memory_id)
+        return EraseReceipt(
+            scope="MEMORY",
+            memory_ids=tuple(memory_ids),
+            engine_rows_purged=0,
+            residual_verified=None,
+            tier_achieved="logical",
+        )
 
-    def purge_history(self, **kwargs: Any) -> dict[str, int]:
-        self.purged.append(kwargs)
-        if self.history is None:
-            return {}
-        return {"history": self.history, "messages": 0, "supported": True}
+    def purge_residue(
+        self,
+        *,
+        scope: EngineScope,
+        memory_ids: list[str],
+        message_texts: list[str],
+        purge_all_messages: bool,
+    ) -> EraseReceipt:
+        self.purged.append(
+            {
+                "memory_ids": list(memory_ids),
+                "user_id": scope.user_id,
+                "namespace": scope.namespace,
+                "message_texts": list(message_texts),
+                "purge_all_messages": purge_all_messages,
+            }
+        )
+        history_rows = self.history or 0
+        return EraseReceipt(
+            scope="MEMORY",
+            memory_ids=tuple(memory_ids),
+            engine_rows_purged=history_rows,
+            history_rows=history_rows,
+            message_rows=0,
+            residual_verified=None,
+            tier_achieved="logical" if self.history is not None else "unreachable",
+        )
 
 
 class _RecordingRepository:
@@ -226,7 +261,7 @@ def test_plan_passes_the_configured_grace_days_to_the_repository() -> None:
     """
     repository = _RecordingRepository([])
     cleaner = RetentionCleaner(
-        repository=repository, backend=_RecordingBackend(), grace_days=30, batch_size=7
+        repository=repository, engine=_RecordingEngine(), grace_days=30, batch_size=7
     )
 
     cleaner.plan(now=NOW)
@@ -236,7 +271,7 @@ def test_plan_passes_the_configured_grace_days_to_the_repository() -> None:
 
 def test_plan_passes_the_batch_size_as_the_limit() -> None:
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend(), batch_size=7)
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(), batch_size=7)
 
     cleaner.plan(now=NOW)
 
@@ -247,7 +282,7 @@ def test_plan_passes_the_scope_and_user_filters() -> None:
     repository = _RecordingRepository([])
     cleaner = RetentionCleaner(
         repository=repository,
-        backend=_RecordingBackend(),
+        engine=_RecordingEngine(),
         memory_scope_id="acme",
         user_id="user-7",
     )
@@ -264,14 +299,14 @@ def test_plan_applies_the_configured_grace_days_when_filtering() -> None:
     10 天前到期、宽限期 30 天 → 还不该删。
     """
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=10))])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend(), grace_days=30)
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(), grace_days=30)
 
     assert cleaner.plan(now=NOW) == []
 
 
 def test_plan_keeps_entries_past_the_configured_grace_period() -> None:
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=31))])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend(), grace_days=30)
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(), grace_days=30)
 
     assert [entry.memory_id for entry in cleaner.plan(now=NOW)] == ["m1"]
 
@@ -279,20 +314,20 @@ def test_plan_keeps_entries_past_the_configured_grace_period() -> None:
 def test_an_empty_user_id_becomes_none() -> None:
     """空串 user_id 归一成 None —— 传空串会让仓储按「用户是空串」过滤。"""
     cleaner = RetentionCleaner(
-        repository=_RecordingRepository([]), backend=_RecordingBackend(), user_id=""
+        repository=_RecordingRepository([]), engine=_RecordingEngine(), user_id=""
     )
     assert cleaner.user_id is None
 
 
 def test_the_configured_user_id_is_kept() -> None:
     cleaner = RetentionCleaner(
-        repository=_RecordingRepository([]), backend=_RecordingBackend(), user_id="user-7"
+        repository=_RecordingRepository([]), engine=_RecordingEngine(), user_id="user-7"
     )
     assert cleaner.user_id == "user-7"
 
 
 def test_the_batch_size_is_stored() -> None:
-    cleaner = RetentionCleaner(repository=_RecordingRepository([]), backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=_RecordingRepository([]), engine=_RecordingEngine())
     assert cleaner.batch_size == 500
 
 
@@ -301,8 +336,8 @@ def test_the_batch_size_is_stored() -> None:
 
 def test_run_deletes_the_backend_record_the_history_and_the_index_row() -> None:
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    backend = _RecordingBackend()
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine()
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     report = cleaner.run(now=NOW)
 
@@ -317,8 +352,8 @@ def test_run_never_purges_the_original_messages() -> None:
     原始消息属于轮次，按正文删会把别的记忆的来源一起删掉（模块文档的硬约定）。
     """
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    backend = _RecordingBackend()
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine()
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     cleaner.run(now=NOW)
 
@@ -330,8 +365,8 @@ def test_run_passes_the_entry_scope_and_user_to_the_history_purge() -> None:
     repository = _RecordingRepository(
         [_entry("m1", expires_at=NOW - timedelta(days=30), scope="acme", user_id="user-9")]
     )
-    backend = _RecordingBackend()
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine()
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     cleaner.run(now=NOW)
 
@@ -349,7 +384,7 @@ def test_run_counts_every_scanned_entry() -> None:
             _entry("m3", expires_at=NOW - timedelta(days=32)),
         ]
     )
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     report = cleaner.run(now=NOW)
 
@@ -366,7 +401,7 @@ def test_run_accumulates_the_deleted_history_rows() -> None:
             _entry("m2", expires_at=NOW - timedelta(days=31)),
         ]
     )
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend(history=3))
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(history=3))
 
     report = cleaner.run(now=NOW)
 
@@ -376,7 +411,7 @@ def test_run_accumulates_the_deleted_history_rows() -> None:
 def test_run_counts_zero_history_rows_when_the_backend_reports_none() -> None:
     """后端没返回 ``history`` 键 → 记 0，不是 1。"""
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend(history=None))
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(history=None))
 
     report = cleaner.run(now=NOW)
 
@@ -391,8 +426,8 @@ def test_a_dry_run_scans_but_deletes_nothing() -> None:
             _entry("m2", expires_at=NOW - timedelta(days=31)),
         ]
     )
-    backend = _RecordingBackend()
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine()
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     report = cleaner.run(now=NOW, dry_run=True)
 
@@ -411,8 +446,8 @@ def test_one_failure_does_not_stop_the_batch() -> None:
             _entry("m3", expires_at=NOW - timedelta(days=32)),
         ]
     )
-    backend = _RecordingBackend(fail_on="backend-m2")
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine(fail_on="backend-m2")
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     report = cleaner.run(now=NOW)
 
@@ -430,16 +465,16 @@ def test_every_failure_is_counted_separately() -> None:
             _entry("m2", expires_at=NOW - timedelta(days=31)),
         ]
     )
-    backend = _RecordingBackend(fail_on="backend-m1")
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    backend = _RecordingEngine(fail_on="backend-m1")
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
     backend.fail_on = None
 
-    class _AlwaysFailing(_RecordingBackend):
-        def delete(self, memory_id: str) -> None:
+    class _AlwaysFailing(_RecordingEngine):
+        def erase(self, memory_ids: list[str], *, scope: EngineScope) -> EraseReceipt:
             raise RuntimeError("backend delete failed")
 
     backend = _AlwaysFailing()
-    cleaner = RetentionCleaner(repository=repository, backend=backend)
+    cleaner = RetentionCleaner(repository=repository, engine=backend)
 
     report = cleaner.run(now=NOW)
 
@@ -451,7 +486,7 @@ def test_every_failure_is_counted_separately() -> None:
 def test_run_without_an_explicit_now_uses_utc() -> None:
     """不传 now 时按 UTC 当前时间算 —— 用本地时间会让边界差几个小时。"""
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.run()
 
@@ -463,7 +498,7 @@ def test_run_without_an_explicit_now_uses_utc() -> None:
 def test_run_logs_the_counts_it_deleted(log_sink: list[dict[str, Any]]) -> None:
     """作业结束要打出一条带计数的日志 —— 排障时看的就是这一行。"""
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.run(now=NOW)
 
@@ -483,9 +518,7 @@ def test_run_logs_the_failure_with_the_memory_id_and_the_error(
 ) -> None:
     """失败日志要带上是哪条、什么错 —— 否则只能重跑一遍才知道。"""
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    cleaner = RetentionCleaner(
-        repository=repository, backend=_RecordingBackend(fail_on="backend-m1")
-    )
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine(fail_on="backend-m1"))
 
     cleaner.run(now=NOW)
 
@@ -502,12 +535,12 @@ def test_the_failure_log_truncates_a_long_error(log_sink: list[dict[str, Any]]) 
     """错误文本截到 200 字符 —— 更长的会把日志行撑爆。"""
     long_error = "x" * 500
 
-    class _LongError(_RecordingBackend):
-        def delete(self, memory_id: str) -> None:
+    class _LongError(_RecordingEngine):
+        def erase(self, memory_ids: list[str], *, scope: EngineScope) -> EraseReceipt:
             raise RuntimeError(long_error)
 
     repository = _RecordingRepository([_entry("m1", expires_at=NOW - timedelta(days=30))])
-    cleaner = RetentionCleaner(repository=repository, backend=_LongError())
+    cleaner = RetentionCleaner(repository=repository, engine=_LongError())
 
     cleaner.run(now=NOW)
 
@@ -521,7 +554,7 @@ def test_the_failure_log_truncates_a_long_error(log_sink: list[dict[str, Any]]) 
 def test_the_audit_entry_names_the_purge_action() -> None:
     """动作名是 ``memory.retention.purge`` —— 不与擦除混用，两者在审计上要能分开看。"""
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport(scanned=1, purged=1))
 
@@ -530,7 +563,7 @@ def test_the_audit_entry_names_the_purge_action() -> None:
 
 def test_the_audit_entry_defaults_to_the_retention_operator() -> None:
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport())
 
@@ -539,7 +572,7 @@ def test_the_audit_entry_defaults_to_the_retention_operator() -> None:
 
 def test_the_audit_entry_keeps_an_explicit_operator() -> None:
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport(), operator="alice")
 
@@ -549,7 +582,7 @@ def test_the_audit_entry_keeps_an_explicit_operator() -> None:
 def test_the_audit_target_is_the_wildcard_without_a_scope() -> None:
     """没配 scope → target 是 ``*``（全局作业）。"""
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport())
 
@@ -559,7 +592,7 @@ def test_the_audit_target_is_the_wildcard_without_a_scope() -> None:
 def test_the_audit_target_is_the_scope_when_configured() -> None:
     repository = _RecordingRepository([])
     cleaner = RetentionCleaner(
-        repository=repository, backend=_RecordingBackend(), memory_scope_id="acme"
+        repository=repository, engine=_RecordingEngine(), memory_scope_id="acme"
     )
 
     cleaner.record_audit(PurgeReport())
@@ -570,7 +603,7 @@ def test_the_audit_target_is_the_scope_when_configured() -> None:
 def test_the_audit_id_is_timestamped() -> None:
     """审计 ID 要带时间戳 —— 同一秒跑两轮时 ID 不能撞。"""
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport())
 
@@ -589,7 +622,7 @@ def test_the_audit_id_carries_the_utc_timestamp() -> None:
     本地时间与 UTC 差 8 小时，两种写法在任何机器上都能被区分开。
     """
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     with _pinned_timezone(timedelta(hours=8)):
         before = datetime.now(UTC)
@@ -604,7 +637,7 @@ def test_the_audit_id_carries_the_utc_timestamp() -> None:
 def test_the_audit_created_at_is_timezone_aware() -> None:
     """created_at 必须是 aware 的 UTC —— naive 时间会被当成本地时间。"""
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport())
 
@@ -615,7 +648,7 @@ def test_the_audit_created_at_is_timezone_aware() -> None:
 
 def test_the_audit_detail_carries_the_counters_only() -> None:
     repository = _RecordingRepository([])
-    cleaner = RetentionCleaner(repository=repository, backend=_RecordingBackend())
+    cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport(scanned=4, purged=2, failed=1))
 

@@ -32,7 +32,7 @@ Milvus collection / `LONG_TERM_SCOPE_ID`）沿用 `thinkback`，
 │  service.py     MemoryService 编排器（append/recall/delete/…）   │
 │  schemas.py     API DTO（Pydantic，含校验器）                     │
 │  repositories/  MemoryRepository 端口实现（in_memory/sqlalchemy） │
-│  backends/      MemoryBackend 实现 + 引擎注册表（fake/mem0_library/registry）│
+│  backends/      引擎适配器 + 引擎注册表（默认 mem0 / hindsight）│
 ├─────────────────────────────────────────────────────────────────┤
 │  基础设施层 infra/                                               │
 │  config.py  pydantic-settings 配置（生产禁 .env 兜底）            │
@@ -55,7 +55,9 @@ Milvus collection / `LONG_TERM_SCOPE_ID`）沿用 `thinkback`，
 
 **端口与适配器**：业务只依赖 `domain/ports.py` 的三个 Protocol；
 生产实现在 `memory/repositories`、`memory/backends`，测试注入
-`InMemoryMemoryRepository` / `FakeMemoryBackend`。mem0 / Milvus SDK
+`InMemoryMemoryRepository` / `FakeMemoryBackend`。引擎适配器位于
+`memory/backends/`，默认适配器 mem0（Mem0 Library + Milvus），可经
+`MEMORY_ENGINE` 选择；每个适配器自带 SDK 依赖 —— mem0 / Milvus SDK
 只允许出现在 `memory/backends/mem0_library.py`（readiness 只读探针除外）。
 
 ### 1.2 运行拓扑（最小生产版本）
@@ -69,6 +71,9 @@ Milvus collection / `LONG_TERM_SCOPE_ID`）沿用 `thinkback`，
 ```
 
 - 单进程承担 HTTP + gRPC + L3 后台抽取；无独立 worker（Celery 已移除）。
+- 换引擎只换 L3 适配层：`MEMORY_ENGINE` 选中的适配器决定 L3 的后端依赖
+  （默认 mem0 走 Milvus；hindsight 走 Hindsight HTTP 服务端及其 PostgreSQL），
+  L1 / L2 与治理契约不变。
 - 服务部署在 Thinkback VPC 内，进程内不做调用方鉴权（边界见三层架构文档 §0.1）。
 
 ---
@@ -101,9 +106,13 @@ src/thinkback/
 │   │   ├── in_memory.py       # 测试/开发实现
 │   │   └── sqlalchemy.py      # 生产实现（独立事件循环线程桥接 async PG）
 │   └── backends/
-│       ├── registry.py        # 引擎注册表：MEMORY_ENGINE → EngineFactory（默认 mem0）
+│       ├── registry.py        # 引擎注册表：MEMORY_ENGINE → EngineFactory（默认 mem0 / hindsight）
 │       ├── fake.py            # 测试后端（对齐 _call 异常包装语义）
-│       └── mem0_library.py    # mem0 适配器后端（接触 mem0/Milvus）
+│       ├── mem0_library.py    # mem0 适配器后端（接触 mem0/Milvus，默认）
+│       ├── mem0_adapter.py    # mem0 → MemoryEngine 端口适配器
+│       ├── hindsight_adapter.py # hindsight → MemoryEngine 端口适配器
+│       ├── hindsight_client.py  # hindsight REST 客户端（httpx；不引 hindsight-client）
+│       └── hindsight_erase.py   # hindsight 擦除路径（无单条删除 / 归档表删不掉）
 ├── infra/
 │   ├── config.py              # Settings（分组校验；生产禁 .env）
 │   ├── database/{engine,models,base,migration}.py
@@ -118,12 +127,12 @@ src/thinkback/
 
 | 组件 | 职责 | 不负责 |
 | --- | --- | --- |
-| `MemoryService` | 用例编排：幂等、任务状态机、锁边界、L3 写工作流、L2 后台刷新触发、墓碑与重建 | 文本策略（已下沉 domain）、SQL、mem0 调用细节 |
+| `MemoryService` | 用例编排：幂等、任务状态机、锁边界、L3 写工作流、L2 后台刷新触发、墓碑与重建 | 文本策略（已下沉 domain）、SQL、引擎调用细节 |
 | `L3WriteExecutor` | L3 后台写基础设施：executor 生命周期（自建/注入）、容量背压（信号量+槽位计数）、write/cleanup future 记账与 drain | 业务语义（任务状态流转、L3 写流程回调在 service） |
 | `L2BackgroundRefresher` | L2 LLM 综合摘要后台刷新：去抖计数、在飞去重、失败降级保留拼接版 | LLM 调用细节（composer 注入） |
 | `MemoryDecaySweeper` | 遗忘 decay（P2#7，默认关）：老+久未召回的长尾记忆置 SUPPRESSED；槽位/墓碑保护、召回强化、进程级时间门控 | 记忆价值判断（无 LLM，确定性政策） |
 | `SqlAlchemyMemoryRepository` | L1/L2/索引/任务的 PG 持久化；同步外观 + 内部事件循环线程 | 业务判断（指纹冲突语义由 service 决定） |
-| `Mem0LibraryMemoryBackend` | mem0 唯一入口：懒构造、并发信号量、异常统一包装、内联线程池补丁 | 本地索引与治理（service 负责） |
+| `Mem0LibraryMemoryBackend` | mem0 适配器入口（默认引擎）：懒构造、并发信号量、异常统一包装、内联线程池补丁 | 本地索引与治理（service 负责） |
 | `domain/slots` | 槽位识别/抽取/归一/源校验（纯函数） | 任何 I/O |
 | `api/memory.py` | 线程池 + 信号量桥接同步服务；异常→HTTP 状态码映射 | 业务逻辑 |
 
@@ -132,8 +141,8 @@ src/thinkback/
 | 池/信号量 | 配置 | 保护对象 |
 | --- | --- | --- |
 | API 读/写线程池 | `MEMORY_API_WORKER_LIMIT`(8) × 2，等待 `MEMORY_API_WORKER_WAIT_SECONDS`(5s) | 同步 MemoryService 调用不阻塞事件循环 |
-| L3 后台执行器（`memory/l3.py` `L3WriteExecutor`） | `MEMORY_L3_EXECUTOR_WORKERS`(16) + `MEMORY_L3_MAX_PENDING_TASKS`(256) 信号量背压 | async 模式的 mem0 抽取 |
-| mem0 调用信号量（读、写两把） | `MEMORY_BACKEND_MAX_CONCURRENT_WRITES`(4) + `MEMORY_BACKEND_MAX_CONCURRENT_READS`(8) | LLM/Embedding/Milvus 压力（读写的 service time 差一个量级，各自按 Little's Law 定） |
+| L3 后台执行器（`memory/l3.py` `L3WriteExecutor`） | `MEMORY_L3_EXECUTOR_WORKERS`(16) + `MEMORY_L3_MAX_PENDING_TASKS`(256) 信号量背压 | async 模式的引擎抽取（默认 mem0 路径） |
+| 引擎调用信号量（读、写两把，默认适配器 mem0） | `MEMORY_BACKEND_MAX_CONCURRENT_WRITES`(4) + `MEMORY_BACKEND_MAX_CONCURRENT_READS`(8) | LLM/Embedding/Milvus 压力（读写的 service time 差一个量级，各自按 Little's Law 定） |
 | 仓储事件循环 | 单线程 loop，单操作超时 30s | DB 连接（pool 10+15，跟着读预算走：一次召回并发取四处数据） |
 
 ---
@@ -155,7 +164,7 @@ POST /v2/memory/events
   → L2 去抖触发后台 LLM 综合摘要刷新（首轮即刷，其后每 N 轮；失败保留拼接版）
   → submit L3 后台任务 → 返回 completed + l3_events=DEFERRED
   …… 后台 ……
-  → backend.add（mem0：LLM 抽取 → embedding → Milvus 写入）
+  → backend.add（默认适配器 mem0：LLM 抽取 → embedding → Milvus 写入）
   → 逐事件：domain.slots.memory_supported_by_source 准入校验
       → 过：写 ins_memory 业务索引（ACTIVE），同槽位冲突记忆置 SUPERSEDED
       → 不过（白名单外/源校验失败）：mask 回滚 delete_many
@@ -249,7 +258,7 @@ GetTask / GetL3BackgroundStatus`，server reflection 已启用；
 `active|stale|dirty|rebuilding`；memory `ACTIVE|DELETED|SUPERSEDED|SUPPRESSED(未启用)`；
 task `pending|running|completed|failed|dead_letter`（重试上限 5 → dead_letter）。
 
-L3 向量数据由当前引擎（`MEMORY_ENGINE`，默认 mem0）与它的存储承载（默认 collection=thinkback，COSINE，1024 维）；
+L3 向量数据由当前引擎（`MEMORY_ENGINE`，默认适配器 mem0）与它的存储承载（默认 collection=thinkback，COSINE，1024 维）；
 PG 只存治理索引，召回过滤不得绕过引擎适配器直查向量库。
 
 ---
@@ -279,7 +288,7 @@ PG 只存治理索引，召回过滤不得绕过引擎适配器直查向量库�
   会继续返回已删轮次直至缓存被淘汰 —— 需要跨副本失效或读穿透时再收紧。
 - L2 为拼接式摘要（V1 占位），LLM 语义压缩在 V2 范围（替换
   `domain/summarization.py` 即可，接口不变）。
-- `MEMORY_P0_SLOTS` 白名单外的记忆会写入 mem0 但**不进入 /recall 结果**
+- `MEMORY_P0_SLOTS` 白名单外的记忆会写入当前引擎（默认适配器 mem0）但**不进入 /recall 结果**
   （recall 只返回本地索引 ACTIVE 行），属向量库中的不可召回存量数据；
   彻底不放行应在准入校验处拒绝（详见配置注释）。
 
@@ -300,6 +309,6 @@ PG 只存治理索引，召回过滤不得绕过引擎适配器直查向量库�
 ### 6.3 失效语义（生产 SLO 口径）
 
 - PG 不可用：readiness 503 摘流；在途写操作 30s 超时收敛为 503。
-- mem0/Milvus 不可用：async 模式 append 仍成功（L1/L2 完整），
+- 引擎不可用（默认适配器 mem0 路径：mem0/Milvus）：async 模式 append 仍成功（L1/L2 完整），
   L3 任务 FAILED 可重试；recall 降级返回 L1/L2。
 - LLM 凭据缺失：生产 readiness 直接 not_ready（fail-visible）。

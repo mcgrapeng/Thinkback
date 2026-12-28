@@ -141,12 +141,54 @@ def _mem0_readiness_checks() -> Mapping[str, ReadinessCheck]:
     }
 
 
+def _build_hindsight_backend(config: Settings) -> Any:
+    """构造 Hindsight 适配器。
+
+    Hindsight 没有「后端 + 适配器」两层 —— 它的 REST 客户端就是适配器的
+    依赖。所以这里直接造适配器，让注册表的 ``build_backend`` /
+    ``build_engine`` 两步保持统一形状。
+    """
+    from thinkback.memory.backends.hindsight_adapter import HindsightEngineAdapter
+    from thinkback.memory.backends.hindsight_client import HindsightApiClient
+
+    client = HindsightApiClient(
+        config.memory_hindsight_url,
+        api_key=config.memory_hindsight_api_key,
+        timeout_seconds=config.memory_hindsight_timeout_seconds,
+        proxy=config.memory_hindsight_proxy or None,
+    )
+    return HindsightEngineAdapter(client)
+
+
+def _build_hindsight_engine(backend: Any) -> MemoryEngine:
+    """Hindsight 的适配器**就是**引擎端口本身（不需要再套一层）。"""
+    if not isinstance(backend, MemoryEngine):
+        raise TypeError(f"hindsight backend is not a MemoryEngine: {type(backend).__name__}")
+    return backend
+
+
+def _hindsight_readiness_checks() -> Mapping[str, ReadinessCheck]:
+    from thinkback.infra import readiness
+
+    return {"hindsight": readiness.check_hindsight}
+
+
 register_engine(
     EngineFactory(
         name="mem0",
         build_backend=_build_mem0_backend,
         build_engine=_build_mem0_engine,
         readiness_checks=_mem0_readiness_checks,
-        description="Mem0 Library + Milvus（当前默认 L3 引擎适配器）",
+        description="Mem0 Library + Milvus（默认 L3 引擎适配器）",
+    )
+)
+
+register_engine(
+    EngineFactory(
+        name="hindsight",
+        build_backend=_build_hindsight_backend,
+        build_engine=_build_hindsight_engine,
+        readiness_checks=_hindsight_readiness_checks,
+        description="Hindsight HTTP API（第二个随包 L3 引擎适配器）",
     )
 )

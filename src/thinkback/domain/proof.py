@@ -185,6 +185,13 @@ class EraseProof:
     local_memory_ids: tuple[str, ...] = ()
     round_ids: tuple[str, ...] = ()
     sessions: tuple[str, ...] = ()
+    #: **产出这份证明的引擎 id**（``mem0`` / ``hindsight`` / …）。
+    #:
+    #: 独立核验器据此选择扫描实现：mem0 走 SQLite history 表扫描，
+    #: Hindsight 走它自己的 HTTP 点查。**扫不了就说扫不了** —— 引擎对不上
+    #: 时报 ``not_scannable``，不能拿 mem0 的扫描器去查 Hindsight 的库
+    #: （那是「没看」冒充「没找到」）。
+    engine_id: str = ""
     #: 扫描器/证明格式版本。
     scanner_version: str = "1"
     #: 是否在本次擦除中显式声明停止处理（ADR-0026）及生效时刻。
@@ -227,6 +234,7 @@ class EraseProof:
             "local_memory_ids": list(self.local_memory_ids),
             "round_ids": list(self.round_ids),
             "sessions": list(self.sessions),
+            "engine_id": self.engine_id,
             "scanner_version": self.scanner_version,
             "processing_stopped": self.processing_stopped,
             "processing_stopped_at": self.processing_stopped_at,
@@ -291,6 +299,8 @@ class ProofBuilder:
     local_memory_ids: tuple[str, ...] = ()
     round_ids: tuple[str, ...] = ()
     sessions: tuple[str, ...] = ()
+    #: 产出这份证明的引擎 id（独立核验器据此选扫描实现）。
+    engine_id: str = ""
     scanner_version: str = "1"
     processing_stopped: bool = False
     processing_stopped_at: str = ""
@@ -397,6 +407,7 @@ class ProofBuilder:
             local_memory_ids=tuple(self.local_memory_ids),
             round_ids=tuple(self.round_ids),
             sessions=tuple(self.sessions),
+            engine_id=self.engine_id,
             scanner_version=self.scanner_version,
             processing_stopped=self.processing_stopped,
             processing_stopped_at=self.processing_stopped_at,
