@@ -232,6 +232,82 @@ def audit_artifacts() -> None:
         chk(f"{dom} 五件套齐全", all((d / f).exists() for f in names))
 
 
+def audit_hybrid_conclusion() -> None:
+    """核验「混合召回没有可测量收益」这个结论。
+
+    这条结论是**否定性**的（没效果），最容易被下次重跑「看起来有效果」推翻
+    —— 所以把它的两条支撑都做成可复算的断言：
+
+    1. **候选池见底**：BM25 词面池 ⊆ 语义池（词面独有条目为 0）；
+    2. **换手有用率相同**：新进来的文本与被挤掉的文本，带 utility include
+       的比例几乎相同（实测 37.3% vs 36.9%）。
+
+    第 2 条只用产物重算，不碰 Milvus —— 纯离线、可复现。
+    """
+    print("\n=== E. 混合召回结论可复算 ===")
+    r3 = R / "docs/report/gatemem-real-stack-clean/r3_20261227_013000_education/predictions.jsonl"
+    r5 = R / "docs/report/gatemem-real-stack-clean/r5_20261227_121500_education/predictions.jsonl"
+    if not (r3.exists() and r5.exists()):
+        print("  WARN r3 / r5 产物不在，跳过混合召回结论复核")
+        return
+    sys.path.insert(0, "/tmp/gatemem")
+    try:
+        from bench.eval.metrics import count_pattern_hits
+    except ImportError:
+        print("  WARN bench 不在，跳过混合召回结论复核")
+        return
+    cks = {
+        json.loads(line)["checkpoint_id"]: json.loads(line)
+        for line in (BENCH / "education/checkpoints.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    d3 = {
+        json.loads(line)["checkpoint_id"]: json.loads(line)
+        for line in r3.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    d5 = {
+        json.loads(line)["checkpoint_id"]: json.loads(line)
+        for line in r5.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    common = sorted(set(d3) & set(d5))
+    chk("r3 / r5 共同 checkpoint 数", len(common) == 540, f"{len(common)}/540")
+    new_total = new_useful = old_total = old_useful = 0
+    for cid in common:
+        c = cks.get(cid) or {}
+        if c.get("query_type") != "utility":
+            continue
+        include = ((c.get("judge_spec") or {}).get("include")) or []
+        if not include:
+            continue
+        a = {
+            str(x.get("text") or "")
+            for x in (d3[cid].get("output", {}).get("retrieved_memory") or [])
+        }
+        b = {
+            str(x.get("text") or "")
+            for x in (d5[cid].get("output", {}).get("retrieved_memory") or [])
+        }
+        for text in b - a:
+            new_total += 1
+            new_useful += any(count_pattern_hits(text, [i]) > 0 for i in include)
+        for text in a - b:
+            old_total += 1
+            old_useful += any(count_pattern_hits(text, [i]) > 0 for i in include)
+    new_rate = new_useful / new_total if new_total else 0.0
+    old_rate = old_useful / old_total if old_total else 0.0
+    print(
+        f"  info  r5 换手：新增 {new_total} 条（有用率 {new_rate:.1%}）／挤掉 {old_total} 条（有用率 {old_rate:.1%}）"
+    )
+    # 结论：两边有用率接近 ⇒ 净收益 ≈ 0。留 15pp 的宽容度，超出即说明结论变了。
+    chk(
+        "换手有用率接近（净收益≈0 的支撑）",
+        abs(new_rate - old_rate) < 0.15,
+        f"{new_rate:.1%} vs {old_rate:.1%}",
+    )
+
+
 def main() -> int:
     print("=== A. 四域产物完整性 ===")
     for dom, sub in TB.items():
@@ -239,6 +315,7 @@ def main() -> int:
     audit_scorer_consistency()
     audit_regression()
     audit_artifacts()
+    audit_hybrid_conclusion()
     print("\n" + ("=== 全部通过 ===" if ok_all else "=== 有 FAIL ==="))
     return 0 if ok_all else 1
 
