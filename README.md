@@ -684,6 +684,7 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
+| [docs/specs/2026-10-26-thinkback-memory-plugin-design.md](docs/specs/2026-10-26-thinkback-memory-plugin-design.md) | Memory design spec and next-steps task plan (§15) |
 | [docs/adr/](docs/adr/) | 32 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community

@@ -1,6 +1,6 @@
 # Thinkback 记忆插件化设计（可插拔 L3 引擎）
 
-日期：2026-10-26 · 状态：待批准 · 修订：v4
+日期：2026-10-26 · 状态：待批准 · 修订：v5
 
 关联文档：
 
@@ -11,6 +11,7 @@
 
 修订记录：
 
+- v5（2026-12-28）：清除「固定 Mem0」残留口径：能力评估表限定为默认适配器 mem0 2.2.1；示例 extractor 改用实际注册值 `mem0`；删除/擦除、门禁与扩展点中的 mem0 表述改为「默认适配器 / 所选引擎」；新增 §15 下一步任务计划。
 - v4（2026-12-28）：按用户拍板的产品定位重写：**企业 AI 助手的可插拔记忆服务**——三层记忆与治理契约归 Thinkback，L3 记忆引擎可替换（默认 `mem0`）。原 D1「引擎固定为 Mem0」作废（见 D36）；`MEMORY_ENGINE` 与引擎注册表已落地。
 - v3（2026-10-28）：依据真实栈实测（`docs/report/2026-10-28-real-stack-mem0-capability-probe.md`）与一次 grilling 决议修订。混合检索的描述改为实测结论，硬过滤下线改为暂缓，排序与擦除口径补齐，新增 D11–D19。
 - v2 修正：既有计划多项已提交，原文误标为待做；L1 缓存 TTL 已完成；补全文件路径；补齐审计项的阶段归属；把 10-19 计划与“三层保留”冲突的三处显式列出；补入独立 reviewer 提出的 10 个待裁决问题。
@@ -41,7 +42,7 @@
 | D18 | gRPC 业务面不做 TLS，反射保留，并发上限设有限值 | 信任边界是网络；反射用于内网运维 |
 | D19 | 引擎投资只做中文分词器 | 不装 nlp extras；reranker 先建无 rerank 基线 |
 | D20 | decay 定位为不可达化，物理删除是另一道独立作业 | ADR-0006 |
-| D21 | Milvus collection 由 Thinkback 预建，mem0 接管 | 中文分词器与 BM25 Function 由我们定义；ADR-0007 |
+| D21 | Milvus collection 由 Thinkback 预建，默认引擎适配器 mem0 接管 | 中文分词器与 BM25 Function 由我们定义；ADR-0007 |
 | D22 | 一次 append 收一条事件，幂等锚点即事件 ID | role 放开到 user/assistant/tool/system；ADR-0008 |
 | D23 | 分层预算 = 层保底份额 + 类型上限 | 未用完的额度可回流；调用方可传总预算覆盖默认 |
 | D24 | 类型配置沿用 JSON 就地扩字段并带 version | admin 端点触发重载；策略版本写进记忆记录；ADR-0009 |
@@ -153,25 +154,25 @@ D2+D6 的推论：10-19 的目标模型（Profile + 叙事 Collection + state TT
 | 删除时清理历史 | 没有 | `delete` 只删向量行，history 表保留旧值 |
 | token 预算 / 上下文装配 | 没有 | `search` 只返回 top-k 事实 |
 
-结论：**L3 的语义归所选引擎（默认 mem0）**。L1 事件账本、L2 会话上下文、租户与身份、可靠执行、上下文装配、擦除与审计、协议与 SDK 归 Thinkback，因为这些默认引擎一个都不做。
+结论：**L3 的语义归所选引擎（默认 mem0）**。L1 事件账本、L2 会话上下文、租户与身份、可靠执行、上下文装配、擦除与审计、协议与 SDK 归 Thinkback，因为引擎层普遍不负责这些。
 
 ### 2.5 从 Thinkback 删除（重复造轮子）
 
 | 现有实现 | 规模 | 处理 | 替代 |
 | --- | --- | --- | --- |
-| `src/thinkback/domain/slots/` 固定槽位引擎 | 1,270 行 + service 约 550 行引用 | 暂缓下线，先补中文 BM25，再按类型逐个下线 | Mem0 抽取 + 类型注册表；ADR-0004 |
+| `src/thinkback/domain/slots/` 固定槽位引擎 | 1,270 行 + service 约 550 行引用 | 暂缓下线，先补中文 BM25，再按类型逐个下线 | 所选引擎抽取 + 类型注册表；ADR-0004 |
 | 词典交集硬过滤 `context_terms` | 约 100 行 | 暂缓下线 | 中文 BM25 上线并通过评测后按类型逐个关；ADR-0004 |
 | 自造事实排序分（层优先级 + quality + strength） | 约 80 行 | 降为只做预算分配；允许叠加显式信号重排 | 引擎融合分负责同查询内相对序；ADR-0003 |
 | `src/thinkback/memory/decay.py` 清扫器 | 155 行 | 待决 | `expiration_date` 只隐藏不删除，是否保留物理保留期清扫需单独定，见第二轮边界 |
 | 本地 `valid_at/invalid_at` 生命周期 | 约 60 行 | 保留但收窄 | 事实时间 OSS 不支持，只能自建；先只做失效标记，不做 as-of 查询 |
 | 10-19 Task 4.1「Milvus 默认关」 | - | 不采纳 | 默认引擎需要语义层，不用自造实现替代；其他引擎由 D36 选择 |
-| 治理台 mem0 提示词编辑 | 已删 | 改为按类型传 `add(prompt=...)` | Mem0 原生每次写入可带抽取指令 |
+| 治理台 mem0 提示词编辑 | 已删 | 改为按类型传 `add(prompt=...)` | 默认引擎适配器 mem0 原生每次写入可带抽取指令 |
 
 ## 3. 目标架构
 
 ### 3.1 外部深模块
 
-调用方只认识 5 个操作，不认识 Mem0、Milvus、任务 CAS 或类型注册表。
+调用方只认识 5 个操作，不认识引擎实现、Milvus、任务 CAS 或类型注册表。
 
 ```text
 append(events, idempotency_key) -> WriteReceipt
@@ -190,7 +191,7 @@ get_source(source_ref)           -> SourceEvent
   "layers": {
     "journal": {"state": "stored", "version": 12},
     "context_view": {"state": "pending"},
-    "facts": {"state": "pending", "engine": "mem0", "engine_version": "2.1.0"}
+    "facts": {"state": "pending", "engine": "mem0", "engine_version": "2.2.1"}
   }
 }
 ```
@@ -226,7 +227,7 @@ MemoryScope    tenant_id, namespace, subject_id, session_id
 - `tenant_id` 独立成字段，不再拼进 `user_id`（阶段见问题 3）。
 - `namespace` 表达层级（企业 / 应用 / 助手），不拼接存储。
 - `recorded_at` 与 `valid_from` 分开。现有 `valid_at/invalid_at` 是事实时间，补 `recorded_at` 后才具备 as-of 能力。
-- 每条记忆带 extractor/embedder/policy 版本，Mem0 升级或策略变更后可解释、可重建。
+- 每条记忆带 extractor/embedder/policy 版本，引擎升级或策略变更后可解释、可重建。
 
 ### 3.4 扩展点
 
@@ -261,7 +262,7 @@ types:
     recall: {path: fact, budget: 600}
   preference:
     layer: facts
-    extractor: mem0.collection
+    extractor: mem0
     source_roles: [user]
     classification: personal
     conflict: overwrite
@@ -276,7 +277,7 @@ types:
     recall: {path: instruction}
   commitment:
     layer: facts
-    extractor: mem0.collection
+    extractor: mem0
     source_roles: [user, tool]
     classification: personal
     conflict: append
@@ -319,11 +320,11 @@ types:
 | --- | --- | --- |
 | `domain` | 行业标识，如 `semiconductor` | namespace 的第三段，与其它行业隔离 |
 | `entity_vocabulary` | 受控实体类别与别名，如工艺节点、设备型号、客户、良率、产能、缺陷模式 | 作为类型 metadata 与检索过滤维度，不写代码 |
-| `extraction_prompt` | 按类型给的抽取指令（含领域术语与输出约束） | Mem0 原生 `add(prompt=...)` 每次写入可带 |
+| `extraction_prompt` | 按类型给的抽取指令（含领域术语与输出约束） | 引擎适配器 `add(prompt=...)` 每次写入可带（默认 mem0 原生支持） |
 | `retention` | 各类型的保留期，如良率趋势 90 天、客户偏好永久 | 类型注册表的 retention 策略 |
 | `classification` | 行业敏感级别，如客户名、工艺参数、成本 | 分类准入（§8） |
 
-Mem0 承接点：每次写入的 `prompt` 参数承载领域抽取指令；`metadata` 携带 domain/entity 标签。**词表不承担检索期过滤**：实测 2.2.1 的 entity matching 因缺 spaCy 未启用（`entity_boost` 恒为 0，无 `_entities` collection），BM25 只对英文与型号词命中，中文查询关键词分为零。词表先做抽取提示与 metadata 标签，是否需要检索期过滤交给评测决定。ADR-0004。
+引擎承接点（默认 mem0 适配器）：每次写入的 `prompt` 参数承载领域抽取指令；`metadata` 携带 domain/entity 标签。**词表不承担检索期过滤**：实测 2.2.1 的 entity matching 因缺 spaCy 未启用（`entity_boost` 恒为 0，无 `_entities` collection），BM25 只对英文与型号词命中，中文查询关键词分为零。词表先做抽取提示与 metadata 标签，是否需要检索期过滤交给评测决定。ADR-0004。
 
 半导体示例（配置而非代码）：
 
@@ -336,13 +337,13 @@ entity_vocabulary:
 types:
   process_preference:
     layer: facts
-    extractor: mem0.collection
+    extractor: mem0
     extraction_prompt: prompts/semiconductor/process_preference.md
     classification: confidential
     retention: forever
   yield_watch:
     layer: facts
-    extractor: mem0.collection
+    extractor: mem0
     extraction_prompt: prompts/semiconductor/yield_watch.md
     classification: internal
     retention: ttl
@@ -350,7 +351,7 @@ types:
     recall: {path: fact, budget: 400}
   customer_context:
     layer: facts
-    extractor: mem0.collection
+    extractor: mem0
     extraction_prompt: prompts/semiconductor/customer_context.md
     classification: restricted
     review: required
@@ -397,12 +398,12 @@ types:
 | 操作 | 效果 | 适用 |
 | --- | --- | --- |
 | `suppress` | 不可召回，保留记录与墓碑 | 防止复活、逻辑下架 |
-| `erase` | 物理删除：PG 原文、Milvus 记录、Mem0 history、缓存、审计中的原文 | 遗忘权与合规 |
+| `erase` | 物理删除：PG 原文、向量存储记录、引擎侧历史（默认 mem0 的 history/messages）、缓存、审计中的原文 | 遗忘权与合规 |
 | `forget_all` | 某租户或 subject 的全部记忆，按上面规则处理 | 用户注销、数据导出删除 |
 
-`erase` 的级联清单必须逐项验证：journal messages、context view 文本、ins_memory 行、Milvus collection、Mem0 SQLite history、进程内缓存、审计日志原文。审计只留范围、数量、时间与操作人。
+`erase` 的级联清单必须逐项验证：journal messages、context view 文本、ins_memory 行、向量存储、引擎侧历史（默认 mem0 的 SQLite history/messages）、进程内缓存、审计日志原文。审计只留范围、数量、时间与操作人。
 
-Mem0 的公开 CRUD 不清理 history 与 messages 表，`delete` 还会追加保留旧值的历史行；history 表结构由 Mem0 内部定义且文件按 Pod 共享。Thinkback 的 mem0 适配器保留对该 SQLite 的定向删除，为清理 history 绑定 mem0 2.2.1 的内部表结构；表结构或列名不匹配时 fail-visible 并让操作失败，不允许静默跳过。这是 mem0 适配器的实现级约束，不代表引擎不可替换（D36）。
+mem0 的公开 CRUD 不清理 history 与 messages 表，`delete` 还会追加保留旧值的历史行；history 表结构由 mem0 内部定义且文件按 Pod 共享。Thinkback 的 mem0 适配器保留对该 SQLite 的定向删除，为清理 history 绑定 mem0 2.2.1 的内部表结构；表结构或列名不匹配时 fail-visible 并让操作失败，不允许静默跳过。这是 mem0 适配器的实现级约束，不代表引擎不可替换（D36）。
 
 对外承诺分四档：不可召回、逻辑删除、物理擦除、备份过期。当前只宣称前两档与单副本下的第三档，第四档没有机制。单副本是当前发布边界；多副本开放前，引擎侧历史必须先外置。ADR-0001。
 
@@ -492,10 +493,10 @@ ContextPackage
 1. **交错门禁**：delete×在飞 append、refresh×delete、refresh×append、首次 append×首次 append，各一组确定性测试。
 2. **失败注入门禁**：在 journal 写入、backend.add、索引写入、任务终态写、backend.update、backend.delete 每个点注入失败，断言不出现假 completed，重试不产生重复记录。
 3. **数据隔离门禁**：免鉴权后越权不再是问题，但数据混用仍是正确性问题。每个端点 × 每个传输 × 匿名 × 跨 user/namespace 读取必须为空；任务按 user 过滤，不允许按 task_id 读到别人的任务。
-4. **删除物理校验**：erase 后直接查 PG、Milvus、Mem0 history、缓存，确认原文不存在（依赖问题 4 的机制）。
+4. **删除物理校验**：erase 后直接查 PG、向量存储、引擎侧历史（默认 mem0 的 SQLite history）、缓存，确认原文不存在（依赖问题 4 的机制）。
 5. **召回质量**：复合查询、同义表达、当前轮预算、assistant 幻觉、用户纠正五类负向用例。
 6. **评测语料按垂类对话助手编写，先半导体，可扩展到其它行业**：覆盖工艺咨询、设备选型、良率分析、客户支持四类对话；每条标注期望召回 / 不该召回 / 不该主动提 / 保留期。10-19 Task 1.1 的陪伴语料不作为本期主门禁，仅作回归 fixture。
-7. **真实引擎门禁是本地门禁，不要求进 CI**：D9 之下，语义由 Mem0 承担，Mem0 的契约与质量就是系统质量。现存 834 个测试与 20 条 eval 全部用 `FakeMemoryBackend`，`tests/script/real_mem0_*.py` 是手工脚本。真实 Mem0/Milvus 契约套件保留为**本地必跑**的门禁（发布前在开发机执行并记录结果），CI 维持现状（ruff、mypy、pytest、fuzz、pip-audit、docker build），不引入服务化依赖。
+7. **真实引擎门禁是本地门禁，不要求进 CI**：D9 之下，语义由所选引擎承担，所选引擎的契约与质量就是系统质量。现存 834 个测试与 20 条 eval 全部用 `FakeMemoryBackend`，`tests/script/real_mem0_*.py` 是手工脚本。真实 Mem0/Milvus 契约套件保留为**本地必跑**的门禁（发布前在开发机执行并记录结果），CI 维持现状（ruff、mypy、pytest、fuzz、pip-audit、docker build），不引入服务化依赖。
 
    门禁做成一条 `make gate-real`，覆盖七类条目：抽取非空率、期望事实覆盖率、期望事实召回率、禁存词不泄漏、erase 后各资源不可见、幂等重放一致、BM25 中英文命中与 filter 操作符正负向。阈值以现有真实基线为地板（总通过率不低于 0.6875，分型下限不低于工艺咨询 0.66、设备选型 1.0、良率分析 0.33、客户支持 0.33、垂类机制 1.0），只许升不许降。中文 BM25 条目在 jieba 上线前标为待启用，上线后转为阻断。真实语料当前 16 条，扩到 40 条以上再谈提高阈值。
 
@@ -517,7 +518,7 @@ ContextPackage
 | 阶段 | 范围 | 验收 |
 | --- | --- | --- |
 | P0 正确性 | 删除与在飞写入的删除屏障、L2 版本化写入、backend.update 失败不再谎报 completed、幂等键加 method/path、指纹 canonical 化、来源信任（assistant 不进用户事实）、分类准入 | 删除后无复活；删除后摘要不回退；失败注入门禁全绿；assistant 断言不进用户事实 |
-| P0 引擎与门禁 | 升级 mem0 2.1.0 → 2.2.x 拿混合检索与 entity matching；真实 Mem0 契约套件作为本地必跑门禁（不进 CI） | 真实 Mem0 契约套件本地全绿；`make check` 本地全绿 |
+| P0 引擎与门禁 | 默认适配器 mem0 2.1.0 → 2.2.x 拿混合检索与 entity matching；真实引擎契约套件作为本地必跑门禁（不进 CI） | 真实引擎契约套件本地全绿；`make check` 本地全绿 |
 | P1 内网化收口 | 免鉴权：删 API Key / Scope / X-Tenant-Id 校验与 admin 的 ADMIN_TOKEN；业务面收敛为 v2 单一契约；namespace 字符集校验；限流改按 IP | 免鉴权后无鉴权死代码；namespace 无碰撞；管理面靠网络边界约束 |
 | P2 插件模型 | 类型注册表、抽取前统一准入、召回装配重写、删除固定 L3 scope 常量、suppress/erase | 新增类型只改配置与注册项；erase 全链路物理校验通过；召回负向用例全绿 |
 | P3 接入生态 | SDK 生成、MCP、审计导出、文档 | SDK 覆盖 Python/TS 样例；MCP 客户端矩阵通过 |
@@ -587,6 +588,17 @@ P0 与 P1 完成前不发布新接入方。P2 完成才算“插件形态”成�
 
 设计树的边界已空。剩下的都是实现细节：字段怎么落、脚本怎么写、票怎么拆。
 
+## 13. 明确不做与理由
+
+| 不做 | 理由 |
+| --- | --- |
+| 进程内嵌入式 Python SDK | Mem0 适配会改 Mem0 全局状态（`src/thinkback/memory/backends/mem0_library.py:562-579,764-807`），同进程多租户与依赖冲突不可控 |
+| 图存储 | 需求是事实与画像，不是多跳关系 |
+| 引入 Redis/Celery | 单副本起步；需要多副本时先把状态迁到 PG |
+| 随包提供第二个引擎适配器 | D36：引擎可插拔由端口 + 注册表 + `MEMORY_ENGINE` 承载；随包只注册 `mem0`，接入其它引擎需实现端口并注册工厂 |
+| 治理台前端大改 | 后端契约稳定后再动 |
+| 完整多语言提示词体系 | 默认抽取指令已修（`a314900`：改为跟随对话语言、实体逐字保留），但指令仍偏长且有重复条目，v2 上线前做一次瘦身 |
+
 ## 14. 实施状态（2026-10-28）
 
 ### 14.1 已落地（`feature/plugin-contract-v2` → `feature/production-hardening`）
@@ -620,17 +632,27 @@ P0 与 P1 完成前不发布新接入方。P2 完成才算“插件形态”成�
 | 事项 | 阻塞点 |
 | --- | --- |
 | 幂等与限流迁到共享存储 | 多副本的最后一块；当前进程内缓存与限流桶，多副本会重试双写、限流额度按副本数放大。仓库明确不引入额外的队列与缓存依赖（§13），需要单独决策存储选型 |
-| 引擎侧历史外置 | mem0 的 `history.db` 仍需挂共享卷；当前只能声明（`MEMORY_HISTORY_DB_SHARED`），无法在进程内验证 |
+| 引擎侧历史外置 | 默认 mem0 适配器的 `history.db` 仍需挂共享卷；当前只能声明（`MEMORY_HISTORY_DB_SHARED`），无法在进程内验证 |
 | 后台任务跨副本回收 | 任务行在 PG、认领靠主键插入（不会重复执行），但副本挂掉后要等重启或状态查询才被回收，没有持续轮询的调度器 |
 | 抽取指令瘦身 | 实测结论是「删规则会让抽取塌掉」，真正的杠杆是加规则与示例；瘦身要等评测能区分「精简」与「删承重条款」 |
 
-## 13. 明确不做与理由
+## 15. 下一步任务计划（2026-12-28）
 
-| 不做 | 理由 |
-| --- | --- |
-| 进程内嵌入式 Python SDK | Mem0 适配会改 Mem0 全局状态（`src/thinkback/memory/backends/mem0_library.py:562-579,764-807`），同进程多租户与依赖冲突不可控 |
-| 图存储 | 需求是事实与画像，不是多跳关系 |
-| 引入 Redis/Celery | 单副本起步；需要多副本时先把状态迁到 PG |
-| 替换 L3 引擎（当前随包无第二适配器） | D36：引擎可插拔由端口 + 注册表 + `MEMORY_ENGINE` 承载；随包只注册 `mem0`，接入新引擎需实现端口并注册工厂 |
-| 治理台前端大改 | 后端契约稳定后再动 |
-| 完整多语言提示词体系 | 默认抽取指令已修（`a314900`：改为跟随对话语言、实体逐字保留），但指令仍偏长且有重复条目，v2 上线前做一次瘦身 |
+定位一句话：**企业 AI 助手的可插拔记忆服务**——L1/L2 与治理契约留在服务层，
+L3 记忆引擎通过 `MemoryEngine` 端口 + 引擎注册表选择（`MEMORY_ENGINE`，默认
+`mem0`）。面向公开路线图见 `docs/ROADMAP.md`；本节是给实现者的详细任务分解。
+
+原则：按可验证收益排序；不新增门禁自证或文档字符串契约测试；每个任务落地后跑
+覆盖它的最便宜检查，完成定义以 `make check` 为准。
+
+| # | 优先级 | 任务 | 动作 | 验收 |
+| --- | --- | --- | --- | --- |
+| 1 | P0 | 引擎注册表收口 + 第二个引擎适配 + 漂移修复 | 注册表、`MEMORY_ENGINE`、按引擎探针已落地（`181b316`）；新增一个真实引擎适配器（至少 `RETAIN` / `RECALL` / `SCOPED_ERASE`，可选位诚实降级）；泛化 mem0 绑定的擦除扫描器与 `thinkback-verify-erase`；对齐 verifier 默认 collection 与服务默认 `thinkback`；Mem0 适配器补声明 `HYBRID_KEYWORD_SEARCH`；`EraseTier` 补 `processing_stopped` | `MEMORY_ENGINE=<新引擎>` 真实栈跑通 write → recall → erase；未知引擎启动失败不回落；缺可选能力响应带 `degraded` + `degradation_reasons`；现有 mem0 路径、擦除契约测试与 `make check` 通过 |
+| 2 | P0 | 定位收口为单一句话 | README（中英）首屏、spec、`CONTEXT.md`、ADR-0001/0016 已按新定位改写；完成全仓一致性核查，把 mem0 限定为「默认适配器」；保留诚实边界（不承诺合规、不用 GateMem 数字做排名、`physical` 不可达、`processing_stopped` 部分实现）；不加新的文档字符串门禁 | 定位句在 README 中英首屏、spec、`CONTEXT.md` 一致；`git grep`「固定.*Mem0」「引擎固定」只剩历史修订/已废止说明；文档链接与契约测试通过 |
+| 3 | P1 | 准入层与受信身份的默认策略 | 写 ADR 在两条路中择一：A（推荐）新部署档默认 `MEMORY_ADMISSION_ENABLED=true` 且插件形态必须配 `TRUSTED_USER_HEADER` / `TRUSTED_REQUESTER_HEADER` / `TRUSTED_GROUPS_HEADER`，存量部署保持关闭并给迁移说明；B 仅改文档不翻默认。补旧数据 `access_grant` 迁移路径与端到端用例 | 新部署档无 `requester` 召回返回 `refuse + degraded` 且不触达引擎；错身份拒绝；跨组过滤；`answer_redacted` 可见但受限；`filtered_out` 只计数；存量默认行为不变；文档保留「服务不认证调用方」边界 |
+| 4 | P2 | 主流能力基准的决定与证据 | 择一并记录：A 在 LongMemEval / MemoryAgentBench 选最小可复现子集跑真实栈，公开 harness、judge、subset、predictions 与 manifest；B 明确声明不竞争代理记忆能力基准，只在治理三要素评测。处理 GateMem 现状：四域数字是各自当时 HEAD 的纯语义基线，明确重跑当前 HEAD 或永久标注适用范围 | 有 decision 记录；路径 A 有 manifest（head SHA、runner、mode、status）与原始 predictions、未完成标 `unverified`；路径 B 文档无可被读成「主流能力领先」的表述；验证前不引用未落定分数 |
+
+**顺序**：任务 2 收口 → 任务 1 第二引擎 → 任务 3 → 任务 4。
+
+**明确不做**：接入第三个引擎；重写架构；新增文档字符串门禁测试；改动与本计划无关的
+其他会话未提交内容。

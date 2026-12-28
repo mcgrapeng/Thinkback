@@ -37,6 +37,33 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 - **Audit export** — CSV / JSON export for compliance
 - **Grafana dashboard** — pre-built metrics dashboard for ops teams
 
+## Next milestones (2026-12-28)
+
+Positioning: **a pluggable memory service for enterprise AI assistants.** Three-layer memory
+and the governance contract stay in the service; the L3 engine is selectable through
+`MEMORY_ENGINE` (registry: `src/thinkback/memory/backends/registry.py`, default `mem0`).
+
+1. **P0 · Host a second engine adapter.** Implement a `MemoryEngine` adapter beyond the
+   bundled `mem0` (required: `RETAIN`, `RECALL`, `SCOPED_ERASE`; optional capabilities
+   declare themselves and degrade visibly). Generalize the mem0-bound erase scanner and
+   `thinkback-verify-erase`; align the verifier's default collection with the service
+   default; declare `HYBRID_KEYWORD_SEARCH` on the mem0 adapter; include
+   `processing_stopped` in `EraseTier`.
+2. **P0 · Keep one positioning line everywhere.** Wrap the consistency pass over README
+   (EN/ZH), spec, ARCHITECTURE, DEPLOYMENT and k8s docs so mem0 is always described as the
+   default adapter, never the fixed engine; keep the honest boundaries (no compliance claim,
+   no GateMem ranking claim, `physical` unreachable today, `processing_stopped` partial).
+3. **P1 · Admission and trusted-identity defaults.** Decide (ADR) whether new deployment
+   profiles default `MEMORY_ADMISSION_ENABLED=true` with trusted gateway headers, and keep
+   existing deployments unchanged; document the migration for unlabelled memories and add
+   end-to-end coverage for fail-closed recall, `answer_redacted`, and `filtered_out`.
+4. **P2 · Decide the benchmark stance.** Either publish a reproducible LongMemEval /
+   MemoryAgentBench subset with harness, judge, predictions and manifest, or state that
+   Thinkback does not compete on agent-memory capability rankings and evaluates governance
+   dimensions only; add a head-SHA applicability note for the GateMem four-domain numbers.
+
+Detailed task breakdown: `docs/specs/2026-10-26-thinkback-memory-plugin-design.md` §15.
+
 ## Vote
 
 Open an [issue](../.github/ISSUE_TEMPLATE/feature_request.md) with the `[Feature]` prefix, and we'll review + prioritize based on community feedback.
