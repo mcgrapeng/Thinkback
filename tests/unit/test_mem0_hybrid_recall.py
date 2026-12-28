@@ -302,3 +302,44 @@ class TestKeywordMerge:
         assert [i for i in ids if i.startswith("s")] == [f"s{i}" for i in range(5)]
         # 词面内部顺序也不变
         assert [i for i in ids if i.startswith("k")] == ["k0", "k1"]
+
+    def test_keyword_top_hit_lands_inside_the_service_cut_window(self) -> None:
+        """词面第 1 名必须落在服务层 ``l3_limit``（评测里是 20）的窗口内。
+
+        这是第一版和第二版都踩的坑：**按各自序列内的排名归一化**再比大小，
+        语义那 40 条的分数全都 ≥ ``1/40 = 0.025``，而词面第 178 名只有
+        ``1/178 ≈ 0.0056`` ⇒ 语义 40 条把前排占满，**词面独有条目排在
+        第 21 位之后**，服务层一停就全砍掉了。
+
+        实测：r5 跑完 540 个 checkpoint，词面独有条目里排在第 20 位以内的
+        是 **0 条** —— 也就是说「混合召回」一条都没生效。
+
+        现在按**名次交错**（1、1、2、2……），词面第 1 名紧挨语义第 1 名。
+        """
+
+        semantic = [
+            {"id": f"s{i}", "memory": f"语义{i}", "score": 0.3 - i * 0.001} for i in range(40)
+        ]
+        keyword = [_FakeEntry(f"k{i}", 20.0 - i, f"词面{i}") for i in range(178)]
+        store = _FakeStore(keyword)
+        backend = _backend(store=store, semantic=semantic)
+
+        merged = backend._merge_keyword_results(
+            "查询",
+            list(semantic),
+            user_id="u1",
+            memory_scope_id="s1",
+            limit=40,
+            filters=None,
+        )
+
+        ids = [item["id"] for item in merged]
+        # 词面第 1 名必须在窗口内（服务层 l3_limit=20）
+        assert "k0" in ids[:20]
+        # 词面第 2、3 名也应该在窗口内（交错，不是只在最前面塞一个）
+        assert "k1" in ids[:20]
+        assert "k2" in ids[:20]
+        # 语义内部顺序不变
+        assert [i for i in ids if i.startswith("s")] == [f"s{i}" for i in range(40)]
+        # 词面内部顺序不变
+        assert [i for i in ids if i.startswith("k")] == [f"k{i}" for i in range(178)]

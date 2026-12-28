@@ -44,6 +44,13 @@ from thinkback.infra.net_env import build_internal_http_client
 #: ALL 范围要一次清几千个 memory_id，必须分块。
 _SQLITE_MAX_VARIABLES = 500
 
+#: 词面检索（BM25）的取数深度下限。
+#:
+#: 为什么不能只取 ``limit`` 条：实测同一 episode 里语义池 59 条、BM25 池
+#: 178 条 —— BM25 池往往比语义池深。top_k 只给 limit 时，词面侧只有前
+#: 40 名，后面的高分命中根本进不了合并。
+_KEYWORD_POOL_SIZE = 200
+
 THINKBACK_OPENAI_EMBEDDER_CLASS = (
     "thinkback.memory.embeddings.OpenAICompatibleEmbeddingNoDimensions"
 )
@@ -381,6 +388,54 @@ def _rank_normalized_scores(items: list[dict[str, Any]]) -> list[float]:
     if total == 0:
         return []
     return [1.0 - (index / total) for index in range(total)]
+
+
+def _interleave_semantic_and_keyword(
+    semantic: list[dict[str, Any]],
+    keyword: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """把语义结果与词面结果**交错**排成一条序列。
+
+    **为什么不能按各自序列内的排名归一化后直接比大小**（这正是第一版
+    踩的坑）：两边各自归一化，语义第 1 名与词面第 1 名都是 1.0，但语义
+    序列有 40 条、词面序列有 178 条 —— 语义那 40 条的分数全都 ≥
+    ``1/40 = 0.025``，而词面第 178 名只有 ``1/178 ≈ 0.0056``。结果
+    **语义那 40 条全部排在词面条目之前**。
+
+    而服务层是按顺序逐条判定、命中 ``l3_limit``（评测里是 20）就停 ——
+    引擎返回 40 条，语义那 40 条把窗口占满，**词面补位一条都进不去**。
+    实测：r5 跑完 540 个 checkpoint，词面独有条目里排在第 20 位以内的
+    是 **0 条**。
+
+    **改法**：不按各自序列归一化，而是按**同一把尺子**排 —— 语义第 i 名
+    记 ``i``，词面第 j 名记 ``j``，然后把两条序列按这个名次**交错**合并
+    （1、1、2、2、3、3……）。这样词面第 1 名就落在语义第 1 名旁边，
+    必然在前 ``l3_limit`` 的窗口内。
+
+    词面命中排在同名的语义命中**之后**（同分语义优先）—— 语义分是
+    「这条有多相关」，词面分是「字面命中多强」，前者更可信。
+    """
+    if not keyword:
+        return list(semantic)
+    if not semantic:
+        return list(keyword)
+    merged: list[dict[str, Any]] = []
+    sem_at = kw_at = 0
+    # 先算好每个条目的名次，避免 O(n²) 查找。
+    sem_rank = {id(item): rank for rank, item in enumerate(semantic)}
+    kw_rank = {id(item): rank for rank, item in enumerate(keyword)}
+    while sem_at < len(semantic) or kw_at < len(keyword):
+        # 这一轮先放名次更小的那个（相等时语义优先）。
+        take_semantic = kw_at >= len(keyword) or (
+            sem_at < len(semantic) and sem_rank[id(semantic[sem_at])] <= kw_rank[id(keyword[kw_at])]
+        )
+        if take_semantic:
+            merged.append(semantic[sem_at])
+            sem_at += 1
+        else:
+            merged.append(keyword[kw_at])
+            kw_at += 1
+    return merged
 
 
 class Mem0LibraryMemoryBackend:
@@ -732,7 +787,12 @@ class Mem0LibraryMemoryBackend:
             extra_filters=filters,
         ).get("filters")
         # 取词面命中的原始条目（mem0 的 keyword_search 返回带 payload 的对象）。
-        raw = keyword_search(query=query, top_k=limit, filters=scope_filters)
+        # top_k 要给足：BM25 池可能比语义池深得多（实测同一 episode 有
+        # 语义 59 条 / BM25 178 条），top_k=limit 只能拿到 BM25 的前 40 名，
+        # 深层的高分命中根本进不来。
+        raw = keyword_search(
+            query=query, top_k=max(limit, _KEYWORD_POOL_SIZE), filters=scope_filters
+        )
         if not raw:
             return items
         seen = {str(item.get("id")) for item in items if item.get("id") is not None}
@@ -742,10 +802,8 @@ class Mem0LibraryMemoryBackend:
         # 词面命中根本轮不到被看一眼。
         #
         # 做法：把词面命中**插进对应位置**。BM25 原始分与语义分不同量纲
-        # （实测 BM25 3.2 / 语义 0.26），不能直接比大小 —— 所以按**各自
-        # 序列内的排名**归一化后合并：语义第 i 名记 ``1 - i/n``，词面第 i 名
-        # 记 ``1 - i/m``。两边都靠前的条目排到前面，词面命中不会被挤到末尾。
-        semantic_scores = _rank_normalized_scores(items)
+        # （实测 BM25 3.2 / 语义 0.26），不能直接比大小 —— 所以按**名次**
+        # 交错合并（见 ``_interleave_semantic_and_keyword``）。
         keyword_items: list[dict[str, Any]] = []
         for entry in raw:
             mem_id = str(getattr(entry, "id", "") or "")
@@ -787,15 +845,7 @@ class Mem0LibraryMemoryBackend:
             seen.add(mem_id)
         if not keyword_items:
             return items
-        keyword_scores = _rank_normalized_scores(keyword_items)
-        # 归一化分相同时语义优先（``>=`` 保序）。
-        ranked = sorted(
-            [(item, score) for item, score in zip(items, semantic_scores, strict=True)]
-            + [(item, score) for item, score in zip(keyword_items, keyword_scores, strict=True)],
-            key=lambda pair: pair[1],
-            reverse=True,
-        )
-        return [item for item, _score in ranked]
+        return _interleave_semantic_and_keyword(items, keyword_items)
 
     def update(self, memory_id: str, data: str) -> None:
         """更新一条后端记忆内容；data 不会被日志记录。
