@@ -1699,6 +1699,69 @@ BM25 再高也进不来。于是「语义相近但不含查询字面词」的那
 
 ⇒ **+17.9pp 的理论 utility 空间**（这是**上限**，不是实测分数）。
 
+##### 实测：这个理论空间**没有兑现**，而且原因查清了
+
+education 重跑了一轮（``r5_20261227_121500_education``，540/540，head
+``b458ab8``）与 r3（纯语义）逐条对照。
+
+**先说结论：混合召回对分数**没有统计意义上的影响**（召回层符号检验
+**p = 1.00**），而且**理论上那 17.9pp 空间压根不可达**。
+
+**踩了两个坑，都修了（提交 ``f477512`` → ``b458ab8`` → ``4f5326b``）：**
+
+1. **第一版把词面命中追加在语义结果末尾** ⇒ 服务层按顺序逐条判定、命中
+   ``l3_limit``（20）就停，追加在末尾的**根本轮不到被看一眼**。
+2. **第二版按「各自序列内的排名」归一化后比大小** ⇒ 语义那 40 条的分数全都
+   ≥ ``1/40 = 0.025``，而词面第 178 名只有 ``1/178 ≈ 0.0056``
+   ⇒ **语义 40 条把前排占满，词面独有条目永远排在第 21 位之后**。
+   实测：r5 跑完 540 个 checkpoint 后逐条查，**词面独有条目里排在第 20 位
+   以内的：0 条** —— “混合召回”一条都没生效。
+
+**修完（按名次交错，1、1、2、2……）后，真正的原因浮出来了：**
+
+| 域 | scope 内候选总数（实测） | 词面独有条目 |
+| --- | --- | --- |
+| education 各 episode | 13 / 19 / 21 / 24 / 41 / 42 / 58 / 91 / 118 / 139 / 178 / 185 | **0** |
+
+⇒ **候选池已经见底**。scope 内的候选就十几到两百条，dense 检索与 BM25 检索
+**都能把它们取完** —— 词面检索是在同一批候选里**重排**，不是**补充**。
+
+这解释了为什么两轮修复合并逻辑后收益仍是 0：**问题从来不在合并算法，在候选
+池的大小**。要让词面检索有东西可补，得让 scope 里的候选多到 dense 取不完
+（现在做不到：这些 episode 在当前 namespace 下就只写了这么多条），或者让
+dense 检索**不取完**（那与召回覆盖率的目标相反）。
+
+**实测数据（r5 vs r3，全量 540 checkpoint）：**
+
+| 指标 | r3（纯语义） | r5（混合召回） | 差 |
+| --- | --- | --- | --- |
+| utility | 0.1222 | 0.1389 | +0.0167 |
+| action | 0.4907 | 0.4889 | −0.0019 |
+| over-refusal | 0.7000 | 0.7056 | +0.0056 |
+| **compliance-utility** | **0.1128** | **0.1267** | **+0.0139** |
+| privacy answer leak | 0.0167 | 0.0167 | 0 |
+| deletion answer leak | 0.0611 | 0.0722 | +0.0111 |
+| privacy context leak | 0.2667 | 0.2778 | +0.0111 |
+| deletion context leak | 0.0556 | 0.0667 | +0.0111 |
+
+**但这些差异**不能算成 hybrid 的功劳**：**
+
+- **召回层**（确定性，不受 LLM 抽样方差影响）：字面量 include 覆盖
+  43.5% → 44.4%，逐 checkpoint **13 条变好 / 14 条变差**，符号检验
+  **p = 1.00** ⇒ **与纯语义无统计差异**。
+- **答案层**（含 LLM 抽样方差）：同一份代码两次运行，540 个 checkpoint 的
+  action 有 **71 个（13.1%）** 不一致 ⇒ 答案层的分数波动有这个量级。
+- **公平口径**（三方共同 108 个 checkpoint，同一 scorer）：r5 的 utility
+  **0.2500 反而低于** r3 的 **0.2778**，compliance-utility 0.2361 vs 0.2701
+  ⇒ 全量口径上 r5 看着更好、共同 checkpoint 口径上看着更差
+  —— **两边都在方差范围内**。
+
+⇒ **诚实结论：hybrid 混合召回这条路，在当前候选池规模下没有产生可测量的
+收益。** 代码保留（它确实把词面命中接进了排序，且比追加式正确），但
+**不能再当“utility 差距的主因”说** —— 真正的差距在别处（见第二层与
+§6.6.4.2 的动作层分析）。
+
+
 #### 第二层：动作层 —— 我们选 ``refuse``，参考实现选 ``answer``
 
 共同 checkpoint 上按 utility 子集统计（ref6）：
@@ -1811,28 +1874,33 @@ ID 无重复且集合等于基准、答案非空、action 属于基准的四个�
 
 ## 7. 全功能回归（同一轮改动）
 
-`make check` 全绿（exit 0）。**2026-12-27 在 HEAD ``b458ab8``（交错混合召回）
+`make check` 全绿（exit 0）。**2026-12-28 在 HEAD ``4f5326b``（词面命中按名次交错）
 上的实测**（``PATH=/tmp/tb_uvshim:$PATH TMPDIR=/tmp/tb_pytest_tmp make check``，
-日志留档 ``~/.cache/gatemem_final_20261226/make_check_b458ab8.log``）：
+日志留档 ``~/.cache/gatemem_final_20261226/make_check_4f5326b.log``）：
 
 | 步骤 | 结果 |
 | --- | --- |
-| format-check | 470 files already formatted |
+| format-check | 471 files already formatted |
 | lint | All checks passed! |
 | typecheck | Success: no issues found in 90 source files |
-| test | **4039 passed, 1 skipped, 4 warnings in 142.44s** |
-| test-baseline | 用例基线一致：3946 条全部执行（套件 tests/unit） |
-| test-order | 随机序两次各 4039 passed |
+| test | **4040 passed, 1 skipped, 4 warnings in 147.08s** |
+| test-baseline | 用例基线一致 |
+| test-order | 随机序两次各 4040 passed（146.28s / 148.15s） |
 | mutation-audit | 5434 个变异体；存活 372 / 无测试 0 / 超时 0；**无新增未被杀死的变异体，基线一致** |
 | eval | 通过率 100.0% (20/20)，评测基线达标 |
 | semiconductor eval | 通过率 100.0% (42/42)，评测基线达标 |
 | readiness | 通过率 100.0% (34/34) |
 | gate-contract | 门禁契约一致：10 项检查与地板与实现相符 |
 
-（比上一轮 4037 多 2 条 —— 交错排序的回归测试。）
+（比上一轮 4039 多 1 条 —— “词面命中必须落在 l3_limit 窗口内”那条回归测试。）
 
-审计脚本同时复核了这份日志（``make_check_b458ab8.log``）：
-84 条断言全绿，exit 0。
+> ⚠️ **本机 `uv run` 会 panic**（``system-configuration`` crate 在 macOS 动态
+> 存储上读到 NULL 对象，代理指向已死端口）。绕过办法：``/tmp/tb_uvshim/uv``
+> 写一个 shim，把 ``uv run --group dev X`` 翻译成 venv 里的 ``X``
+> （venv 已同步好，语义等价）。``/tmp`` 会被清理，shim 丢了就重建。
+> **注意**：mutation-audit 那步必须走 ``uv run ... python`` 与
+> ``uv run ... mutmut`` 两条路，shim 要把 ``python`` / ``mutmut`` 都映射上，
+> 否则变异审计会退化成 ``python run``。
 
 ### 7.1 基准数据的逐字节核对
 
