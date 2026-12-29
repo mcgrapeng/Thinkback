@@ -75,7 +75,12 @@ def browser() -> Iterator[Browser]:
 
 @pytest.fixture()
 def page(browser: Browser, frontend_url: str) -> Iterator[Page]:
-    context = browser.new_context()
+    # 语言必须钉成 zh-CN：管理台的首次语言判定是「navigator.language 以 zh 开头 →
+    # 中文，否则英文」（web/src/lib/i18n.ts）。e2e 断言的是中文界面文案（总览 /
+    # 记忆浏览器 / 任务），而 Playwright 默认 navigator.language 是 en-US ——
+    # 本机与 CI runner 都是，于是页面渲染成英文、断言全超时。前端 TS 侧的
+    # Playwright 配置早在 use.locale 里钉了 zh-CN，Python 侧此前漏了这一步。
+    context = browser.new_context(locale="zh-CN")
     # 首次访问弹的引导对话框会挡导航，预置完成标记。
     context.add_init_script("localStorage.setItem('thinkback-onboarding-done', '1')")
     page = context.new_page()

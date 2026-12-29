@@ -70,7 +70,7 @@ def test_a11y_no_serious_violations(browser: Browser, frontend_url: str, theme: 
     暗色纳入扫描的理由：`.row-hover-warm` 曾硬编码浅色 `#fdf8ed`，暗色下白字压浅米底
     对比度 1.39:1 —— 只扫亮色永远发现不了。
     """
-    context = browser.new_context(reduced_motion="reduce")
+    context = browser.new_context(reduced_motion="reduce", locale="zh-CN")
     page = context.new_page()
     try:
         offenders = _scan(page, frontend_url, theme)

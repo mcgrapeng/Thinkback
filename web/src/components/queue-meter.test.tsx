@@ -19,6 +19,7 @@ describe("QueueMeter 水位指针", () => {
   it("role=meter 且带完整的无障碍数值", () => {
     render(<QueueMeter pct={47} level="ok" />);
     const meter = screen.getByRole("meter");
+    expect(meter).toHaveAccessibleName("队列水位");
     expect(meter).toHaveAttribute("aria-valuemin", "0");
     expect(meter).toHaveAttribute("aria-valuemax", "100");
     expect(meter).toHaveAttribute("aria-valuenow", "47");

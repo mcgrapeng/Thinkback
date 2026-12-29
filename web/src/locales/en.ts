@@ -140,6 +140,7 @@ const en: Record<string, string> = {
   "-5min ← 现在": "-5min ← now",
   "第 {{index}} 格 · {{count}} 次": "Cell {{index}} · {{count}}",
   "每格次数（从旧到新）：{{summary}}": "Counts per cell (oldest to newest): {{summary}}",
+  "队列水位": "Queue level",
   "队列已用 {{pct}}%": "Queue {{pct}}% used",
   "，即将溢出": ", about to overflow",
   "，逼近上限": ", near capacity",

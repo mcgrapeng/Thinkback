@@ -16,8 +16,10 @@
  *   warning  ≥ 80%   逼近上限
  *   error    ≥ 95%   即将溢出
  *
- * 无障碍：role="meter" + aria-valuenow（不是纯装饰 div），
- * 指针位置用 left 百分比，色走 token（亮暗两套自动切换）。
+ * 无障碍：role="meter" + aria-valuenow（不是纯装饰 div）+ aria-label（可访问名）。
+ * 后者是 axe 的 ``aria-meter-name`` 规则（serious）：meter 只有数值没有名字时，
+ * 读屏只会念「47」，说不出这是哪个指标。指针位置用 left 百分比，色走 token
+ * （亮暗两套自动切换）。
  */
 
 import { useTranslation } from "react-i18next";
@@ -45,6 +47,7 @@ export function QueueMeter({
   return (
     <div
       role="meter"
+      aria-label={t("队列水位")}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(clamped)}
