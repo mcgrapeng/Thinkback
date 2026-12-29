@@ -686,9 +686,10 @@ L3 抽取是异步的。轮询 `GET /v2/memory/tasks/{task_id}` 取终态，或�
 | [docs/GRPC.md](docs/GRPC.md) | gRPC 契约 |
 | [docs/MCP.md](docs/MCP.md) | MCP server 接入 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册、真实栈门禁 |
+| [docs/GOVERNANCE_BENCHMARK_REPRODUCIBILITY.md](docs/GOVERNANCE_BENCHMARK_REPRODUCIBILITY.md) | 第三方如何独立复核治理评测 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 路线图 |
 | [docs/specs/2026-10-26-thinkback-memory-plugin-design.md](docs/specs/2026-10-26-thinkback-memory-plugin-design.md) | 记忆设计稿与下一步任务计划（§15） |
-| [docs/adr/](docs/adr/) | 32 条架构决策记录，每条写清决定、理由与代价 |
+| [docs/adr/](docs/adr/) | 35 条架构决策记录，每条写清决定、理由与代价 |
 
 ### 社区
 

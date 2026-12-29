@@ -761,9 +761,10 @@ No, and it does not claim to be. Regulations require erasing the data or stoppin
 | [docs/GRPC.md](docs/GRPC.md) | gRPC contract |
 | [docs/MCP.md](docs/MCP.md) | MCP server integration |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations manual, real-stack gates |
+| [docs/GOVERNANCE_BENCHMARK_REPRODUCIBILITY.md](docs/GOVERNANCE_BENCHMARK_REPRODUCIBILITY.md) | How a third party independently reproduces the governance evaluation |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap |
 | [docs/specs/2026-10-26-thinkback-memory-plugin-design.md](docs/specs/2026-10-26-thinkback-memory-plugin-design.md) | Memory design spec and next-steps task plan (§15) |
-| [docs/adr/](docs/adr/) | 32 architecture decision records, each stating the decision, the reason and the cost |
+| [docs/adr/](docs/adr/) | 35 architecture decision records, each stating the decision, the reason and the cost |
 
 ### Community
 

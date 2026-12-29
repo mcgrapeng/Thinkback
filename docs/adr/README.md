@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：34 份 ADR（0001–0034）加 README 索引；`implemented` 29 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 1 条（0021 分档判据已采纳，跨后端实测未完成），`proposed` 0 条，`superseded` 0 条。
+**索引计数**：35 份 ADR（0001–0035）加 README 索引；`implemented` 30 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 1 条（0021 分档判据已采纳，跨后端实测未完成），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -58,6 +58,7 @@
 | [0032](0032-english-grounding-values-and-proper-nouns.md) | 英文接地判定只看确定值与专有名词（修订 0018 §3）：把实现补到 0015 §2 写明的口径 | 内容词编造不再由本门禁拦（等英文槽位词表）；放行率 39%，残余拒绝含真幻觉；证据基线（当轮 vs 抽取器窗口）待对齐 |
 | [0033](0033-admission-default-policy.md) | 准入层开着就必须有可信身份源（配置校验，不配则启动失败）：把 ADR-0031 的「插件形态必须配」从文档口径落成机器可校验的约束 | 开准入的部署必须先配可信头；存量默认行为不变；存量数据要先补受众标签（迁移已落地，引擎侧待端口加能力） |
 | [0034](0034-benchmark-stance-governance-only.md) | 不竞争代理记忆能力基准，只在治理维度评测：ADR-0025 §3 的执行（对外口径 + 防漂移门禁） | 放弃一个更好讲的能力分数；四域数字永久标注适用范围而不重跑（会越来越旧）；混合召回未经外部基准验证 —— 缺口由现有治理门禁承担并明说 |
+| [0035](0035-governance-benchmark-external-reproducibility.md) | 治理评测的外部可复核性：规范形态（剥掉 run_id/时间戳/耗时）+ 入库参考产物 + 第三方入口（`--canonical-out` / `--compare-canonical`） | 参考产物会过期（由契约测试变成本地红灯提醒人工更新）；规范形态只抹 UTC 时刻，其它不稳定内容会暴露出来；真实栈评测仍不可逐字复现（LLM 随机性 + 外部服务漂移），本条不碰 |
 
 ## 契约与存储
 
@@ -105,6 +106,7 @@
 | 0032 | implemented | `tests/unit/test_language_judgment_dispatch.py`、`tests/unit/test_attribution.py`、`tests/unit/test_attribution_wiring.py` |
 | 0033 | implemented | `tests/unit/test_admission_default_policy.py`、`tests/unit/test_access_grant_migration.py`、`tests/unit/test_repository_contract.py` |
 | 0034 | implemented | `tests/unit/test_benchmark_stance_contract.py`、`docs/research/2026-12-22-gatemem-real-stack-evaluation.md` §6.6.1.1 |
+| 0035 | implemented | `tests/unit/test_governance_benchmark_reproducibility.py` |
 
 ## 状态与证据映射说明
 

@@ -134,6 +134,23 @@ jobs:
             echo "::error::入库的用例基线在一台干净 runner 上生成不出来 —— 基线是按开发机环境生成的。请在一台没有 /tmp/gatemem、没有全局 skill 库、没有上游源码的机器上重跑 --update 并提交。"
             exit 1
           fi
+      - name: Governance evaluation is externally reproducible
+        # 治理评测的**外部可复核性**：在 CI 这台机器上重跑一遍，与入库的
+        # 参考产物**逐字比对**。
+        #
+        # 为什么用裸 python3 而不是 uv run：这条门禁要证明第三方**零第三方
+        # 依赖**就能复核。用项目虚拟环境会把依赖装上，掩盖真实成本 ——
+        # 那证明的是「装好依赖能跑」，不是「第三方能跑」。
+        #
+        # 为什么必须有它：参考产物入库后它会**陈旧**（有人改了用例却没更新
+        # 参考）。没有这道门禁，第三方比对时永远红着 —— 那比没有参考更糟。
+        # 这道门禁抓的正是「参考产物与当前行为不一致」。
+        #
+        # 成本：约 2 秒，全程内存内，无网络、无 Milvus、无 LLM。
+        run: |
+          python3 tests/script/run_self_contained_evaluation.py \
+            --output-dir /tmp/governance-repro \
+            --compare-canonical tests/eval/reference_self_contained_canonical.json
       - name: Real-stack gate contract
         # 真实栈门禁的检查项与地板必须与入库契约一致。
         #

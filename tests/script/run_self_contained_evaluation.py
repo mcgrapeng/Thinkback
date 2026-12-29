@@ -20,7 +20,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import sys
 import threading
 import time
@@ -30,9 +32,18 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from thinkback.memory.backends import FakeMemoryBackend
-from thinkback.memory.repositories import InMemoryMemoryRepository
-from thinkback.memory.schemas import (
+# 第三方复核的前提是「clone 下来就能跑」—— 所以这里把仓库的 src/ 挂上，
+# 不要求先 pip install 本项目（装了就等于把依赖成本又加回来了）。
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SRC = _REPO_ROOT / "src"
+if _SRC.is_dir() and str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+# 下面的导入必须排在 sys.path 调整之后 —— 它们从 src/ 里取，不是从已安装
+# 的包里取。E402 在这里是**故意**的：把导入提到前面就跑不通了。
+from thinkback.memory.backends import FakeMemoryBackend  # noqa: E402
+from thinkback.memory.repositories import InMemoryMemoryRepository  # noqa: E402
+from thinkback.memory.schemas import (  # noqa: E402
     AppendMemoryRequest,
     DeleteMemoryRequest,
     DeleteScope,
@@ -40,7 +51,7 @@ from thinkback.memory.schemas import (
     RecallMemoryRequest,
     UpdateMemoryRequest,
 )
-from thinkback.memory.service import MemoryService
+from thinkback.memory.service import MemoryService  # noqa: E402
 
 REPORT_DIR = Path("docs/memory/report")
 
@@ -79,6 +90,53 @@ class MetricAccumulator:
     @property
     def rate(self) -> float:
         return self.correct / self.total if self.total else 0.0
+
+
+#: 报告里每次运行都不同的字段：run_id、生成时间、每条用例的耗时。
+#: 它们让**人读**的报告可追溯，但会让**逐字比对**永远失败 ——
+#: 第三方要复核，必须有一份剥掉这些字段的规范形态。
+VOLATILE_REPORT_FIELDS = frozenset({"run_id", "generated_at", "elapsed_ms"})
+
+#: detail 里嵌了时间戳的用例：它们的 detail 天然逐次不同。
+#: 只保留「有没有变化」这个事实，不保留具体时刻。
+_DETAIL_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\+00:00")
+
+
+def canonicalize_detail(detail: str) -> str:
+    """把 detail 里的时刻替换成占位符。
+
+    只抹时刻，不抹内容 —— 「时间戳变了」与「内容变了」是两回事，
+    前者不该让逐字比对失败，后者必须失败。
+    """
+    return _DETAIL_TIMESTAMP.sub("<timestamp>", detail)
+
+
+def canonical_report(report: dict[str, Any]) -> dict[str, Any]:
+    """报告的**规范形态**：剥掉每次运行都不同的字段。
+
+    规范形态是第三方复核的基准：同一个 commit 上跑两次，输出必须**逐字相同**。
+    这是「治理评测可被外部复核」的前提 —— 没有可比对的形态，复核就无从谈起。
+    """
+    results = []
+    for row in report.get("results", []):
+        results.append(
+            {
+                "name": row.get("name"),
+                "category": row.get("category"),
+                "passed": row.get("passed"),
+                "detail": canonicalize_detail(str(row.get("detail", ""))),
+            }
+        )
+    return {
+        "report_type": report.get("report_type"),
+        "aggregate": report.get("aggregate"),
+        "results": results,
+    }
+
+
+def canonical_json(report: dict[str, Any]) -> str:
+    """规范形态的 JSON 序列化（稳定键序、UTF-8 原样、尾随换行）。"""
+    return json.dumps(canonical_report(report), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 def _append(
@@ -960,7 +1018,39 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    """命令行参数。
+
+    第三方复核需要**不依赖仓库内部约定**就能跑，所以给三个显式开关：
+    输出目录、规范形态落盘路径、与参考产物逐字比对。
+    """
+    parser = argparse.ArgumentParser(
+        prog="run_self_contained_evaluation",
+        description="Thinkback 记忆系统自包含治理评测（只依赖 Python 标准库）。",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=REPORT_DIR,
+        help=f"人读报告的输出目录（默认 {REPORT_DIR}）",
+    )
+    parser.add_argument(
+        "--canonical-out",
+        type=Path,
+        default=None,
+        help="把规范形态写到指定文件（逐字可比的形态，第三方复核用）",
+    )
+    parser.add_argument(
+        "--compare-canonical",
+        type=Path,
+        default=None,
+        help="与指定的参考产物逐字比对；不一致则退出码非 0",
+    )
+    return parser.parse_args(argv[1:])
+
+
 def main(_argv: list[str]) -> int:
+    args = _parse_args(_argv)
     run_id = f"eval-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
     results = run_all_cases()
     agg = aggregate(results)
@@ -981,15 +1071,59 @@ def main(_argv: list[str]) -> int:
         ],
     }
 
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    json_path = REPORT_DIR / f"{run_id}.json"
-    md_path = REPORT_DIR / f"{run_id}.md"
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = args.output_dir / f"{run_id}.json"
+    md_path = args.output_dir / f"{run_id}.md"
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.write_text(render_markdown(report), encoding="utf-8")
+    canonical_text = canonical_json(report)
+    if args.canonical_out is not None:
+        args.canonical_out.parent.mkdir(parents=True, exist_ok=True)
+        args.canonical_out.write_text(canonical_text, encoding="utf-8")
     print(f"通过率: {agg['total_pass_rate']:.1%} ({agg['total_passed']}/{agg['total_count']})")
     print(f"报告: {json_path}")
     print(f"       {md_path}")
+
+    if args.compare_canonical is not None:
+        return _compare_canonical(canonical_text, args.compare_canonical)
     return 0 if agg["total_pass_rate"] == 1.0 else 1
+
+
+def _compare_canonical(canonical_text: str, reference_path: Path) -> int:
+    """与参考产物逐字比对。
+
+    不一致时**不打印整份差异**（可能几百行），只说清楚差在哪 ——
+    第三方拿到的是「你的结果和参考不一致」，然后自己去 diff。
+    """
+    if not reference_path.exists():
+        print(f"参考产物不存在: {reference_path}", file=sys.stderr)
+        return 2
+    expected = reference_path.read_text(encoding="utf-8")
+    if expected == canonical_text:
+        print(f"与参考产物逐字一致: {reference_path}")
+        return 0
+    print(f"与参考产物不一致: {reference_path}", file=sys.stderr)
+    expected_obj = json.loads(expected)
+    actual_obj = json.loads(canonical_text)
+    for exp_row, act_row in zip(
+        expected_obj.get("results", []), actual_obj.get("results", []), strict=False
+    ):
+        if exp_row != act_row:
+            print(f"  用例 {exp_row.get('name')}：", file=sys.stderr)
+            print(f"    参考: {exp_row}", file=sys.stderr)
+            print(f"    实际: {act_row}", file=sys.stderr)
+    if len(expected_obj.get("results", [])) != len(actual_obj.get("results", [])):
+        print(
+            f"  用例条数不同: 参考 {len(expected_obj.get('results', []))} "
+            f"vs 实际 {len(actual_obj.get('results', []))}",
+            file=sys.stderr,
+        )
+    if expected_obj.get("aggregate") != actual_obj.get("aggregate"):
+        print(
+            f"  聚合不同: 参考 {expected_obj.get('aggregate')} vs 实际 {actual_obj.get('aggregate')}",
+            file=sys.stderr,
+        )
+    return 1
 
 
 if __name__ == "__main__":

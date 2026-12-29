@@ -163,6 +163,17 @@ eval:
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
 
+# 治理评测的**外部可复核性**：跑一遍，与入库的参考产物逐字比对。
+# 与 eval 的区别：eval 看的是「通过率有没有跌」，这条看的是「结果与参考
+# 是否逐字一致」—— 前者抓退化，后者抓漂移。ADR-0035。
+#
+# 故意用 python3 而不是 uv run：这条门禁要证明第三方**零第三方依赖**就能
+# 复核，所以不能用项目虚拟环境（那会把依赖装上，掩盖真实成本）。
+governance-repro:
+	python3 tests/script/run_self_contained_evaluation.py \
+		--output-dir docs/memory/report \
+		--compare-canonical tests/eval/reference_self_contained_canonical.json
+
 # 生产就绪评测（PRD harness，确定性 fakes、秒级）。用例必须 100% 通过。
 # 条数不写在这里：会漂，写进注释就得再写一条测试去盯它。实际条数看脚本注册表。
 #

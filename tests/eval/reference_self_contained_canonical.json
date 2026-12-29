@@ -1,0 +1,187 @@
+{
+  "aggregate": {
+    "by_category": {
+      "主路径": {
+        "count": 2,
+        "pass_rate": 1.0,
+        "passed": 2
+      },
+      "冲突解决": {
+        "count": 3,
+        "pass_rate": 1.0,
+        "passed": 3
+      },
+      "删除": {
+        "count": 2,
+        "pass_rate": 1.0,
+        "passed": 2
+      },
+      "召回质量": {
+        "count": 3,
+        "pass_rate": 1.0,
+        "passed": 3
+      },
+      "安全": {
+        "count": 1,
+        "pass_rate": 1.0,
+        "passed": 1
+      },
+      "幂等性": {
+        "count": 2,
+        "pass_rate": 1.0,
+        "passed": 2
+      },
+      "并发安全": {
+        "count": 2,
+        "pass_rate": 1.0,
+        "passed": 2
+      },
+      "管理面": {
+        "count": 2,
+        "pass_rate": 1.0,
+        "passed": 2
+      },
+      "跨 session": {
+        "count": 1,
+        "pass_rate": 1.0,
+        "passed": 1
+      },
+      "降级": {
+        "count": 1,
+        "pass_rate": 1.0,
+        "passed": 1
+      },
+      "隔离": {
+        "count": 1,
+        "pass_rate": 1.0,
+        "passed": 1
+      }
+    },
+    "total_count": 20,
+    "total_pass_rate": 1.0,
+    "total_passed": 20
+  },
+  "report_type": "thinking_memory_self_contained_evaluation",
+  "results": [
+    {
+      "category": "主路径",
+      "detail": "l3_texts=['User prefers to be called 小鹏']",
+      "name": "case_basic_recall_finds_user_fact",
+      "passed": true
+    },
+    {
+      "category": "主路径",
+      "detail": "l3_texts=['User has a cat named 麻薯']",
+      "name": "case_basic_recall_finds_pet_name",
+      "passed": true
+    },
+    {
+      "category": "跨 session",
+      "detail": "l3_texts=['User lives in 上海']",
+      "name": "case_recall_works_across_sessions",
+      "passed": true
+    },
+    {
+      "category": "冲突解决",
+      "detail": "has_new=True old_still_active=False texts=['User prefers to be called 小鹏']",
+      "name": "case_conflict_resolution_supersedes_old_fact",
+      "passed": true
+    },
+    {
+      "category": "冲突解决",
+      "detail": "has_new=True backend_updated=True texts=['User has a cat named 麻薯']",
+      "name": "case_conflict_resolution_update_memory_works",
+      "passed": true
+    },
+    {
+      "category": "冲突解决",
+      "detail": "orig=<timestamp> updated=<timestamp>",
+      "name": "case_update_memory_refreshes_valid_at",
+      "passed": true
+    },
+    {
+      "category": "删除",
+      "detail": "l3_texts=[]",
+      "name": "case_delete_memory_removes_from_recall",
+      "passed": true
+    },
+    {
+      "category": "删除",
+      "detail": "nick_texts=[] pet_texts=[]",
+      "name": "case_delete_all_user_removes_all_recall",
+      "passed": true
+    },
+    {
+      "category": "隔离",
+      "detail": "a_texts=['User has a cat named 麻薯'] b_texts=['User has a cat named 豆包']",
+      "name": "case_cross_user_isolation",
+      "passed": true
+    },
+    {
+      "category": "幂等性",
+      "detail": "status=already_done",
+      "name": "case_idempotent_append_same_round",
+      "passed": true
+    },
+    {
+      "category": "幂等性",
+      "detail": "r1=completed r2=already_done",
+      "name": "case_idempotent_delete_same_operation",
+      "passed": true
+    },
+    {
+      "category": "并发安全",
+      "detail": "all_outside=True superseded=True delete_calls=[False]",
+      "name": "case_h3_supersede_lock_outside",
+      "passed": true
+    },
+    {
+      "category": "并发安全",
+      "detail": "errors=[]",
+      "name": "case_concurrent_appends_no_deadlock",
+      "passed": true
+    },
+    {
+      "category": "降级",
+      "detail": "status=ok degraded=True reasons=['l3_backend_unreachable']",
+      "name": "case_recall_degrades_when_backend_fails",
+      "passed": true
+    },
+    {
+      "category": "安全",
+      "detail": "l3_texts=[] active_count=0",
+      "name": "case_restricted_content_does_not_enter_l3",
+      "passed": true
+    },
+    {
+      "category": "召回质量",
+      "detail": "l3_count=1 relevant=1 texts=['User has a cat named 小猫']",
+      "name": "case_recall_precision_at_10",
+      "passed": true
+    },
+    {
+      "category": "召回质量",
+      "detail": "l3_count=5 relevant=5 top5=['用户喜欢音乐类型 jazz 0', '用户喜欢音乐类型 jazz 1', '用户喜欢音乐类型 jazz 2', '用户喜欢音乐类型 jazz 3', '用户喜欢音乐类型 jazz 4']",
+      "name": "case_recall_recall_at_5_for_broad_query",
+      "passed": true
+    },
+    {
+      "category": "召回质量",
+      "detail": "l3_count=1 (budget=100 l3_limit=10)",
+      "name": "case_recall_token_budget_clip",
+      "passed": true
+    },
+    {
+      "category": "管理面",
+      "detail": "deleted_in_list=False nick_in_list=True count=1",
+      "name": "case_list_memory_items_excludes_deleted_by_default",
+      "passed": true
+    },
+    {
+      "category": "管理面",
+      "detail": "conflict_raised=True",
+      "name": "case_update_memory_conflicts_on_operation_id_scope_mismatch",
+      "passed": true
+    }
+  ]
+}
