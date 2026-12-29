@@ -1,7 +1,7 @@
 # 受信身份默认策略：按部署形态分档，不做单一全局默认
 
-**Status:** accepted
-**验收测试:** `tests/unit/test_trusted_user_binding.py`; `tests/unit/test_env_centralization_contract.py`; `tests/unit/test_doc_drift_contract.py`
+**Status:** partially implemented
+**验收测试:** `tests/unit/test_trusted_user_binding.py`; `tests/unit/test_env_centralization_contract.py`; `tests/unit/test_doc_drift_contract.py`; `tests/unit/test_admission_default_policy.py`（ADR-0033 落地后的强制手段）
 
 ## 背景
 
@@ -65,6 +65,10 @@ ADR-0030 §6 定的是「默认不绑定，保留内网 D10 的兼容行为」�
   仍然是「不读文档就不知道」。真正的强制手段（启动时校验部署形态、
   拒绝无网关注入的插件形态部署）需要部署形态的显式声明，
   那是另一条 ADR 的事，不在本条。
+  → **2026-12-28 更新**：ADR-0033 已落地强制手段的一部分 —— 「准入层开着
+  ⇒ 必须配可信身份源」变成配置校验（不配则启动失败）。那一条覆盖的是
+  **准入层**这条路；「开了准入但没配 `TRUSTED_USER_HEADER`」这一档
+  仍未强制（归属者绑定与准入判定是两件事，见 ADR-0030 §背景）。
 - **「插件形态」没有机器可读的判据。** 现在的判据是文字描述。
   未来若引入 `DEPLOYMENT_SHAPE=internal|plugin` 之类的显式声明，
   才可能做启动期强校验。

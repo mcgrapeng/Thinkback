@@ -1144,3 +1144,108 @@ def test_list_expired_memories_respects_the_limit(repository) -> None:  # type: 
     listed = repository.list_expired_memories(before=before, limit=2)
 
     assert len(listed) == 2
+
+
+# ── list_memories_for_backfill（ADR-0033 §3）───────────────────────────
+
+
+def _add_memory(
+    repository,  # type: ignore[no-untyped-def]
+    *,
+    memory_id: str,
+    user_id: str = "user-1",
+    memory_scope_id: str = "thinkback",
+    metadata: dict[str, object] | None = None,
+) -> None:
+    repository.add_memory_index(
+        backend_memory_id=f"b-{memory_id}",
+        user_id=user_id,
+        memory_scope_id=memory_scope_id,
+        source_refs=[{"session_id": "session-1", "round_id": "r-1"}],
+        memory_text=f"记忆 {memory_id}",
+        metadata=metadata,
+    )
+
+
+def test_list_memories_for_backfill_lists_only_the_untagged_ones(repository) -> None:  # type: ignore[no-untyped-def]
+    """只列**没有**受众标签的行。
+
+    已带标签的是调用方的真实意图 —— 回填成 private 会把 public 降级，
+    那是权限收紧，不是迁移。
+    """
+    _add_memory(repository, memory_id="m-plain")
+    _add_memory(repository, memory_id="m-tagged", metadata={"acl_audience": "public"})
+
+    listed = repository.list_memories_for_backfill()
+
+    assert [entry.backend_memory_id for entry in listed] == ["b-m-plain"]
+
+
+def test_list_memories_for_backfill_treats_an_empty_audience_as_untagged(repository) -> None:  # type: ignore[no-untyped-def]
+    """标签值为空串 = 没打标 —— 与「键不存在」同档。
+
+    空串是「谁都看不到」（fail-closed 的空受众），存量数据里可能是上一轮
+    迁移留下的。漏掉它就等于漏回填一批永远不可见的记忆。
+    """
+    _add_memory(repository, memory_id="m-empty", metadata={"acl_audience": ""})
+
+    listed = repository.list_memories_for_backfill()
+
+    assert [entry.backend_memory_id for entry in listed] == ["b-m-empty"]
+
+
+def test_list_memories_for_backfill_covers_deleted_rows_too(repository) -> None:  # type: ignore[no-untyped-def]
+    """范围与迁移 ``20261228_0033`` 一致：**不限状态**。
+
+    迁移给的是全部存量数据（含 DELETED / SUPERSEDED）。这里如果只列
+    ACTIVE，就会出现「迁移已经补过了、脚本还说有 N 条待补」这种对不上的
+    状态 —— 运维没法判断到底补没补完。
+
+    已删除的行不在召回路径上，补标签对可见性没收益；但它们的原文仍占着
+    引擎侧，且标签补齐后元数据是自洽的。
+    """
+    memory = repository.add_memory_index(
+        backend_memory_id="b-m-deleted",
+        user_id="user-1",
+        memory_scope_id="thinkback",
+        source_refs=[{"session_id": "session-1", "round_id": "r-1"}],
+        memory_text="已删除的记忆",
+    )
+    repository.mark_memory_deleted(memory.memory_id)
+
+    listed = repository.list_memories_for_backfill()
+
+    assert [entry.backend_memory_id for entry in listed] == ["b-m-deleted"]
+
+
+def test_list_memories_for_backfill_respects_the_scope_filter(repository) -> None:  # type: ignore[no-untyped-def]
+    """命名空间过滤要真的过滤 —— 回填脚本按批跑，不能跨命名空间。"""
+    _add_memory(repository, memory_id="m-a", memory_scope_id="thinkback")
+    _add_memory(repository, memory_id="m-b", memory_scope_id="acme")
+
+    listed = repository.list_memories_for_backfill(memory_scope_id="acme")
+
+    assert [entry.backend_memory_id for entry in listed] == ["b-m-b"]
+
+
+def test_list_memories_for_backfill_treats_an_empty_tenant_as_a_tenant(repository) -> None:  # type: ignore[no-untyped-def]
+    """``user_id=""`` 是「传了一个空租户」，不是「没传」。
+
+    按真值判会把租户过滤整个丢掉，返回**全部租户**的记忆 —— 少一道隔离。
+    """
+    _add_memory(repository, memory_id="m-a", user_id="tenant-a")
+    _add_memory(repository, memory_id="m-b", user_id="tenant-b")
+
+    listed = repository.list_memories_for_backfill(user_id="")
+
+    assert listed == [], "空 user_id 不能被当成「不过滤」"
+
+
+def test_list_memories_for_backfill_respects_the_limit(repository) -> None:  # type: ignore[no-untyped-def]
+    """limit 是硬约束 —— 回填按批跑，批大小决定单次事务的大小。"""
+    for index in range(5):
+        _add_memory(repository, memory_id=f"m-{index}")
+
+    listed = repository.list_memories_for_backfill(limit=2)
+
+    assert len(listed) == 2

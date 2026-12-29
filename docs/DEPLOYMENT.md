@@ -225,6 +225,38 @@ match the `user_id` in the body — a missing or mismatched header is rejected w
 `403`, never silently rewritten. Health probes and the network-protected admin plane
 are exempt. See [docs/API.md](API.md) for the requester and group headers.
 
+### Enabling the admission layer requires a trusted identity source
+
+`MEMORY_ADMISSION_ENABLED=true` without `TRUSTED_REQUESTER_HEADER` +
+`TRUSTED_GROUPS_HEADER` **fails at startup** (ADR-0033).
+
+The reason is not strictness for its own sake. The admission layer decides *what the
+requester may see*, and without a trusted source the `requester` comes from the
+request body — the caller declares it. Any caller can then claim another
+requester's id and read that person's private memories. That configuration is worse
+than leaving admission off, because it manufactures false confidence: an operator
+sees "admission enabled" and assumes isolation is in force.
+
+Failing at startup (rather than degrading at runtime) is deliberate: a degraded
+service looks healthy, and nobody reads the warning.
+
+```bash
+MEMORY_ADMISSION_ENABLED=true
+TRUSTED_REQUESTER_HEADER=X-Requester-Id
+TRUSTED_GROUPS_HEADER=X-Group-Ids
+```
+
+Two consequences to plan for before flipping the switch:
+
+- **Existing data becomes invisible.** The admission layer is fail-closed: a memory
+  with no audience token is blocked. Memories written before ADR-0022 carry no
+  token, so backfill first — migration `20261228_0033` covers the three local
+  tables. The engine side (vector store) still needs a metadata-write capability
+  the `MemoryEngine` port does not have yet (ADR-0033 §3.1); until it lands,
+  confirm the engine-side data already carries audience tokens.
+- **Existing deployments are unaffected.** The default stays `false`, and a
+  disabled admission layer requires no trusted headers.
+
 ## Configuration
 
 See [README](../README.md#configuration). Key environment variables:

@@ -484,6 +484,37 @@ class InMemoryMemoryRepository(L1CacheMixin):
         expired.sort(key=lambda memory: _as_utc(memory.expires_at or before))
         return expired[:limit]
 
+    def list_memories_for_backfill(
+        self,
+        *,
+        memory_scope_id: str | None = None,
+        user_id: str | None = None,
+        limit: int = 500,
+    ) -> list[MemoryIndexEntry]:
+        """列出待补可见性标签的 ACTIVE 记忆索引行（ADR-0033 §3）。
+
+        与 SQL 版同口径：「待补」= 没有 ``acl_audience`` 或它的值为空串；
+        只列 ACTIVE；判「有没有传」用 ``is not None``（空串是「传了一个
+        空租户」，不是「没传」）。
+        """
+        pending = [
+            memory
+            for memory in self.memories.values()
+            if not str((memory.metadata or {}).get("acl_audience") or "")
+            and (memory_scope_id is None or memory.memory_scope_id == memory_scope_id)
+            and (user_id is None or memory.user_id == user_id)
+        ]
+        # 排序键用 ``recorded_at``（实体上有的字段），空值排最后 —— 与 SQL 版
+        # 的 ``created_at`` 顺序口径一致（都是「写入顺序」）。
+        pending.sort(
+            key=lambda memory: (
+                memory.recorded_at is None,
+                memory.recorded_at or datetime.min.replace(tzinfo=UTC),
+                memory.memory_id,
+            )
+        )
+        return pending[:limit]
+
     def delete_memory_rows(self, memory_ids: list[str]) -> int:
         """物理删除 L3 业务索引行（erase 语义）。"""
         deleted = 0

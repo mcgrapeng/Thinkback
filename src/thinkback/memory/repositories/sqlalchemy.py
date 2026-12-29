@@ -1194,6 +1194,80 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                 and not memory_is_quarantined(entry)
             ]
 
+    def list_memories_for_backfill(
+        self,
+        *,
+        memory_scope_id: str | None = None,
+        user_id: str | None = None,
+        limit: int = 500,
+    ) -> list[MemoryIndexEntry]:
+        """列出待补可见性标签的记忆索引行（ADR-0033 §3）。
+
+        「待补」= **没有** ``acl_audience`` 的行。已经带标签的不列 ——
+        那是调用方的真实意图，回填成 private 会把 public 降级。
+
+        **范围与迁移一致**：不限 ``memory_status``。迁移
+        ``20261228_0033`` 给的是**全部存量数据**（含 DELETED /
+        SUPERSEDED），这里的口径必须与它一致 —— 否则「迁移补过了、
+        脚本说还有待补」这种对不上的状态会出现。
+
+        已删除的行不在召回路径上（``recall`` 只返回 ACTIVE 索引行），
+        补标签对它们的可见性没有收益；但那不是不补的理由 ——
+        它们的原文仍占着引擎侧，且标签补齐后元数据是自洽的。
+
+        判「有没有传」用 ``is not None``：``user_id=""`` 是「传了一个空
+        租户」，不是「没传」—— 按真值判会让过滤整个丢掉（与
+        ``_list_expired_memories`` 同一坑）。
+        """
+        return self._run(
+            self._list_memories_for_backfill(
+                memory_scope_id=memory_scope_id,
+                user_id=user_id,
+                limit=limit,
+            )
+        )
+
+    async def _list_memories_for_backfill(
+        self,
+        *,
+        memory_scope_id: str | None,
+        user_id: str | None,
+        limit: int,
+    ) -> list[MemoryIndexEntry]:
+        # 「没有标签」= ``metadata`` 里没有 ``acl_audience`` 键，或它的值是
+        # 空串。两种都算「没打标」。
+        #
+        # **为什么用 ``.as_string()`` 而不是 ``metadata[...]``**：``metadata``
+        # 是 ``JSON`` 列（不是 JSONB），SQLAlchemy 的裸下标访问渲染成
+        # ``metadata -> 'acl_audience'``，返回的是 **json**（带引号的 JSON
+        # 值）。拿它跟 ``''`` 比较会报 ``invalid input syntax for type json``
+        # （真 PG 实测）；而 ``CAST(... AS VARCHAR)`` 会渲染成 ``"\\"\\""``
+        # （带引号的 JSON 文本），于是「值为空串」这一档判不出来（实测漏行）。
+        #
+        # ``.as_string()`` 渲染成 ``metadata ->> 'acl_audience'``（PG）与
+        # ``JSON_EXTRACT(metadata, 'acl_audience')``（SQLite）：都返回**未加
+        # 引号的文本**，空串判得出来，且两个方言都能编译（契约测试跑 SQLite）。
+        audience = MemoryRecord.memory_metadata["acl_audience"].as_string()
+        statement = (
+            select(MemoryRecord)
+            .where(
+                or_(
+                    MemoryRecord.memory_metadata.is_(None),
+                    audience.is_(None),
+                    func.coalesce(audience, "") == "",
+                ),
+            )
+            .order_by(MemoryRecord.created_at, MemoryRecord.memory_id)
+            .limit(limit)
+        )
+        if memory_scope_id is not None:
+            statement = statement.where(MemoryRecord.memory_scope_id == memory_scope_id)
+        if user_id is not None:
+            statement = statement.where(MemoryRecord.user_id == user_id)
+        async with self.session_factory() as session:
+            result = await session.execute(statement)
+            return [self._memory_from_record(record) for record in result.scalars().all()]
+
     async def _delete_memory_rows(self, memory_ids: list[str]) -> int:
         if not memory_ids:
             return 0

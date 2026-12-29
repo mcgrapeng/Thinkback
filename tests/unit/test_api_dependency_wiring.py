@@ -91,7 +91,12 @@ class _RecordingMemoryService:
 
 
 def _build_service_with_admission(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> object:
-    """按 ``memory_admission_enabled`` 跑一次真实装配，返回构造参数。"""
+    """按 ``memory_admission_enabled`` 跑一次真实装配，返回构造参数。
+
+    准入开着时必须同时给可信身份源（ADR-0033 §1）—— 没有它请求者身份
+    由调用方自报，准入层形同虚设。配置校验会拒绝那个组合，所以这里
+    必须给全。
+    """
     monkeypatch.setattr(dependencies, "_memory_service", None, raising=False)
     monkeypatch.setattr(dependencies, "SqlAlchemyMemoryRepository", lambda **_: object())
     monkeypatch.setattr(dependencies, "get_memory_backend", lambda _s: object())
@@ -103,7 +108,11 @@ def _build_service_with_admission(monkeypatch: pytest.MonkeyPatch, enabled: bool
     monkeypatch.setattr(
         dependencies,
         "settings",
-        _settings(memory_admission_enabled=enabled),
+        _settings(
+            memory_admission_enabled=enabled,
+            trusted_requester_header="X-Requester-Id",
+            trusted_groups_header="X-Group-Ids",
+        ),
     )
     return dependencies.get_memory_service()
 

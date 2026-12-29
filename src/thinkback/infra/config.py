@@ -310,6 +310,53 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_admission_needs_a_trusted_identity_source(self) -> Settings:
+        """准入层开着就必须有可信身份源（ADR-0033）。
+
+        **为什么这条约束存在**：准入判定用的是 ``requester``。没有可信
+        requester 源时，``requester`` 只能来自请求体 —— 也就是**调用方
+        自报**。实测（``DefaultAdmissionLayer`` 直接调用）：
+
+            layer.admit(
+                requester=Requester(requester_id="victim"),
+                candidates=[("m2", {"acl_audience": "user:victim"})],
+            )
+            # → admitted_ids = {'m2'}    读到了别人的 private 记忆
+
+        这个状态**比准入关着更糟**：它制造虚假的安全感（运维看到「准入已
+        开启」会以为隔离生效），而真实边界仍是网络边界 + 网关注入的可信头。
+        准入层是**授权判定**，不是**认证** —— 混淆这两者会让「开了准入就
+        安全了」成为错觉。
+
+        所以：开准入 ⇒ 必须配可信 requester 与 groups 头。**启动期失败**，
+        不是运行期降级 —— 降级意味着服务起来了但隔离没生效，而没人会去看
+        那条 warning（ADR-0033 §1）。
+
+        **存量部署不受影响**：``memory_admission_enabled`` 默认 ``false``，
+        关着时不要求任何可信头，既有部署升级后行为不变。
+        """
+        if not self.memory_admission_enabled:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("TRUSTED_REQUESTER_HEADER", self.trusted_requester_header),
+                ("TRUSTED_GROUPS_HEADER", self.trusted_groups_header),
+            )
+            if not value.strip()
+        ]
+        if missing:
+            raise ValueError(
+                "MEMORY_ADMISSION_ENABLED=true requires a trusted identity source: "
+                f"missing {', '.join(missing)}. "
+                "Without it the requester identity comes from the request body — "
+                "any caller can claim another requester's identity and read their "
+                "private memories (ADR-0033). Either configure the trusted headers "
+                "or set MEMORY_ADMISSION_ENABLED=false."
+            )
+        return self
+
     @field_validator("memory_l3_executor_workers")
     @classmethod
     def validate_memory_l3_executor_workers(cls, value: int) -> int:

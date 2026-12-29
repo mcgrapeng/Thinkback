@@ -601,6 +601,8 @@ Mem0 是默认的 L3 引擎适配器，不是完整服务。Thinkback 补上 L1 
 
 判据不是「部署在不在内网」，而是「能不能连上服务的调用方是否都在你控制之下」。见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deployment-shapes-internal-vs-plugin) 与 [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md)。
 
+**开 `MEMORY_ADMISSION_ENABLED` 时是硬要求**：准入层开着就必须配 `TRUSTED_REQUESTER_HEADER` + `TRUSTED_GROUPS_HEADER`，否则**启动失败**（不是运行期降级）。没有可信身份源时 `requester` 只能由调用方自报 —— 任何调用方都能自报成别人的 requester_id 读到别人的 private 记忆。那个状态比关着准入更糟：它制造虚假的安全感。见 [ADR-0033](docs/adr/0033-admission-default-policy.md)。
+
 </details>
 
 <details>

@@ -667,6 +667,8 @@ The trust boundary is the network boundary. The service assumes callers sit on a
 
 The test is not "am I on an internal network" but "can a caller I do not control reach the service". See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deployment-shapes-internal-vs-plugin) and [ADR-0031](docs/adr/0031-trusted-identity-default-policy.md).
 
+**Enabling `MEMORY_ADMISSION_ENABLED` is a hard requirement**: an enabled admission layer requires `TRUSTED_REQUESTER_HEADER` + `TRUSTED_GROUPS_HEADER`, or the service **fails to start** (not a runtime degradation). Without a trusted identity source the `requester` can only come from the request body — any caller can claim another requester's id and read their private memories. That state is worse than leaving admission off: it manufactures false confidence. See [ADR-0033](docs/adr/0033-admission-default-policy.md).
+
 </details>
 
 <details>

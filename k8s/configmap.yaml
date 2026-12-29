@@ -98,6 +98,15 @@ data:
   # 网关必须剥离客户端同名头再注入；组用逗号分隔，空组显式写空字符串。
   TRUSTED_REQUESTER_HEADER: ""
   TRUSTED_GROUPS_HEADER: ""
+  # 召回准入层（ADR-0022 / ADR-0023）：默认关闭。
+  # ⚠️ 打开它**必须**同时填上面的 TRUSTED_REQUESTER_HEADER 与
+  # TRUSTED_GROUPS_HEADER，否则**启动失败**（ADR-0033）。没有可信身份源时
+  # requester 只能由调用方自报 —— 任何调用方都能自报成别人的 requester_id
+  # 读到别人的 private 记忆。那比关着更糟：它制造虚假的安全感。
+  # 打开前先补存量记忆的受众标签（迁移 20261228_0033 覆盖三张本地表；
+  # 引擎侧待端口加 metadata 写能力，见 ADR-0033 §3.1），否则存量记忆
+  # 全部不可见（fail-closed），看起来像「记忆全丢了」。
+  MEMORY_ADMISSION_ENABLED: "false"
   # 本部署服务的 namespace 白名单（逗号分隔），空 = 不限制。
   # 一个部署服务一个租户时填上它：名单外的 namespace 一律 403 / PERMISSION_DENIED，
   # MCP 侧直接拒绝启动（docs/API.md 信任模型）。
