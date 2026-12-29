@@ -47,6 +47,18 @@ describe("触达尺寸 ≥44px（D12）", () => {
     expect(BUTTON).toMatch(/min-h-11|min-h-\[44px\]/);
   });
 
+  it("筛选「清空」按钮有 ≥44px 的命中区（旧实现是纯文字按钮，实测约 16px）", () => {
+    // 纯文字按钮没有 min-h-11 / size-11 / .touch-target 任一标记 —— 而
+    // touch-targets.test.ts 原来只扫带 .touch-target 或 Button 组件的元素，
+    // 所以这类按钮完全逃过检查。断言的是「清空」这个具体控件。
+    const memories = src("src/pages/memories.tsx");
+    const clearButton = memories.match(
+      /onClick=\{clearFilters\}[\s\S]{0,400}?className="([^"]+)"/,
+    )?.[1] ?? "";
+    expect(clearButton, "找不到「清空」按钮的 className").not.toBe("");
+    expect(clearButton, "「清空」按钮命中区不足 44px").toMatch(/min-h-11|min-h-\[44px\]|size-11/);
+  });
+
   it("ⓘ 提示触发器有 ≥44px 的热区（size-11 + touch-target，不侵占邻居）", () => {
     // 旧实现：inline-flex size-3.5（14×14px）。
     // 注意 box-sizing: border-box —— size-3.5 + p-4 会被夹到 32px，padding 吃掉固定尺寸，

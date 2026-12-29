@@ -18,6 +18,7 @@ import {
 import { useMemories, type MemoryFilters } from "@/api/queries";
 import type { AdminMemoryItem } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
+import { MEMORY_STATUS_ORDER } from "@/components/distribution-bars";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -45,12 +46,18 @@ import { useDocumentTitle } from "@/lib/document-title";
 
 type StatusValue = "ALL" | "ACTIVE" | "SUPERSEDED" | "DELETED" | "SUPPRESSED";
 
+// 筛选 chip 的圆点色从 MEMORY_STATUS_ORDER 派生，不再另写一份。
+// 旧实现硬编码 success/neutral/warning/error，与总览分布条的 cat-1..4 完全不同 ——
+// 同一维度（记忆状态）在两处颜色不同，读者无法从颜色反推含义；而且「已抑制」被
+// 染成错误红 —— 已抑制不是错误，那会把一个正常的抑制动作读成故障。
+// DESIGN.md §2「分类色六档（与状态色物理隔离）」：记忆状态属分类维度，用 cat-*。
 const STATUS_CHIPS: Array<{ value: StatusValue; label: string; dot: string }> = [
   { value: "ALL", label: "全部", dot: "bg-foreground-soft" },
-  { value: "ACTIVE", label: "有效", dot: "bg-success" },
-  { value: "SUPERSEDED", label: "已取代", dot: "bg-neutral" },
-  { value: "DELETED", label: "已删除", dot: "bg-warning" },
-  { value: "SUPPRESSED", label: "已抑制", dot: "bg-error" },
+  ...MEMORY_STATUS_ORDER.map((s) => ({
+    value: s.key as StatusValue,
+    label: s.label,
+    dot: s.bar,
+  })),
 ];
 
 const PAGE_SIZE = 50;
@@ -338,7 +345,7 @@ export function MemoriesPage() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent("open-command-palette"))}
-            className="hidden md:flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 h-11 text-xs text-foreground-muted hover:bg-background-muted transition-colors"
+            className="hidden md:flex items-center gap-1.5 rounded-xl border border-border-strong bg-background px-3 h-11 text-xs text-foreground-muted hover:bg-background-muted transition-colors"
           >
             <span>Quick switch</span>
             <kbd className="rounded-md bg-background-muted px-1.5 py-0.5 font-mono text-xs">⌘K</kbd>
@@ -403,7 +410,10 @@ export function MemoriesPage() {
             <button
               type="button"
               onClick={clearFilters}
-              className="text-xs text-foreground-muted underline-offset-2 hover:underline"
+              // 触达下限：旧实现是纯文字按钮（实测高约 16px），触屏基本点不中。
+              // 文字保留 text-xs 的视觉密度，命中区用 inline-flex + min-h-11 撑开 ——
+              // 与同页「清除」按钮同规格（memories.tsx 的筛选清除按钮）。
+              className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs text-foreground-muted underline-offset-2 hover:underline"
             >
               {t("清空")}
             </button>

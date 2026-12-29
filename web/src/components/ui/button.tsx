@@ -27,7 +27,18 @@ const buttonVariants = cva(
   // focus-visible:outline-none 必须带：index.css 的全局 :focus-visible 给了
   // outline:2px/offset:2px，不关掉的话两套焦点环会同时画（ring 在内、outline
   // 在外），看着像双层描边。
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-[translate,scale,transform,color,background-color,border-color,box-shadow,opacity] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  //
+  // 焦点环颜色用 currentColor（= 该变体自己的前景色），不用 --ring：
+  // 旧实现用 --ring，而亮色 --ring 与 --primary 同值（都是 #101828）⇒ 主按钮
+  // 上的焦点环对比度 **1.00:1** —— 完全不可见；暗色 --ring #7da2ea 对 destructive
+  // #ff8a80 只有 1.12:1，「确认执行」这个最危险的按钮同样看不见焦点。
+  // （WCAG 2.4.7 Focus Visible）
+  //
+  // 改用 currentColor 后，每个变体的焦点环都压在**自己的**底色上：
+  // 亮色 default 17.75:1 / destructive 4.83:1；暗色 default 19.08:1 /
+  // destructive 8.72:1；outline 与 ghost 走前景色对卡面，≥9.6:1。
+  // 全部 ≥3:1，且不需要为每个变体单独维护一个焦点环色。
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-[translate,scale,transform,color,background-color,border-color,box-shadow,opacity] duration-[var(--duration-fast)] ease-[var(--ease-out)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {

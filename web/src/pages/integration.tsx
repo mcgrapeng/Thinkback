@@ -148,7 +148,7 @@ function CopyButton({ text, label = "已复制" }: { text: string; label?: strin
         });
       }}
       // 旧实现只有 26px 高（px-2 py-1 + 10px 字号），远低于 44px 触达指引。
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground-emphasis hover:bg-background-muted transition-colors"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-strong bg-background px-3 font-mono text-xs text-foreground-emphasis hover:bg-background-muted transition-colors"
       aria-label={t("复制代码")}
     >
       {copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3 text-foreground-soft" />}
@@ -350,25 +350,31 @@ export function IntegrationPage() {
         </h2>
         <dl className="divide-y divide-border-muted border-y border-border-muted">
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">
               {t("异步写入（默认）")}
             </dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
-              <code className="whitespace-nowrap font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
+              <code className="break-words font-mono text-foreground-emphasis">POST /v2/memory/events</code>{" "}
               {t("返回")}{" "}
               <code className="font-mono text-foreground-emphasis">status="accepted"</code>
               {t("，L3 抽取在后台执行。轮询")}{" "}
-              <code className="whitespace-nowrap font-mono text-foreground-emphasis">
+              {/* break-words 而不是 break-all：路径是一个不可拆的 token
+                  （GET /v2/memory/tasks/{task_id}），break-all 会从中间劈开
+                  —— 实测 right=536，整页横向溢出 146px。break-words 在
+                  空格处断（"GET " 与路径），路径本身保持完整可读。
+                  表头与表格列仍用 whitespace-nowrap（表格有自己的滚动容器，
+                  那是 WCAG 1.4.10 允许的例外）。 */}
+              <code className="break-words font-mono text-foreground-emphasis">
                 {"GET /v2/memory/tasks/{task_id}"}
               </code>{" "}
               {t("取终态：completed / failed / dead_letter。")}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">
               {t("同步写入（memory_l3_write_mode=sync）")}
             </dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
               {t("返回")}{" "}
               <code className="font-mono text-foreground-emphasis">status="completed"</code>
               {t("，L3 已落盘，无需再轮询任务。其余状态（already_done / running / failed）按响应体")}
@@ -376,20 +382,20 @@ export function IntegrationPage() {
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">
               {t("Idempotency-Key（仅写操作）")}
             </dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
               {t(
                 "只对 /v2/memory/* 的写操作生效，缓存 24h：同 key 同 body 回放上次响应（带 X-Idempotent-Replay），同 key 不同 body → 409。/v2/memory/recall 是读路径，不进缓存，也不接受幂等键。",
               )}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">
               {t("擦除后不可重写")}
             </dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
               某轮被 <code className="font-mono text-foreground-emphasis">erase</code>{" "}
               物理擦除后，重放同一 <code className="font-mono">round_id</code> 会返回 409
               （TB-1005，round_id conflict）——调用方必须换一个新的{" "}
@@ -397,17 +403,17 @@ export function IntegrationPage() {
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">{t("限流（429）")}</dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">{t("限流（429）")}</dt>
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
               业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带{" "}
               <code className="font-mono">Retry-After</code> 头，调用方应退避重试。
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
-            <dt className="section-label sm:w-56 sm:shrink-0 sm:pt-0.5">
+            <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">
               {t("业务级幂等键 operation_id")}
             </dt>
-            <dd className="min-w-0 text-sm leading-relaxed text-foreground-muted">
+            <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
               删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带{" "}
               <code className="font-mono text-foreground-emphasis">operation_id</code>
               ，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。

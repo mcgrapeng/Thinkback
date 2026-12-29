@@ -25,6 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useReturnFocus } from "@/lib/use-return-focus";
+import { motionTokens } from "@/lib/motion-tokens";
 
 type PageItem = { to: string; label: string; icon: typeof Database };
 
@@ -201,11 +202,12 @@ export function CommandPalette() {
                 >
                   {i === activeIndex ? (
                     // 选中指示条：↑↓ 移动时在选项之间滑动（共享 layoutId）。
+                    // 过渡走 CSS 令牌，不用弹簧（DESIGN.md §6「不用弹簧物理」）。
                     <motion.span
                       layoutId="command-palette-active"
                       aria-hidden="true"
                       className="absolute left-1 top-[calc(50%-0.625rem)] h-5 w-[3px] rounded-full bg-primary"
-                      transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
+                      transition={{ duration: motionTokens().base, ease: motionTokens().easeOut }}
                     />
                   ) : null}
                   <item.icon aria-hidden="true" className="size-4 text-foreground-muted" />

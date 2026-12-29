@@ -399,7 +399,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           // 记忆页底部选中条读同一个变量，避免两处宽度各写一份而错位
           // （旧实现选中条写死 md:left-64=256px，侧栏却是 64/208px）。
           className={cn(
-            "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-200 md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto md:w-[var(--sidebar-w)]",
+            "hidden shrink-0 flex-col gap-5 border-r border-border bg-background-subtle py-5 transition-[width] duration-[var(--duration-base)] ease-[var(--ease-out)] md:flex md:sticky md:top-0 md:h-[100dvh] md:overflow-y-auto md:w-[var(--sidebar-w)]",
             // 展开态 px-3（不是 px-4）：168px 扣掉两侧 24px 后内容区 144px，
             // 导航项 116px、字标行 110.3px、底部三个 44px 按钮（140px）都装得下。
             collapsed ? "px-2" : "px-3",

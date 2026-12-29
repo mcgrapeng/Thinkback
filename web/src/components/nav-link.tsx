@@ -8,6 +8,7 @@ import type { LucideIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { AppLink } from "@/components/app-link";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { motionTokens } from "@/lib/motion-tokens";
 import { cn } from "@/lib/utils";
 
 export type NavTo =
@@ -58,26 +59,35 @@ export function NavLink({
       )}
     >
       {active ? (
-        // 共享 layoutId：切页时指示条从旧导航项滑到新导航项（弹簧），
-        // 而不是瞬间消失再出现。MotionConfig reducedMotion="user" 下不位移。
+        // 共享 layoutId：切页时指示条从旧导航项滑到新导航项，而不是瞬间消失再出现。
+        //
+        // 过渡走 CSS 令牌（--duration-base / --ease-out），**不用弹簧**：
+        // DESIGN.md §1/§6 明令「不用弹簧物理」，而旧的 spring（stiffness 520 /
+        // damping 38 / mass 0.7）是实现侧偷偷加的。改成令牌过渡后：时长与缓动
+        // 全站统一，reduced-motion 的全局兜底也能压到终态。
         <motion.span
           layoutId={`${scope}-nav-indicator`}
           aria-hidden="true"
           className="absolute left-0 top-[calc(50%-0.625rem)] h-5 w-[3px] rounded-r-full bg-primary"
-          transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
+          transition={{ duration: motionTokens().base, ease: motionTokens().easeOut }}
         />
       ) : null}
       {/* 图标跟着「当前页」轻弹一下（scale 1 → 1.18 → 1，微微左倾）：
           指示条在滑、图标也得有反应，否则只剩一条线在动。
           用 motion/react 而不是引动画图标库：后者每包自带一份 motion 副本
-          （实测单包 83KB，且不受根部 MotionConfig 管，reduced-motion 失效）。 */}
+          （实测单包 83KB，且不受根部 MotionConfig 管，reduced-motion 失效）。
+
+          时长用 --duration-base（200ms），与上面指示条的滑动同档：两者是
+          同一个「导航状态变了」的事件，时长必须一致。旧实现图标 360ms、
+          指示条 200ms —— 同一刻发生两个速度，看着像没对齐。
+          缓动同样走 --ease-out 令牌，不再写死 cubic-bezier 字面量。 */}
       <motion.span
         aria-hidden="true"
         className="flex shrink-0 items-center justify-center"
         animate={
           active ? { scale: [1, 1.18, 1], rotate: [0, -6, 0] } : { scale: 1, rotate: 0 }
         }
-        transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: motionTokens().base, ease: motionTokens().easeOut }}
       >
         <Icon aria-hidden="true" className="size-4 shrink-0" />
       </motion.span>

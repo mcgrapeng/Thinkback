@@ -250,28 +250,43 @@ test.describe("新增 P1 移动端 Sheet 背景不滚动", () => {
 
     const locked = await page.evaluate(() => ({
       htmlOverflow: getComputedStyle(document.documentElement).overflowY,
+      htmlPosition: getComputedStyle(document.documentElement).position,
       rootHidden: document.getElementById("root")?.getAttribute("aria-hidden"),
     }));
     // 旧实现：Radix 只锁 body，真正滚动的 html 仍是 visible ——
     // 实测 window.scrollBy 把 scrollY 从 200 推到 430。
     expect(locked.htmlOverflow, "html 没有锁定滚动").toBe("hidden");
     expect(locked.rootHidden, "背景没有 aria-hidden").toBe("true");
+    // 锁的实现是 position: fixed（2026-12-29）：overflow: hidden 只裁剪溢出
+    // 内容，**拦不住程序化滚动** —— 实测 html 与 body 都 overflow: hidden 时，
+    // window.scrollBy(0, 230) 仍把 scrollY 从 500 推到 730。
+    // position: fixed 把 html 移出滚动流，滚动位置归零、程序化滚动失效。
+    expect(locked.htmlPosition, "html 没有脱离滚动流（position 不是 fixed）").toBe("fixed");
 
     const after = await page.evaluate(() => {
       window.scrollBy(0, 230);
       return window.scrollY;
     });
-    expect(after, "抽屉打开时背景还能滚").toBe(before);
+    // 判据是「背景滚不动」，不是「scrollY 保持某个数」——
+    // 锁住时 html 是 fixed，scrollY 本来就是 0。
+    expect(after, "抽屉打开时背景还能滚").toBe(0);
 
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
 
     const restored = await page.evaluate(() => ({
       htmlOverflow: getComputedStyle(document.documentElement).overflowY,
+      htmlPosition: getComputedStyle(document.documentElement).position,
+      scrollY: window.scrollY,
       rootHidden: document.getElementById("root")?.getAttribute("aria-hidden"),
     }));
     expect(restored.htmlOverflow).toBe("visible");
     expect(restored.rootHidden).toBeNull();
+    // 关闭后 html 回到文档流，且**滚动位置回到打开抽屉前** ——
+    // position: fixed 的锁把滚动位置存进了 dataset，关闭时要还原，
+    // 否则用户每开一次抽屉背景就跳回顶部。
+    expect(restored.htmlPosition, "关闭后 html 没有回到文档流").toBe("static");
+    expect(restored.scrollY, "关闭抽屉后滚动位置没恢复").toBe(before);
   });
 });
 

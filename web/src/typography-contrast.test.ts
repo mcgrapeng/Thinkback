@@ -179,3 +179,53 @@ describe("正文对比度 ≥4.5:1（D10）", () => {
     }
   });
 });
+
+/**
+ * 按钮焦点环的对比度（2026-12-29）。
+ *
+ * 旧实现的焦点环用 `--ring`，而亮色 `--ring` 与 `--primary` 同值（都是 #101828）
+ * ⇒ 主按钮上的焦点环对比度 **1.00:1** —— 键盘用户 Tab 到「检索」「刷新」时
+ * 完全看不见焦点在哪。暗色 `--ring` #7da2ea 对 `--destructive` #ff8a80 只有
+ * 1.12:1，所以「确认执行」这个最危险的确认按钮同样看不见焦点。
+ * 两者都违反 WCAG 2.4.7 Focus Visible。
+ *
+ * 修法：焦点环改用 `currentColor`（= 变体自己的前景色），压在**自己的**底色上。
+ * 于是每个变体的焦点环对比度都可以由下面这组断言算出来 —— 而不是一个
+ * 「看起来够醒目」的手感判断。
+ *
+ * 为什么放在这个文件：`typography-contrast.test.ts` 已经在算 token 对比度，
+ * 新增一组「变体前景色 vs 变体底色」的断言成本最低，且这类数字必须有人钉着 ——
+ * 原来的 `--ring` 写法之所以能长期存在，正是因为**没有任何一条断言算过它**。
+ */
+describe("按钮焦点环对比度 ≥3:1（WCAG 2.4.7）", () => {
+  /** 每个按钮变体的「前景色 token / 底色 token」配对。 */
+  const VARIANTS: Array<{ name: string; fg: string; bg: string }> = [
+    { name: "default", fg: "--primary-foreground", bg: "--primary" },
+    { name: "destructive", fg: "--destructive-foreground", bg: "--destructive" },
+    { name: "secondary", fg: "--secondary-foreground", bg: "--secondary" },
+    { name: "outline", fg: "--foreground", bg: "--background" },
+    { name: "ghost", fg: "--foreground", bg: "--background" },
+    { name: "link", fg: "--primary", bg: "--background" },
+  ];
+
+  for (const scope of [":root", ".dark"] as const) {
+    for (const variant of VARIANTS) {
+      it(`${scope === ":root" ? "亮色" : "暗色"} ${variant.name} 变体的焦点环 ≥3:1`, () => {
+        const fg = tokenValue(variant.fg, scope);
+        const bg = tokenValue(variant.bg, scope);
+        expect(fg, `${variant.fg} 在 ${scope} 下没取到值`).not.toBe("");
+        expect(bg, `${variant.bg} 在 ${scope} 下没取到值`).not.toBe("");
+        expect(
+          contrast(fg, bg),
+          `${variant.name} 焦点环 ${fg} on ${bg}`,
+        ).toBeGreaterThanOrEqual(3);
+      });
+    }
+  }
+
+  it("焦点环不再用 --ring（旧值在亮色主按钮上是 1.00:1）", () => {
+    const button = readFileSync(path.resolve(process.cwd(), "src/components/ui/button.tsx"), "utf8");
+    expect(button).toContain("focus-visible:ring-current");
+    expect(button).not.toContain("focus-visible:ring-[var(--ring)]");
+  });
+});

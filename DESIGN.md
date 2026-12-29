@@ -581,6 +581,18 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
   `@media`，实测 hover 规则数归零）。
 - **常驻循环**：只有倒计时最后 3s（`animate-pulse-soft`）与 fetch 进度条
   （`fetch-bar`）。其余静止。
+  **唯一例外：总览 hero 的极光底**（WebGL MeshGradient，`aurora-backdrop.tsx`）。
+  它是 hero 的主视觉，去掉等于把 hero 降级成一张普通卡片。三条约束把它
+  圈在「有界」里：① 页面静止时它自己会停 —— ShaderMount 在标签页隐藏
+  或元素滚出视口时把 speed 归零（实测库内 `setCurrentSpeed(0)`）；
+  ② `prefers-reduced-motion` 下 speed=0，只画第 0 帧的静态渐变；
+  ③ 它是**唯一**一个 WebGL canvas，一屏只此一个，`aria-hidden`，
+  读屏与键盘完全不可见。
+  代价是它走自己的 rAF，**CSS 的 `animation-duration: 0` 冻不住它** ——
+  所以视觉回归必须开 `reducedMotion: "reduce"`（见
+  `web/playwright.config.ts`），否则总览页基线靠运气过。
+  品牌描边光带（BorderBeam）**不算例外**：三处全部改成悬停才亮
+  （`revealOn="hover"`），不再常驻绕圈。
 - **性能**：只动 `transform` / `opacity`。
 - **reduced-motion**：`animation-duration` / `animation-delay` /
   `animation-iteration-count` / `transition-*` 全部压到近零，**并显式关掉

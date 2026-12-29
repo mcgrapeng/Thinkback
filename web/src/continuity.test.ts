@@ -268,8 +268,20 @@ describe("C7 按钮焦点环用 ring-inset 而不是外扩 outline", () => {
     // 会看到角上轻微外凸。ring-inset 两条都避开。
     const button = src("src/components/ui/button.tsx");
     expect(button).toContain("focus-visible:ring-inset");
-    expect(button).toContain("focus-visible:ring-[var(--ring)]");
     expect(button).not.toMatch(/focus-visible:outline-\d/);
+  });
+
+  it("焦点环用 currentColor，不用 --ring", () => {
+    // 旧实现用 --ring，而亮色 --ring 与 --primary 同值（都是 #101828）⇒ 主按钮
+    // 上的焦点环对比度 **1.00:1**，完全不可见（WCAG 2.4.7）。暗色 --ring
+    // #7da2ea 对 destructive #ff8a80 只有 1.12:1，「确认执行」按钮同样看不见。
+    //
+    // 改用 currentColor（= 变体自己的前景色）后，焦点环压在**自己的**底色上。
+    // 具体的对比度数值由 typography-contrast.test.ts 的「按钮焦点环对比度」
+    // 那组断言钉住 —— 这里只钉「不回到 --ring」。
+    const button = src("src/components/ui/button.tsx");
+    expect(button).toContain("focus-visible:ring-current");
+    expect(button).not.toContain("focus-visible:ring-[var(--ring)]");
   });
 
   it("全局 outline 同时被关掉（否则两套焦点环同时画）", () => {

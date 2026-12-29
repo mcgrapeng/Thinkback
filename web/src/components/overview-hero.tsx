@@ -55,6 +55,13 @@ export function OverviewHero({
         length={14}
         thickness={1.5}
         speed={7}
+        // 悬停才亮：DESIGN.md §1「不做常驻循环动画（只有倒计时最后 3s 与 fetch
+        // 进度条在动）」。这条光带绕 hero 一圈 7 秒，是常驻循环 —— 改成
+        // 悬停点亮后，「纸面上的仪器舱」保住了品牌描边（上面还有一条静态的
+        // editorial-hairline），但页面静止时不再有东西在绕圈。
+        // 触屏没有 hover，所以不设 showOnTouch：触屏上这条描边不出现，
+        // 极光本身才是 hero 的主视觉。
+        revealOn="hover"
         className="animate-editorial-fade-up rounded-3xl"
       >
         <SpotlightCard className="overflow-hidden rounded-[inherit] border border-border bg-background">

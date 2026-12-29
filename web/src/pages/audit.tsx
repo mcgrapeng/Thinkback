@@ -126,7 +126,16 @@ function TimelineNode({
       className="relative flex gap-4 pb-6"
     >
       {/* 左侧：时间 + 时间轴竖线 */}
-      <div className="flex w-20 shrink-0 flex-col items-end pt-0.5">
+      {/* 宽度用 px 而不是 Tailwind 的 w-20：w-20 = 5rem，**跟着根字号缩放** ——
+          200% 根字号下时间列变成 160px，把右侧内容挤到只剩 78px，
+          里面的徽章（89px）直接撑破视口 44px（整页横向溢出）。
+          w-[80px] 是绝对值：1x 下与原来的 w-20 完全一样（80px），
+          2x 下仍是 80px。
+          min-w-max 给时间列一个下限：1x 下时间戳只有约 58px（不触发），
+          2x 下约 112px（撑到内容所需宽度），内容列因此还剩 182px，
+          徽章放得下。
+          sm:w-20 不再需要 —— 宽屏上时间列本来就该跟着字号走（宽屏有空间）。*/}
+      <div className="flex w-[80px] min-w-max shrink-0 flex-col items-end pt-0.5">
         <time className="font-mono text-xs tabular-nums text-foreground-emphasis" dateTime={createdAt}>
           {new Date(createdAt).toLocaleTimeString(currentLocale(), {
             hour: "2-digit",

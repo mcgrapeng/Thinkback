@@ -49,6 +49,25 @@ export default defineConfig({
     screenshot: "only-on-failure",
     locale: "zh-CN",
     timezoneId: "Asia/Shanghai",
+    // 视觉回归必须开 reduce（2026-12-29 实测）：
+    //
+    // 总览 hero 的极光底是 WebGL MeshGradient（@paper-design/shaders），
+    // 它走自己的 rAF，**不受 CSS 的 animation-duration 影响** —— 所以
+    // Playwright 的 `animations: "disabled"` 与测试里注入的 FREEZE_CSS
+    // 都冻不住它。实测同一份代码两次独立运行，总览页相差 108,601 px
+    // （占全图 2.92%），已经**超过 maxDiffPixelRatio=0.02 的阈值** ——
+    // 也就是说视觉门禁在总览页上是靠运气过的。
+    //
+    // reducedMotion="reduce" 让 useReducedMotion() 返回 true，
+    // aurora-backdrop 于是把 speed 传 0（ShaderMount 在 speed 0 时停 rAF，
+    // 只画第 0 帧的静态渐变）→ 极光成了一张静止的图。
+    // 实测开 reduce 后：7 页 × 亮/暗 14 张，两次独立运行**逐像素完全相同**
+    // （0 px 差异）；不开 reduce 时仅总览页就有 108,601 px 的抖动。
+    //
+    // 这也正是 visual-regression.spec.ts 开头注释「为什么用
+    // reduced_motion="reduce"」写的那件事 —— 注释一直在说该这么做，
+    // 但配置里从没设过。现在把它接上。
+    reducedMotion: "reduce",
   },
   projects: [
     {

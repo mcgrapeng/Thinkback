@@ -60,7 +60,7 @@ describe("IntegrationPage 表格可读性契约", () => {
     return container;
   }
 
-  it("长串列不折行：表头 + 方法 / 路径 / 错误码 / HTTP 列都带 whitespace-nowrap", () => {
+  it("长串列不折行（表格），正文路径可折行（2026-12-29）", () => {
     const root = renderRoot();
 
     const ths = [...root.querySelectorAll("thead th")];
@@ -78,11 +78,23 @@ describe("IntegrationPage 表格可读性契约", () => {
     expect(errCell?.className).toContain("whitespace-nowrap");
 
     // 内联 code 里的端点路径本来是 `POST /v2/...`（含空格）—— 会从空格处断开
+    //
+    // 但**不能是 whitespace-nowrap**：正文的窄列（390px / 200% 根字号）里，
+    // nowrap 的路径实测 right=536，把整页横向撑破 146px（WCAG 1.4.10）。
+    // 表格列的 nowrap 是另一回事 —— 表格在自己的横向滚动容器里，
+    // 那是 WCAG 1.4.10 明确允许的例外。
+    //
+    // 正文里的路径用 break-words：在空格处断（"GET " 与路径），路径本身
+    // 保持完整可读；break-all 不行 —— 它会把路径从中间劈开。
     const inline = [...root.querySelectorAll("dd code")].filter((c) =>
       c.textContent?.startsWith("GET /v2/"),
     );
     expect(inline.length).toBeGreaterThan(0);
-    for (const c of inline) expect(c.className).toContain("whitespace-nowrap");
+    for (const c of inline) {
+      expect(c.className).toContain("break-words");
+      expect(c.className).not.toContain("whitespace-nowrap");
+      expect(c.className).not.toContain("break-all");
+    }
   });
 
   it("数字列等宽对齐：HTTP 状态码列带 tabular-nums", () => {

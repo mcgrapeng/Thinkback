@@ -106,7 +106,7 @@ export function Heatmap({
         {hover !== null && flat[hover] !== undefined ? (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute rounded ring-1 ring-foreground-intense transition-[left,top] duration-150 ease-out"
+            className="pointer-events-none absolute rounded ring-1 ring-foreground-intense transition-[left,top] duration-[var(--duration-fast)] ease-[var(--ease-out)]"
             style={{
               // 第 k 格左缘 = k × (100% + gap) / cols：百分比按容器宽算，
               // 除以列数后与 gap 的补偿一起落在同一个表达式里。

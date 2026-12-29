@@ -96,6 +96,33 @@ describe("F3 未选中 chip 边框 ≥3:1（WCAG 1.4.11）", () => {
     // 这是分工的另一半：不能为了过 3:1 把 --border 整体提档，那会让所有分隔线变成硬线。
     expect(tokenValue("--border", ":root")).not.toBe(tokenValue("--border-strong", ":root"));
   });
+
+  it("可交互按钮的边界用 border-border-strong（2026-12-29）", () => {
+    // 旧实现：memories 页「Quick switch ⌘K」与 integration 页「copy」按钮用
+    // border-border（#ebe7df on #fdfcf8 = 1.20:1）—— 边界几乎不可见，而这两个
+    // 都是每天点多次的高频按钮。DESIGN.md §2「凡是可点的东西的边界必须用
+    // --border-strong / --input，WCAG 1.4.11 要求 ≥3:1」。
+    //
+    // 断言的是「这两个具体控件」—— 上一轮的 chip 修复只覆盖了筛选 chip，
+    // 同类的独立按钮漏掉了。
+    //
+    // 只查 <button> / <a>：<kbd> 键盘提示不是可交互部件，它的边界只是排版
+    // 分隔，WCAG 1.4.11 不适用。
+    const cases: Array<[string, string]> = [
+      ["memories「Quick switch」", "src/pages/memories.tsx"],
+      ["integration「copy」", "src/pages/integration.tsx"],
+    ];
+    for (const [name, file] of cases) {
+      const source = code(file);
+      // 取每个 <button …> / <a …> 开标签内的 className
+      const offenders = [
+        ...source.matchAll(/<(?:button|a)\b[^>]*className="([^"]*)"/g),
+      ]
+        .map((m) => m[1]!)
+        .filter((cls) => /\bborder border-border(?![-\w])/.test(cls));
+      expect(offenders, `${name} 仍用 border-border 作可交互边界`).toEqual([]);
+    }
+  });
 });
 
 describe("F4 热力图零值格与最小非零格可分辨", () => {
@@ -284,6 +311,30 @@ describe("F6 分类色与状态色分离", () => {
     expect(bars).toContain("bg-error"); // 失败
     expect(bars).toContain("bg-info"); // 运行中
     expect(bars).toContain("bg-success"); // 已完成
+  });
+
+  it("记忆筛选 chip 的圆点色从 MEMORY_STATUS_ORDER 派生（同一维度两处必须同色）", () => {
+    // 旧实现的 memories 页筛选 chip 另写了一份颜色（success / neutral / warning /
+    // error），与总览分布条的 cat-1..4 完全不同 —— 同一维度（记忆状态）在两处
+    // 颜色不同，读者无法从颜色反推含义；而且「已抑制」被染成错误红，把一个
+    // 正常的抑制动作读成故障。
+    //
+    // 现在 chip 从 MEMORY_STATUS_ORDER 派生，所以这里钉的是「派生」这件事本身：
+    // 源码里不应再出现硬编码的状态色圆点。
+    const memories = code("src/pages/memories.tsx");
+    expect(memories, "chip 圆点色不再从 MEMORY_STATUS_ORDER 派生").toContain(
+      "MEMORY_STATUS_ORDER",
+    );
+    // chip 圆点不得硬编码状态色（分类维度不用状态色，F6 同一原则）
+    const chipBlock = memories.match(
+      /const STATUS_CHIPS[^=]*=\s*\[[\s\S]*?\n\];/,
+    )?.[0] ?? "";
+    expect(chipBlock, "找不到 STATUS_CHIPS 定义").not.toBe("");
+    for (const statusColor of ["success", "error", "warning", "info", "neutral", "violet"]) {
+      expect(chipBlock, `chip 圆点用了状态色 ${statusColor}`).not.toContain(
+        `bg-${statusColor}`,
+      );
+    }
   });
 
   it("分类色 token 存在且亮暗两套都定义了 6 档", () => {

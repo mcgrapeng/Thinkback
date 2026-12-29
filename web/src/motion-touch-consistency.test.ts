@@ -150,6 +150,62 @@ describe("F7 动效 token 真的被用上", () => {
     expect(fast).toBeLessThan(base);
     expect(base).toBeLessThan(slow);
   });
+
+  it("组件里的过渡时长走 token（不写 Tailwind 字面量 duration-150 / duration-200）", () => {
+    // 2026-12-29：CSS 侧的 animation 简写早就钉了「不硬编码毫秒」，但
+    // **组件类名里的 duration-150 / duration-200 从来没被管过** ——
+    // 于是 button.tsx / heatmap.tsx / layout.tsx 三处各写各的字面量，
+    // 全站时长实际有 5 种，与 DESIGN.md §6「四档时长 + 两条缓动」冲突。
+    //
+    // 现在统一成 duration-[var(--duration-*)] + ease-[var(--ease-*)]。
+    // 断言扫所有生产 tsx：出现 duration-<数字> 或 ease-out / ease-in 这类
+    // Tailwind 内置缓动就报出来（ease-in-out 是 CSS 关键字，只在循环动画里
+    // 用，而循环动画写在 index.css 里，不在 tsx 里）。
+    const offenders: string[] = [];
+    for (const file of SRC_FILES) {
+      // motion-tokens.ts 是令牌本身的定义处（--ease-out 的字符串），
+      // 不是「组件里硬编码缓动」，排除掉。
+      if (file.endsWith("motion-tokens.ts")) continue;
+      const source = code(path.relative(process.cwd(), file));
+      // 去掉注释，避免把说明文字当成类名
+      let stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+      // 先摘掉「走令牌」的形式（duration-[var(--duration-fast)] / ease-[var(--ease-out)]），
+      // 剩下的才是 Tailwind 内置字面量。
+      stripped = stripped
+        .replace(/duration-\[var\(--[a-z-]+\)\]/g, "")
+        .replace(/ease-\[var\(--[a-z-]+\)\]/g, "")
+        .replace(/ease-\[cubic-bezier\([^)]*\)\]/g, "");
+      const hits = [
+        ...stripped.matchAll(/\bduration-(\d+)\b/g),
+        ...stripped.matchAll(/\bease-(out|in)\b/g),
+      ].map((m) => m[0]);
+      if (hits.length) {
+        offenders.push(`${path.relative(process.cwd(), file)}: ${[...new Set(hits)].join(", ")}`);
+      }
+    }
+    expect(offenders, `仍有硬编码时长/缓动:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  it("品牌描边光带不常驻绕圈（DESIGN.md §1「不做常驻循环动画」）", () => {
+    // 三处 BorderBeam 原来是 7s / 9s 一圈的常驻循环 —— 页面静止时 hero 与
+    // 告警区都有一条光在绕，把「仪器的克制」变成展台霓虹。
+    // 现在三处都改成 revealOn="hover"（悬停才亮）。
+    //
+    // 极光底（WebGL）是 DESIGN.md 明写的唯一例外，它不在 BorderBeam 之内。
+    const beams: Array<[string, string]> = [
+      ["src/components/overview-hero.tsx", "hero"],
+      ["src/components/onboarding-dialog.tsx", "onboarding"],
+      ["src/pages/overview.tsx", "需关注告警区"],
+    ];
+    for (const [file, name] of beams) {
+      const source = code(file);
+      const blocks = [...source.matchAll(/<BorderBeam[\s\S]*?\/>/g)].map((m) => m[0]);
+      expect(blocks.length, `${name} 找不到 BorderBeam`).toBeGreaterThan(0);
+      for (const block of blocks) {
+        expect(block, `${name} 的 BorderBeam 仍在常驻循环`).toContain("revealOn=");
+      }
+    }
+  });
 });
 
 describe("F7 死代码已清", () => {

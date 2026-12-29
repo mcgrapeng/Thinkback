@@ -87,8 +87,15 @@ describe("C2 按钮过渡属性合法", () => {
   });
 
   it("过渡有显式时长与缓动（不靠 Tailwind 默认值）", () => {
-    expect(variants).toMatch(/duration-150/);
-    expect(variants).toMatch(/ease-out/);
+    // 时长走 --duration-fast 令牌（150ms）而不是写死 duration-150：
+    // DESIGN.md §6「全部 animation / transition 简写都引用 token，不写毫秒字面量」。
+    // 缓动同理走 --ease-out。
+    //
+    // 断言的是「有显式时长与显式缓动」这件事，不是某个字面量 ——
+    // 旧写法 /duration-150/ 钉的是具体数字，改一次令牌就得改一次测试，
+    // 而那条断言并不检查颜色对比度之类的真问题。
+    expect(variants).toMatch(/duration-\[var\(--duration-[a-z]+\)\]/);
+    expect(variants).toMatch(/ease-\[var\(--ease-[a-z]+\)\]/);
   });
 });
 
