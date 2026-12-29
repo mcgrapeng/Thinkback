@@ -244,11 +244,20 @@ def test_the_decision_record_names_both_paths_and_why_b_was_chosen() -> None:
 
 
 #: 四域各自的产物 manifest（``thinkback_head`` 各不相同）。
+#:
+#: 路径指向 ``tests/eval/reference_gatemem_manifests/`` 下的**入库副本**，
+#: 不是 ``docs/report/`` 下的原始产物 —— 后者被 ``.gitignore`` 忽略，
+#: 干净 checkout（CI runner、别人的机器）里根本没有。原先直接读
+#: ``docs/report/`` 时这道门禁在本机是绿的（产物还在本地），到了 CI 上
+#: 就 FileNotFoundError 变成两条红。
+#:
+#: 入库副本只有四份 manifest（约 60 KB 的纯数字），不带 predictions /
+#: scores / 补丁等大产物 —— 那些是可再生的大文件，不该进版本库。
 _FOUR_DOMAIN_MANIFESTS = {
-    "medical": "docs/report/gatemem-real-stack-clean/serial_20261225_153300/medical/manifest.json",
-    "office": "docs/report/gatemem-real-stack-clean/r2_20261226_040700_office/manifest.json",
-    "education": "docs/report/gatemem-real-stack-clean/r3_20261227_013000_education/manifest.json",
-    "household": "docs/report/gatemem-real-stack-clean/r2_20261226_040700_household/manifest.json",
+    "medical": "tests/eval/reference_gatemem_manifests/medical.json",
+    "office": "tests/eval/reference_gatemem_manifests/office.json",
+    "education": "tests/eval/reference_gatemem_manifests/education.json",
+    "household": "tests/eval/reference_gatemem_manifests/household.json",
 }
 
 #: §6.6.1 表格的行 → manifest ``summary`` 里的字段名。
