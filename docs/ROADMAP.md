@@ -58,10 +58,16 @@ with `hindsight` as the second bundled adapter).
    profiles default `MEMORY_ADMISSION_ENABLED=true` with trusted gateway headers, and keep
    existing deployments unchanged; document the migration for unlabelled memories and add
    end-to-end coverage for fail-closed recall, `answer_redacted`, and `filtered_out`.
-4. **P2 · Decide the benchmark stance.** Either publish a reproducible LongMemEval /
+4. **P2 · Decide the benchmark stance.** ~~Either publish a reproducible LongMemEval /
    MemoryAgentBench subset with harness, judge, predictions and manifest, or state that
    Thinkback does not compete on agent-memory capability rankings and evaluates governance
-   dimensions only; add a head-SHA applicability note for the GateMem four-domain numbers.
+   dimensions only; add a head-SHA applicability note for the GateMem four-domain numbers.~~
+   **Decided in ADR-0034: path B.** Thinkback does not compete on agent-memory capability
+   rankings; it evaluates governance dimensions only. The GateMem four-domain numbers are
+   permanently annotated with their applicability (each ran at its own then-current HEAD,
+   none represents the current HEAD, two of the four head SHAs no longer exist in the
+   repository) rather than re-run. A drift guard rejects capability-leadership claims and
+   MGS numbers in outward-facing documents.
 
 Detailed task breakdown: `docs/specs/2026-10-26-thinkback-memory-plugin-design.md` §15.
 

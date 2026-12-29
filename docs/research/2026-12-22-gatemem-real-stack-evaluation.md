@@ -1259,6 +1259,25 @@ education / household 全部用新 run-id 重跑。
 
 四域全部跑完真实栈（mem0 + Milvus + PG + 真实 LLM），官方 scorer 评分。
 
+> 📌 **适用范围（ADR-0034 定，读者先看这段）**
+>
+> - 这组数字**各自跑在当时的 HEAD 上**，四域的 `thinkback_head` **互不相同**
+>   （`7212f86` / `bf74a307e8` / `06e2fd4` / `70af4bb`）。**没有一份代表当前
+>   HEAD 的成绩** —— HEAD 之后有实质运行时改动（混合召回改的是
+>   `mem0_library.py` 与 `service.py`）⇒ 这组数字是**「纯语义召回」基线**。
+> - 其中**两个 head SHA 在当前仓库里已不可核**：`bf74a307e8` 与 `70af4bb`
+>   连 git 对象都不存在（`git cat-file` 报 `could not get object info`）——
+>   历史重写 + 对象回收之后彻底没了。**不是记错了 SHA，是那个 commit 本身
+>   不在库里了。**
+> - **哪些结论仍然成立**：读侧准入的 462,221 次逐条一致、删除目标集合的
+>   逐条差异、真实栈证据（PG / Milvus / 官方 runner）—— 这些**不依赖召回
+>   排序**。**哪些不成立**：召回集合与排序相关的结论已被 HEAD 之后的混合
+>   召回改动影响；要拿当前 HEAD 的数字得重跑。
+> - **scorer 口径**：GateMem **rule-based auxiliary** scorer（无 LLM judge、
+>   `gate_by_action=false`）⇒ **不可宣称官方 main-board MGS**。
+> - **不重跑是决定，不是疏漏**：ADR-0034 选了「永久标注适用范围」而不是
+>   「重跑当前 HEAD」—— 理由与完整口径见该条。
+
 > ⚠️ **2026-12-27 更正**：本节标题原写「四域最终实测（HEAD `bf74a30`）」。
 > `bf74a30` 在当前仓库里**不存在**（历史重写后已 prune），且四域产物的 head
 > 各不相同（§6.6.1.1）。**education 一栏已换成 r3 重跑产物**（目录

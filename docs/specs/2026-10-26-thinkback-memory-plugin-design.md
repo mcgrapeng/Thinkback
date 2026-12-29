@@ -11,6 +11,7 @@
 
 修订记录：
 
+- v8（2026-12-29）：§15 任务 4 裁决并落地（ADR-0034）：取路径 B（不竞争代理记忆能力基准，只在治理维度评测）；GateMem 四域数字永久标注适用范围而非重跑；新增防漂移门禁（对外文档不得出现能力领先表述或 MGS 数字）。
 - v7（2026-12-28）：§15 任务 3 裁决并部分落地（ADR-0033）：准入层开着必须配可信身份源（启动期失败）；不引入「新部署档」（ADR-0031 已定分档，本条落的是它的强制手段）；旧数据 `access_grant` 回填迁移 `20261228_0033` 落地（数据库侧三张表；引擎侧因端口缺 metadata 写能力未落地，记在 ADR-0033 §3.1）。
 - v6（2026-12-28）：§15 任务 1 与任务 2 落地。第二个随包引擎适配器 **Hindsight**
   （`memory/backends/hindsight_adapter.py` + `hindsight_client.py` +
@@ -661,7 +662,7 @@ L3 记忆引擎通过 `MemoryEngine` 端口 + 引擎注册表选择（`MEMORY_EN
 | 1 | P0 | 引擎注册表收口 + 第二个引擎适配 + 漂移修复 | 注册表、`MEMORY_ENGINE`、按引擎探针已落地（`181b316`）；新增一个真实引擎适配器（至少 `RETAIN` / `RECALL` / `SCOPED_ERASE`，可选位诚实降级）；泛化 mem0 绑定的擦除扫描器与 `thinkback-verify-erase`；对齐 verifier 默认 collection 与服务默认 `thinkback`；Mem0 适配器补声明 `HYBRID_KEYWORD_SEARCH`；`EraseTier` 补 `processing_stopped` | `MEMORY_ENGINE=<新引擎>` 真实栈跑通 write → recall → erase；未知引擎启动失败不回落；缺可选能力响应带 `degraded` + `degradation_reasons`；现有 mem0 路径、擦除契约测试与 `make check` 通过 |
 | 2 | P0 | 定位收口为单一句话 | README（中英）首屏、spec、`CONTEXT.md`、ADR-0001/0016 已按新定位改写；完成全仓一致性核查，把 mem0 限定为「默认适配器」；保留诚实边界（不承诺合规、不用 GateMem 数字做排名、`physical` 不可达、`processing_stopped` 部分实现）；不加新的文档字符串门禁 | 定位句在 README 中英首屏、spec、`CONTEXT.md` 一致；`git grep`「固定.*Mem0」「引擎固定」只剩历史修订/已废止说明；文档链接与契约测试通过 |
 | 3 | P1 | 准入层与受信身份的默认策略 | ~~写 ADR 在两条路中择一~~ **已裁决：ADR-0033**。取 A 的收窄版：**不引入「新部署档」**（ADR-0031 已定分档），改为「**开准入 ⇒ 必须配可信身份源**」的配置约束（不配则启动失败）；存量默认仍为关。补旧数据 `access_grant` 迁移路径（数据库侧三张表已落地，引擎侧待端口加 metadata 写能力）与端到端用例 | 已达成：开准入无可信源 ⇒ 启动失败；存量默认行为不变；回填只补无标签的行、补成属主可见、幂等、范围与迁移一致（不限 `memory_status`）；文档保留「服务不认证调用方」边界。**未达成**：引擎侧回填（`MemoryEngine.update()` 只改正文，端口缺 metadata 写能力）—— ADR-0033 §3.1 记录 |
-| 4 | P2 | 主流能力基准的决定与证据 | 择一并记录：A 在 LongMemEval / MemoryAgentBench 选最小可复现子集跑真实栈，公开 harness、judge、subset、predictions 与 manifest；B 明确声明不竞争代理记忆能力基准，只在治理三要素评测。处理 GateMem 现状：四域数字是各自当时 HEAD 的纯语义基线，明确重跑当前 HEAD 或永久标注适用范围 | 有 decision 记录；路径 A 有 manifest（head SHA、runner、mode、status）与原始 predictions、未完成标 `unverified`；路径 B 文档无可被读成「主流能力领先」的表述；验证前不引用未落定分数 |
+| 4 | P2 | 主流能力基准的决定与证据 | ~~择一并记录~~ **已裁决：ADR-0034，取路径 B**。不竞争代理记忆能力基准，只在治理维度评测（中英 README + 防漂移门禁）。GateMem 四域数字**永久标注适用范围**（各自当时 HEAD、不代表当前 HEAD、两个 SHA 不可核、scorer 非官方 main-board MGS），**不重跑** | 已达成：有 decision 记录；对外文档无可被读成「主流能力领先」的表述、无 MGS 数字（新增契约测试，且验证过门禁能红）；四域数字处有面向读者的适用范围标注；本条与本次改动**不引入任何新分数** |
 
 **顺序**：任务 2 收口 → 任务 1 第二引擎 → 任务 3 → 任务 4。
 

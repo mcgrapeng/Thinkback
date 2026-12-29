@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：33 份 ADR（0001–0033）加 README 索引；`implemented` 28 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 1 条（0021 分档判据已采纳，跨后端实测未完成），`proposed` 0 条，`superseded` 0 条。
+**索引计数**：34 份 ADR（0001–0034）加 README 索引；`implemented` 29 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 1 条（0021 分档判据已采纳，跨后端实测未完成），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -57,6 +57,7 @@
 | [0031](0031-trusted-identity-default-policy.md) | 受信身份不做单一全局默认：按部署形态分档（内网自托管可留空，插件形态必须配），安全缺口从配置项注释提到部署文档正文 | 仍需读部署文档才知道要配；“插件形态”无机器可读判据；真正的强制手段需部署形态显式声明 |
 | [0032](0032-english-grounding-values-and-proper-nouns.md) | 英文接地判定只看确定值与专有名词（修订 0018 §3）：把实现补到 0015 §2 写明的口径 | 内容词编造不再由本门禁拦（等英文槽位词表）；放行率 39%，残余拒绝含真幻觉；证据基线（当轮 vs 抽取器窗口）待对齐 |
 | [0033](0033-admission-default-policy.md) | 准入层开着就必须有可信身份源（配置校验，不配则启动失败）：把 ADR-0031 的「插件形态必须配」从文档口径落成机器可校验的约束 | 开准入的部署必须先配可信头；存量默认行为不变；存量数据要先补受众标签（迁移已落地，引擎侧待端口加能力） |
+| [0034](0034-benchmark-stance-governance-only.md) | 不竞争代理记忆能力基准，只在治理维度评测：ADR-0025 §3 的执行（对外口径 + 防漂移门禁） | 放弃一个更好讲的能力分数；四域数字永久标注适用范围而不重跑（会越来越旧）；混合召回未经外部基准验证 —— 缺口由现有治理门禁承担并明说 |
 
 ## 契约与存储
 
@@ -103,6 +104,7 @@
 | 0031 | partially implemented | `tests/unit/test_trusted_user_binding.py`、`tests/unit/test_env_centralization_contract.py`、`tests/unit/test_doc_drift_contract.py` |
 | 0032 | implemented | `tests/unit/test_language_judgment_dispatch.py`、`tests/unit/test_attribution.py`、`tests/unit/test_attribution_wiring.py` |
 | 0033 | implemented | `tests/unit/test_admission_default_policy.py`、`tests/unit/test_access_grant_migration.py`、`tests/unit/test_repository_contract.py` |
+| 0034 | implemented | `tests/unit/test_benchmark_stance_contract.py`、`docs/research/2026-12-22-gatemem-real-stack-evaluation.md` §6.6.1.1 |
 
 ## 状态与证据映射说明
 
@@ -112,5 +114,6 @@
 - 0021 的分档判据已采纳并取代 0019 的分档表；pgvector/多后端实测待补，故为 `accepted`。
 - 0026 的 `stop_processing` 标记、召回/decay/冲突/取代/重建过滤、证明字段与独立核验覆盖已落地；归档通道（移入独立存储）未实现、真实栈独立核验未验证，故为 `partially implemented`。
 - 0031 定**口径**（按部署形态分档）与文档表述：`trusted_user_header` 默认仍为空，内网部署升级后不会 403。ADR-0033 已落地其中「准入层那条路」的强制手段（开准入必须配可信身份源），但「开了准入没配 `TRUSTED_USER_HEADER`」那一档仍未强制，故为 `partially implemented`。
-- 0033 已定「开准入 ⇒ 必须配可信身份源」并实现（配置校验 + 存量数据回填迁移）。**未完成**：引擎侧回填需要 `MemoryEngine` 端口加 metadata 写能力（现有 `update()` 只改正文），故为 `proposed`。
+- 0033 已定「开准入 ⇒ 必须配可信身份源」并实现（配置校验 + 存量数据回填迁移）。**未完成**：引擎侧回填需要 `MemoryEngine` 端口加 metadata 写能力（现有 `update()` 只改正文）—— 该缺口已记在 ADR-0033 §未决，不影响本条已落地的强制手段，故为 `implemented`。
+- 0034 已定「不竞争代理记忆能力基准，只在治理维度评测」并实现（中英 README 立场表述 + 防漂移门禁 + 四域数字的适用范围标注）。**未完成**：混合召回未经外部基准验证（缺口由现有治理门禁承担），故为 `implemented`。
 - 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

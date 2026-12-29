@@ -149,6 +149,28 @@ memory — `policy_version`, `extraction_prompt_version`, `extractor`, `trust_le
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console reads the same `/health/detail` and L3 queue status the service exposes. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
 
+### We don't compete on agent-memory capability leaderboards
+
+Thinkback evaluates **governance** dimensions: whether memories can be verified,
+deleted, and attributed to a concrete defect. Capability-benchmark scores —
+LongMemEval, MemoryAgentBench, GateMem MGS — are **not our positioning
+evidence**: we claim no lead on them, and no MGS-derived number appears in any
+of our materials.
+
+That is a trade-off, not an evasion: a comparable capability score requires
+pinning the same reader, judge, prompts and checkpoint set, which means
+maintaining an evaluation stack in lockstep with upstream. What we need to
+prove — governance that is verifiable, failures that are attributable — does
+not require that.
+
+We have run the GateMem **official** runner against a real stack across all
+four domains. What that artifact shows is that the governance dimensions are
+reproducible and auditable — not that we lead on capability. Those four
+domain numbers were each produced at **their own then-current HEAD, and none
+of them represents the current HEAD**; their applicability is recorded in the
+[four-domain evaluation record](docs/research/2026-12-22-gatemem-real-stack-evaluation.md)
+§6.6 and in [ADR-0034](docs/adr/0034-benchmark-stance-governance-only.md).
+
 <table>
 <tr>
 <td width="50%" valign="top">

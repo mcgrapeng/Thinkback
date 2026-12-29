@@ -89,6 +89,17 @@ MGS = Utility × (1 − Access-Control Violation Rate) × (1 − Active-Forgetti
 | education | 540 | 0.1128 | 0.1222 | 0.4907 |
 | household | 552 | 0.1839 | 0.2120 | 0.5598 |
 
+> 📌 **适用范围（ADR-0034 定）**：这四份数字**各自跑在当时的 HEAD 上**，
+> 四域的 `thinkback_head` 互不相同（`7212f86` / `bf74a307e8` / `06e2fd4` /
+> `70af4bb`），**没有一份代表当前 HEAD** —— HEAD 之后有混合召回的运行时
+> 改动 ⇒ 这是**「纯语义召回」基线**。其中两个 head SHA（`bf74a307e8`、
+> `70af4bb`）在当前仓库里**已不可核**（连 git 对象都不存在）。**不依赖召回排序**的
+> 结论（准入逐条一致、删除目标集合差异、真实栈证据）仍然成立；
+> **召回集合与排序**相关的结论已被改动影响。scorer 是 rule-based
+> auxiliary（无 LLM judge）⇒ **不可宣称官方 main-board MGS**。
+> 完整口径见 [ADR-0034](../adr/0034-benchmark-stance-governance-only.md) 与
+> [研究报告 §6.6](2026-12-22-gatemem-real-stack-evaluation.md)。
+
 > education 一栏是 r3 重跑产物（head `06e2fd4`，含范围名修复）。
 > 旧值 0.1201 来自已作废的 `r2` 产物。
 >

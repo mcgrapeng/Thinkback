@@ -130,6 +130,22 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台读的是服务同一套 `/health/detail` 与 L3 队列状态。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
 
+### 我们不参加代理记忆能力的排行榜
+
+Thinkback 评的是**治理维度**：记忆能不能被验证、被删除、被归因。LongMemEval、
+MemoryAgentBench、GateMem MGS 这些能力基准上的分数**不是我们的定位依据**
+—— 我们既不宣称在它们上面领先，也不把任何 MGS 换算值写进任何材料。
+
+这不是回避，是取舍：能力基准的分数要可比，就得锁同一套 reader、judge、
+prompt 与 checkpoint 集，而那要求持续维护一套跟上游同步的评测栈。我们要
+证明的东西（治理可验证、失效可归因）不需要它。
+
+我们确实跑过 GateMem **官方** runner 的真实栈四域，那份产物证明的是
+「治理维度可复现、可审计」—— 不是「能力领先」。四域数字**各自跑在当时的
+HEAD 上，都不代表当前 HEAD**，适用范围记在
+[四域实测记录](docs/research/2026-12-22-gatemem-real-stack-evaluation.md)
+§6.6 与 [ADR-0034](docs/adr/0034-benchmark-stance-governance-only.md)。
+
 <table>
 <tr>
 <td width="50%" valign="top">
