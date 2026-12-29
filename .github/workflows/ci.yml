@@ -138,17 +138,20 @@ jobs:
         # 治理评测的**外部可复核性**：在 CI 这台机器上重跑一遍，与入库的
         # 参考产物**逐字比对**。
         #
-        # 为什么用裸 python3 而不是 uv run：这条门禁要证明第三方**零第三方
-        # 依赖**就能复核。用项目虚拟环境会把依赖装上，掩盖真实成本 ——
-        # 那证明的是「装好依赖能跑」，不是「第三方能跑」。
+        # 用 `uv run`（项目虚拟环境）而不是裸 python3：评测脚本要 import
+        # 仓库的核心模块，而那些模块的**急切导入链**把运行时依赖拖了进来
+        # —— `thinkback.memory.backends.__init__` 导 `mem0_library`（→ httpx），
+        # `thinkback.memory.repositories.__init__` 导 `sqlalchemy`（→ greenlet/
+        # asyncpg），加上 schemas 要 pydantic、service 要 loguru。
+        # 裸 python3 跑必然 ModuleNotFoundError（实测 CI 就是这么红的）。
         #
-        # 为什么必须有它：参考产物入库后它会**陈旧**（有人改了用例却没更新
-        # 参考）。没有这道门禁，第三方比对时永远红着 —— 那比没有参考更糟。
-        # 这道门禁抓的正是「参考产物与当前行为不一致」。
+        # 那「零第三方依赖」的承诺怎么办？见 docs/adr/0035：承诺收窄为
+        # **不需要数据库 / Milvus / mem0 / LLM / API key**，第三方要复核的是
+        # `uv sync` 之后的环境，不是裸解释器。契约测试守住的是「不碰真栈」。
         #
         # 成本：约 2 秒，全程内存内，无网络、无 Milvus、无 LLM。
         run: |
-          python3 tests/script/run_self_contained_evaluation.py \
+          uv run python tests/script/run_self_contained_evaluation.py \
             --output-dir /tmp/governance-repro \
             --compare-canonical tests/eval/reference_self_contained_canonical.json
       - name: Real-stack gate contract

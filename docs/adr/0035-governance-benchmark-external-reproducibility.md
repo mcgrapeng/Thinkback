@@ -54,16 +54,42 @@ ADR-0034 §3 的立场不受本条影响。
 
 这让问题从「要不要重写评测以求确定」缩小成「报告得有个可比的形态」。
 
-### 关键发现三：依赖面已经是零
+### 关键发现三：依赖面已排除**真栈**（2026-12-29 修正）
 
-实测把 `mem0` / `pymilvus` / `grpc` / `openai` / `sqlalchemy` /
-`alembic` / `fastapi` / `pydantic` / `loguru` / `httpx` / `uvicorn` /
-`dotenv` / `anyio` / `starlette` / `greenlet` / `asyncpg` / `orjson` /
+原判断是「依赖面已经是零」，实测把 `mem0` / `pymilvus` / `grpc` /
+`openai` / `sqlalchemy` / `alembic` / `fastapi` / `pydantic` / `loguru` /
+`httpx` / `uvicorn` / `starlette` / `greenlet` / `asyncpg` / `orjson` /
 `meteorjson` **全部**用 import hook 屏蔽，评测照样跑出 100%（20/20）。
 
-这是「外部可复核」的成本前提：第三方**不需要装任何第三方包**，只要有
-Python 和这个仓库就能跑。如果评测依赖 mem0ai + pymilvus + SQLAlchemy +
-FastAPI，复核就要先过一遍环境搭建 —— 那是大多数第三方不会付的成本。
+**那个结论是错的**，而且是双重错误：
+
+1. **屏蔽 hook 从未生效**。旧实现用 `find_module` 写 meta_path blocker，
+   而 Python 3.12 移除了对 `find_module` 的支持 —— 导入器只查
+   `find_spec`。于是那个 blocker 是**空操作**：实测 returncode=0，
+   脚本照跑成功，断言 `result.returncode == 0` 恒成立。
+   （2026-12-29 修：补 `find_spec`；并加了反向验证 —— 把评测真依赖的
+   `loguru` / `pydantic` 加进名单，脚本必须失败，实测确实失败。）
+2. **依赖面本来就不可能是零**。评测链要 import 仓库的核心模块，而：
+   `thinkback.memory.schemas` 要 **pydantic**，`thinkback.memory.service`
+   要 **loguru**，`thinkback.memory.backends.__init__` 急切导入
+   `mem0_library`（→ **httpx**），`thinkback.memory.repositories.__init__`
+   急切导入 `sqlalchemy`（→ **greenlet** / **asyncpg**）。
+   裸解释器跑必然 `ModuleNotFoundError` —— CI 就是这么红的。
+
+收窄后的承诺（本 ADR 实际保证的）：
+
+| 项 | 状态 |
+| --- | --- |
+| 不需要数据库 / Milvus / mem0 / LLM / API key | ✅ 保证，且有契约测试守着 |
+| 不碰真栈（向量库 / 记忆引擎 / LLM / ASGI） | ✅ 保证，由 import hook 拦 |
+| 不需要装**任何**第三方包 | ❌ **撤回** —— 需要 `uv sync`（pydantic / loguru / sqlalchemy / httpx / greenlet / asyncpg） |
+
+第三方要复核的成本因此是「`uv sync` 之后跑一条命令」，不是「裸解释器跑一条
+命令」。前者仍然是大多数第三方愿意付的成本（不需要起任何服务），但把它说成
+后者就是骗人了。
+
+> 若要真正做到零依赖，得把 `backends/__init__.py` 与 `repositories/__init__.py`
+> 的**急切导入**改成惰性 —— 那是核心代码的重构，不在本条范围内，另议。
 
 ## 决定
 

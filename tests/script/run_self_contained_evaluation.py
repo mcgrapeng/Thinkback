@@ -1026,7 +1026,10 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(
         prog="run_self_contained_evaluation",
-        description="Thinkback 记忆系统自包含治理评测（只依赖 Python 标准库）。",
+        description=(
+            "Thinkback 记忆系统自包含治理评测：全程内存内，"
+            "不需要数据库 / Milvus / mem0 / LLM / API key。"
+        ),
     )
     parser.add_argument(
         "--output-dir",

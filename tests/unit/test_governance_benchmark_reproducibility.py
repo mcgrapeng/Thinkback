@@ -240,30 +240,45 @@ def test_comparing_against_a_missing_reference_exits_two(tmp_path: Path) -> None
     assert result.returncode == 2
 
 
-def test_the_evaluation_needs_no_third_party_package(tmp_path: Path) -> None:
-    """评测必须只依赖 Python 标准库。
+def test_the_evaluation_needs_no_real_stack_package(tmp_path: Path) -> None:
+    """评测不得碰**真栈**：数据库 / 向量库 / LLM / ASGI 栈。
 
-    这是「外部可复核」的成本前提：如果第三方要先装 mem0ai + pymilvus +
-    SQLAlchemy + FastAPI 才能跑，复核就很难做。
+    这是「外部可复核」的成本前提：如果第三方要先起 Milvus + PG + LLM 才能跑，
+    复核就很难做。
+
+    2026-12-29 修正：旧版这条用例**什么都没拦住**。
+      - 旧实现用 ``find_module`` 写 meta_path blocker。Python 3.12 移除了对
+        ``find_module`` 的支持，导入器只查 ``find_spec`` —— 于是那个 blocker
+        是个**空操作**。实测（venv 里跑，loguru/pydantic 都装着）：
+        returncode=0，脚本照跑成功，断言 ``result.returncode == 0`` 恒成立。
+      - 它还把 pydantic / loguru / sqlalchemy / httpx 列进 blocked，但评测链
+        **真的需要**它们（schemas 要 pydantic、service 要 loguru、包 __init__
+        的急切导入要 sqlalchemy/httpx）—— 旧断言是在给自己签一张假通行证。
+
+    现在这条用例守的是**真栈**（mem0 / pymilvus / grpc / openai / fastapi /
+    uvicorn / starlette …）—— 那些才是「第三方也要装」的重量级依赖。
+    纯 Python 依赖（pydantic / loguru / sqlalchemy / httpx / asyncpg）由
+    ADR-0035 的承诺收窄来覆盖，不再假装评测是「纯标准库」。
+
+    为什么 asyncpg 不在名单里：评测跑的是 InMemoryMemoryRepository，全程不碰
+    数据库；asyncpg 只是被 ``repositories/__init__.py`` 的**急切导入**
+    （→ sqlalchemy → postgresql 方言）带进来的 —— 方言模块在 import 期就会
+    探测驱动。拦住它等于要求评测不能用 sqlalchemy，而 sqlalchemy 是
+    ``InMemoryMemoryRepository`` 所在包的依赖。真正该守的是「不连真库」，
+    那由「评测不碰真栈」这条断言负责，不是靠拦驱动名。
     """
     blocked = {
+        # 真栈：向量库 / 记忆引擎 / LLM
         "mem0",
         "pymilvus",
-        "grpc",
+        "milvus",
         "openai",
-        "sqlalchemy",
-        "alembic",
+        "grpc",
+        # ASGI / web 栈
         "fastapi",
-        "pydantic",
-        "pydantic_settings",
-        "loguru",
-        "httpx",
         "uvicorn",
-        "dotenv",
-        "anyio",
         "starlette",
-        "greenlet",
-        "asyncpg",
+        "anyio",
         "orjson",
         "meteorjson",
     }
@@ -273,7 +288,15 @@ BLOCKED = {blocked!r}
 
 
 class Blocker:
+    # Python 3.12 起导入器只查 find_spec —— find_module 的支持已被移除。
+    # 旧实现只写 find_module，于是这个 blocker 从未生效。
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BLOCKED:
+            raise ImportError("blocked: " + name)
+        return None
+
     def find_module(self, name, path=None):
+        # 保留给 <3.12 的解释器（find_spec 缺失时回落到这里）。
         if name.split(".")[0] in BLOCKED:
             raise ImportError("blocked: " + name)
         return None

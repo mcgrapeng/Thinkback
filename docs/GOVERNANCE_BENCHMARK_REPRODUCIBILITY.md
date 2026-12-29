@@ -10,26 +10,38 @@
 ## 你需要什么
 
 - Python 3.12 或更高版本；
-- 这个仓库。
+- 这个仓库；
+- **项目的 Python 依赖**（`uv sync`，约十几秒）。
 
-**不需要**数据库、Milvus、mem0、LLM、API key，也不需要 `pip install`
-任何东西。评测只用 Python 标准库和仓库自身的核心模块。
+**不需要**数据库、Milvus、mem0、LLM、API key，**不需要起任何服务**。
 
-（这一点有契约测试守着：`test_the_evaluation_needs_no_third_party_package`
-会屏蔽全部第三方包后跑一遍评测，失败就红。）
+评测用的是 `InMemoryMemoryRepository` + `FakeMemoryBackend`，全程在内存里。
+但它 import 的是仓库的核心模块，那些模块要 `pydantic` / `loguru` /
+`sqlalchemy` / `httpx` 等纯 Python 包（**不是**向量库、不是数据库驱动）。
+所以第三方要付的成本是「装依赖」，不是「搭服务」。
+
+> 早期版本这里写的是「只需要 Python 和这个仓库，什么都不用装」——
+> 那是错的：那些模块的急切导入链（`backends/__init__.py` → `mem0_library`
+> → `httpx`；`repositories/__init__.py` → `sqlalchemy` → `greenlet`/`asyncpg`）
+> 把依赖拖进来了，裸解释器跑必然 `ModuleNotFoundError`。
+> 详见 [ADR-0035](adr/0035-governance-benchmark-external-reproducibility.md) §关键发现三。
+
+（这一点有契约测试守着：`test_the_evaluation_needs_no_real_stack_package`
+会屏蔽全部真栈包（向量库 / 记忆引擎 / LLM / ASGI）后跑一遍评测，失败就红。）
 
 ## 三步
 
 ```bash
 git clone <repo-url> && cd thinkback
+uv sync          # 装纯 Python 依赖；不需要起服务
 
 # 1) 跑评测，把规范形态写到临时文件
-python3 tests/script/run_self_contained_evaluation.py \
+uv run python tests/script/run_self_contained_evaluation.py \
     --output-dir /tmp/tb-reports \
     --canonical-out /tmp/tb-canonical.json
 
 # 2) 与仓库里的参考产物逐字比对
-python3 tests/script/run_self_contained_evaluation.py \
+uv run python tests/script/run_self_contained_evaluation.py \
     --output-dir /tmp/tb-reports \
     --compare-canonical tests/eval/reference_self_contained_canonical.json
 

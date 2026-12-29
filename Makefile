@@ -167,10 +167,15 @@ eval:
 # 与 eval 的区别：eval 看的是「通过率有没有跌」，这条看的是「结果与参考
 # 是否逐字一致」—— 前者抓退化，后者抓漂移。ADR-0035。
 #
-# 故意用 python3 而不是 uv run：这条门禁要证明第三方**零第三方依赖**就能
-# 复核，所以不能用项目虚拟环境（那会把依赖装上，掩盖真实成本）。
+# 用 uv run（项目虚拟环境）：评测 import 仓库的核心模块，那些模块的急切
+# 导入链把纯 Python 依赖带进来了（schemas→pydantic、service→loguru、
+# backends/__init__→httpx、repositories/__init__→sqlalchemy/asyncpg）。
+# 裸 python3 跑必然 ModuleNotFoundError。
+#
+# 承诺收窄为「第三方不需要起任何服务（数据库 / Milvus / mem0 / LLM）」，
+# 不是「不需要装任何包」—— 详见 ADR-0035 §关键发现三。
 governance-repro:
-	python3 tests/script/run_self_contained_evaluation.py \
+	uv run python tests/script/run_self_contained_evaluation.py \
 		--output-dir docs/memory/report \
 		--compare-canonical tests/eval/reference_self_contained_canonical.json
 
