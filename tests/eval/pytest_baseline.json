@@ -1093,7 +1093,7 @@
     "tests/unit/test_governance_benchmark_reproducibility.py::test_the_canonical_projection_masks_only_the_timestamp",
     "tests/unit/test_governance_benchmark_reproducibility.py::test_the_committed_reference_covers_every_case_in_the_baseline",
     "tests/unit/test_governance_benchmark_reproducibility.py::test_the_committed_reference_matches_a_fresh_run",
-    "tests/unit/test_governance_benchmark_reproducibility.py::test_the_evaluation_needs_no_third_party_package",
+    "tests/unit/test_governance_benchmark_reproducibility.py::test_the_evaluation_needs_no_real_stack_package",
     "tests/unit/test_governance_benchmark_reproducibility.py::test_the_reference_reports_full_pass_and_all_eleven_categories",
     "tests/unit/test_governance_benchmark_reproducibility.py::test_the_reproduction_guide_agrees_with_the_reference",
     "tests/unit/test_governance_benchmark_reproducibility.py::test_two_runs_produce_byte_identical_canonical_output",
