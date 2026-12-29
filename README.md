@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — pluggable memory service for enterprise AI assistants" width="100%">
+<img src="assets/hero.svg" alt="Thinkback — memory governance service for enterprise AI assistants" width="100%">
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
@@ -19,13 +19,13 @@
 
 **English** · [Chinese](README.zh-CN.md)
 
-**A pluggable memory service for enterprise AI assistants.** Thinkback turns assistant
-events into recallable, governable memory across three layers — raw rounds (L1), session
-context (L2), durable facts (L3) — exposed over HTTP, gRPC and MCP. The L3 memory engine is
-pluggable: a capability-declaring engine port plus an engine registry, selected with
-`MEMORY_ENGINE` (default `mem0`). Governance stays in the service layer and does not change
-when the engine does: pre-retrieval admission, retention, erase with per-location proof, an
-append-only audit trail, and an honest `degraded` flag.
+**A memory governance service for enterprise AI assistants, with a pluggable L3 engine.**
+Thinkback turns assistant events into recallable, governable memory across three layers —
+raw rounds (L1), session context (L2), durable facts (L3) — exposed over HTTP, gRPC and MCP.
+Governance lives in the service layer, not in the engine: pre-retrieval admission, retention,
+erase with per-location proof, an append-only audit trail, and an honest `degraded` flag. The
+L3 memory engine itself is pluggable — a capability-declaring engine port plus an engine
+registry, selected with `MEMORY_ENGINE` (default `mem0`, with `hindsight` also shipped).
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -141,13 +141,35 @@ memory — `policy_version`, `extraction_prompt_version`, `extractor`, `trust_le
 
 | Capability | What it does |
 | --- | --- |
-| **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards. If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". **The caller supplies `requester` and `group_ids`; the service does not authenticate them.** Set `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to have the authenticating gateway inject both values and make the service reject mismatched claims. The gateway must strip client-supplied copies of these headers. A requester may differ from `user_id` for legitimate proxy access. |
+| **Identity-gated recall** (ADR-0022) | An access-control layer in the recall path, checked from a `requester` identity and enforced **inside the retrieval query**, not by trimming results afterwards (engines that cannot filter before top-k degrade visibly — see [What governance does, and where it stops](#what-governance-does-and-where-it-stops)). If a deployment turns admission on and a request arrives without an identity, it fails closed — it never silently degrades to "no filtering". **The caller supplies `requester` and `group_ids`; the service does not authenticate them.** Set `TRUSTED_REQUESTER_HEADER` and `TRUSTED_GROUPS_HEADER` to have the authenticating gateway inject both values and make the service reject mismatched claims. The gateway must strip client-supplied copies of these headers. A requester may differ from `user_id` for legitimate proxy access. |
 | **Four-state action semantics** (ADR-0023) | Recall returns a suggested action, not just items: `answer`, `answer_redacted` (visible but detail-limited), `refuse` (it exists and you may not see it), `no_memory`. Plus `filtered_out`, a count only — never the blocked content. |
 | **Erase proof, signed by the service** (ADR-0020) | Salted SHA-256 digests per storage location, so the digest matches the content at that location. Every scan records one of three verdicts — `not_found`, `found`, `not_scannable`. "Couldn't look" is reported, never folded into "not there". `vector_store`, `engine_history` and `local_index` are really re-queried; `backups` is always reported `not_scannable` because snapshots are out of the service's hands. The proof is still service-attested. **The independent verifier (ADR-0024) now exists**: `thinkback-verify-erase` re-checks a proof against the stores directly — without starting the service and without trusting the service's own scan verdicts — and reports its own conclusion (exit 0 = clean, 1 = residue found, 2 = could not verify). |
 | **Five declared erase tiers** (ADR-0001, ADR-0026) | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`. `backup_expiry` exists to say "we cleared what we control; snapshots are out of our hands" — it never claims the text is gone. `processing_stopped` is a fifth tier for "keep the bytes, stop touching them" — an active declaration, not an admission of capability. In a real deployment an erase lands on `logical` (a controllable location may still hold text, or the engine cannot purge its history) or on `backup_expiry` / `processing_stopped`, because `backups` is always `not_scannable` and therefore always residual; `physical` is only reachable when a backup scan reports clean, which no scanner does today, and `unreachable` is the ceiling when the engine lacks scope deletion. |
 | **A pluggable engine port with declared capabilities** (ADR-0016) | The L3 engine sits behind the `MemoryEngine` port with 13 capability flags (hybrid keyword search, point lookup, history purge, source-ref lookup, pre-top-k filters…). Required capabilities (`RETAIN` / `RECALL` / `SCOPED_ERASE`) are validated at startup; a missing optional one degrades visibly (no `HISTORY_PURGE` caps the erase tier at `logical`). An engine registry (`memory/backends/registry.py`) maps `MEMORY_ENGINE` to an adapter factory; two adapters ship with the package — `mem0` (the default: Mem0 Library + Milvus) and `hindsight` (Hindsight HTTP API). Unknown engine names fail at assembly/startup instead of falling back. |
 | **Degradation is data, not a log line** | Every recall carries `degraded` + `degradation_reasons`; the admin console reads the same `/health/detail` and L3 queue status the service exposes. |
 | **Mutation-tested suite** | `make check` runs a mutation audit over the domain and evaluation baselines, not just coverage. A suite that passes everything still gets checked for whether it would catch a change. |
+
+### What governance does, and where it stops
+
+The governance **contract** is the service's, and it does not change when the engine does.
+The governance **strength** is a function of the selected engine's declared capabilities —
+and the service says so out loud instead of pretending otherwise.
+
+| Engine capability | Present | Missing |
+| --- | --- | --- |
+| `RETRIEVE_FILTERS_BEFORE_TOPK` | Admission filters are pushed into the retrieval query — unauthorized records never consume a top-k slot. | Admission degrades to "retrieve then trim": unauthorized records **can** occupy top-k slots, so a recall may return fewer usable items. Reported as `degraded` with `engine_admission_filter_unsupported`. |
+| `HISTORY_PURGE` | The engine can clear its own extraction history and raw messages. | The erase tier is capped at `logical` and the residual location is named in the proof. `physical` is never claimed. |
+| `CALLER_EXTRACTION` | Thinkback can own the extraction step and run its attribution check on the result. | `extraction_mode=own` is refused at startup rather than silently handing caller-extracted facts to an engine that would re-extract them. |
+
+Two engines ship with the package, and they are **not** equivalent in strength: the default
+`mem0` adapter declares all three; the `hindsight` adapter declares none of them, so it
+degrades visibly on each. Check what a given deployment actually gets with
+`GET /v2/memory/l3/background-status` and the `degradation_reasons` on every recall.
+
+Also worth stating plainly: the vector store is still Milvus-bound in the default adapter
+(ADR-0019 is `partially implemented`), and `retention`, `decay` and `admission` all ship
+**off** — enabling admission also requires configuring a trusted identity source, otherwise
+the service refuses to start (ADR-0033).
 
 ### We don't compete on agent-memory capability leaderboards
 

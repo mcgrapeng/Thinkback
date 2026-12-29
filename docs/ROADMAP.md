@@ -39,10 +39,11 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 
 ## Next milestones (2026-12-28)
 
-Positioning: **a pluggable memory service for enterprise AI assistants.** Three-layer memory
-and the governance contract stay in the service; the L3 engine is selectable through
-`MEMORY_ENGINE` (registry: `src/thinkback/memory/backends/registry.py`, default `mem0`,
-with `hindsight` as the second bundled adapter).
+Positioning: **a memory governance service for enterprise AI assistants, with a pluggable L3
+engine.** Three-layer memory and the governance contract stay in the service; the L3 engine is
+selectable through `MEMORY_ENGINE` (registry: `src/thinkback/memory/backends/registry.py`,
+default `mem0`, with `hindsight` as the second bundled adapter). Governance *strength* varies
+with the selected engine's declared capabilities — see the capability table in the README.
 
 1. **P0 · Second engine adapter (in progress).** Land a `MemoryEngine` adapter beyond the
    default `mem0` (required: `RETAIN`, `RECALL`, `SCOPED_ERASE`; optional capabilities

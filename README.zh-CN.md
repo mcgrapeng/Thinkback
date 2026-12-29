@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback —— 企业 AI 助手的可插拔记忆服务" width="100%">
+<img src="assets/hero.svg" alt="Thinkback —— 企业 AI 助手的记忆治理服务" width="100%">
 
 <p>
   <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>
@@ -19,7 +19,7 @@
 
 [English](README.md) · **简体中文**
 
-**企业 AI 助手的可插拔记忆服务。** Thinkback 把助手事件变成可召回、可治理的三层记忆 —— 原始对话轮次（L1）、会话上下文（L2）、持久事实（L3）—— 通过 HTTP、gRPC 和 MCP 对外提供。L3 记忆引擎可插拔：一个声明能力的引擎端口加上引擎注册表，用 `MEMORY_ENGINE` 选择（默认 `mem0`）。治理契约留在服务层，不随引擎改变：检索前准入、保留、带逐位置证明的擦除、只追加审计，以及诚实的 `degraded` 标志。
+**企业 AI 助手的记忆治理服务，L3 引擎可插拔。** Thinkback 把助手事件变成可召回、可治理的三层记忆 —— 原始对话轮次（L1）、会话上下文（L2）、持久事实（L3）—— 通过 HTTP、gRPC 和 MCP 对外提供。治理留在服务层而不是引擎里：检索前准入、保留、带逐位置证明的擦除、只追加审计，以及诚实的 `degraded` 标志。L3 记忆引擎本身可插拔 —— 一个声明能力的引擎端口加上引擎注册表，用 `MEMORY_ENGINE` 选择（默认 `mem0`，随包另带 `hindsight`）。
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -122,13 +122,32 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 | 能力 | 做什么 |
 | --- | --- |
-| **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。**调用方提供 `requester` 与 `group_ids`；服务不对它们做认证。** 配置 `TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER` 后，由认证网关注入二者，服务拒绝不一致的自报值；网关必须先剥离客户端同名头。合法代理访问时，请求者可以不同于 `user_id`。 |
+| **按身份判定的召回**（ADR-0022） | 召回路径上的准入层，按 `requester` 身份判定，并且**在检索查询里**执行过滤，不是先取回再裁剪（不能在 ANN 前过滤的引擎会可见地降级 —— 见[治理做到哪一步，到哪里为止](#治理做到哪一步到哪里为止)）。部署打开准入后，不带身份的请求一律拒绝（fail-closed），绝不静默退化成「不过滤」。**调用方提供 `requester` 与 `group_ids`；服务不对它们做认证。** 配置 `TRUSTED_REQUESTER_HEADER` 与 `TRUSTED_GROUPS_HEADER` 后，由认证网关注入二者，服务拒绝不一致的自报值；网关必须先剥离客户端同名头。合法代理访问时，请求者可以不同于 `user_id`。 |
 | **四态动作语义**（ADR-0023） | 召回不只返回条目，还返回建议动作：`answer`、`answer_redacted`（可见但明细受限）、`refuse`（存在但你不能看）、`no_memory`。外加 `filtered_out` —— **只有条数，绝不含有被挡的内容**。 |
 | **由服务签发的擦除证明**（ADR-0020） | 按存储位置分列的带盐 SHA-256（HMAC），散列与那个位置的内容一一对应。每次扫描记三态结论 —— `not_found`、`found`、`not_scannable`。「没法看」会被如实说出来，绝不并进「不在了」。`vector_store`、`engine_history` 与 `local_index` 是真回查的；`backups` 恒为 `not_scannable`（快照不在服务控制范围内）。这份证明仍属服务自证。**独立核验器（ADR-0024）现已落地**：`thinkback-verify-erase` 直接对存储重新核对一份证明 —— 不启动服务、也不采信服务自己的扫描结论 —— 并给出自己的结论（退出码 0 = 干净，1 = 发现残留，2 = 无法核验）。 |
 | **五档擦除声明**（ADR-0001、ADR-0026） | `unreachable` / `logical` / `physical` / `backup_expiry` / `processing_stopped`。`backup_expiry` 的存在是为了说「我们可控的地方清了，快照不在手里」—— 它从不宣称原文已消失。`processing_stopped` 是第五档：字节留着，但声明不再碰它 —— 是一项主动声明，不是能力不足的自白。真实部署里一次擦除落在 `logical`（某个可控位置仍可能留有正文，或引擎清不掉历史）或 `backup_expiry` / `processing_stopped`，因为 `backups` 恒为 `not_scannable`、因而恒为残留；`physical` 只在备份扫描报告干净时可达，而目前没有任何扫描器会这样报；`unreachable` 需要引擎缺范围擦除能力。 |
 | **声明能力位的可插拔引擎端口**（ADR-0016） | L3 引擎位于带 13 个能力位的 `MemoryEngine` 端口之后（混合关键词检索、点查、历史清理、按来源引用查找、ANN 前过滤…）。服务在启动期校验必需能力（`RETAIN` / `RECALL` / `SCOPED_ERASE`），缺可选能力时可见地降级（没有 `HISTORY_PURGE` 时擦除档位封顶为 `logical`）。引擎注册表（`memory/backends/registry.py`）把 `MEMORY_ENGINE` 映射到适配器工厂；随包提供两个适配器 —— `mem0`（默认：Mem0 Library + Milvus）与 `hindsight`（Hindsight HTTP API）。未注册的名字在装配/启动期直接报错，不静默回落。 |
 | **降级是数据，不是日志行** | 每次召回都带 `degraded` + `degradation_reasons`；治理台读的是服务同一套 `/health/detail` 与 L3 队列状态。 |
 | **变异测试过的测试套件** | `make check` 会跑变异审计与评测基线，不只是覆盖率。全绿的套件仍要检查「真改坏了它能不能抓到」。 |
+
+### 治理做到哪一步，到哪里为止
+
+治理的**契约**归服务，不随引擎改变；治理的**强度**取决于所选引擎声明了哪些能力 ——
+服务会把这件事说出来，而不是假装它不存在。
+
+| 引擎能力位 | 有 | 没有 |
+| --- | --- | --- |
+| `RETRIEVE_FILTERS_BEFORE_TOPK` | 准入条件被拼进检索查询 —— 越权记录不占 top-k 名额。 | 准入退化为「取回后裁剪」：越权记录**会**占掉 top-k 名额，因此一次召回可能返回更少可用条目。响应带 `degraded` 与 `engine_admission_filter_unsupported`。 |
+| `HISTORY_PURGE` | 引擎能清掉自己的抽取历史与原始消息。 | 擦除档位封顶 `logical`，残留位置如实登记在证明里。**从不**宣称 `physical`。 |
+| `CALLER_EXTRACTION` | Thinkback 可以自己抽取，并对抽取结果做归属校验。 | `extraction_mode=own` 在启动期被拒，而不是把调用方已抽好的事实悄悄交给一个会再抽一遍的引擎。 |
+
+随包两个引擎的**强度并不对等**：默认的 `mem0` 适配器声明了上面三项；`hindsight`
+适配器一项都没声明，于是每项都可见地降级。某个部署实际拿到什么，用
+`GET /v2/memory/l3/background-status` 与每次召回的 `degradation_reasons` 查。
+
+还有两件要说清楚的：默认适配器的向量库**仍绑定 Milvus**（ADR-0019 标的是
+`partially implemented`）；`retention`、`decay`、`admission` 三个开关**默认全关** ——
+而打开准入还必须同时配可信身份源，否则服务拒绝启动（ADR-0033）。
 
 ### 我们不参加代理记忆能力的排行榜
 
