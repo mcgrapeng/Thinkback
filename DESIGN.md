@@ -697,5 +697,6 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 | `web/src/overlay-motion.test.ts` | 弹层动画类用 `[data-state=…]` 选择器挂（不用 Tailwind 变体）、四向出入场齐；环境动效（非弹层）在显式白名单里 |
 | `web/src/flip-motion.test.ts` | FLIP 只动 transform、走 token、尊重 reduced-motion；行上无入场动画 |
 | `web/src/semantics-consistency.test.ts` | 可访问名不吞正文、移动卡带 user_id、中文旁白、填充与描边同源 |
+| `web/src/lib/memory-graph.test.ts` | 图谱只画条目里已有的关系（归属 / 槽位 / 来源会话）；三维度前缀不撞名；不存在的边不编造 |
 
 改完跑 `cd web && npx vitest run`。

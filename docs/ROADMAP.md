@@ -11,7 +11,7 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 - Idempotent writes via `request_id` / `round_id` fingerprints
 - Explicit `degraded=True` signal with `degradation_reasons`
 - Scoped deletes (`MEMORY` / `SESSION` / `ALL`) with tombstones
-- Admin dashboard (React 19, 7 pages, Cmd-K, keyboard nav, URL deep links)
+- Admin dashboard (React 19, 8 pages, Cmd-K, keyboard nav, URL deep links)
 - Internal-network deployment: no API key on the business surface, per-client-IP rate limit, `Idempotency-Key` replay safety
 - Namespace-scoped memory with per-type profiles (admission, retention, TTL) in `profiles/`
 - K8s-native liveness/readiness probes, Prometheus metrics, Alembic migrations
@@ -21,13 +21,14 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 
 - **Webhook event delivery** — `memory.extracted`, `memory.superseded`, `memory.deleted`, `task.completed`
 - **Python SDK** (`thinkback-py`) — type-safe client with retry + idempotency
+- **Memory graph view** — shipped: the admin console's Graph page lays out one page of
+  memories by user, conflict slot and source session (sampled, at most 200 per view).
 
 ## v1.2 (Planned)
 
 - **TypeScript SDK** (`@thinkback/sdk`) — browser + Node.js client
 - **Tenant isolation** — per-tenant quotas, scoped admin views (today the isolation unit is `namespace`, not a tenant)
 - **SSO integration** — OAuth2 / OIDC for admin dashboard
-- **Memory graph view** — visualize linked memories in the admin dashboard
 - **Batch operations** — bulk delete / export / import memories
 
 ## Future

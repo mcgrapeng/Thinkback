@@ -93,7 +93,7 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 | **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | The governance contract, the engine port behind it, and where it stops |
 | **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow, the pluggable engine port and registry |
 | **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall, then gate recall by identity |
-| **04** | [Admin console](#04--admin-console) | Seven pages |
+| **04** | [Admin console](#04--admin-console) | Eight pages |
 | **05** | [Operating it](#05--operating-it) | Performance, config, layout |
 | **06** | [License](#06--license) | Apache 2.0, commercial use permitted |
 | **07** | [Reference](#07--reference) | API surface, FAQ, doc index |
@@ -488,7 +488,7 @@ integration in [docs/MCP.md](docs/MCP.md).
 
 ## 04 · Admin console
 
-Seven pages covering the full path from system health down to verifying a single memory.
+Eight pages covering the full path from system health down to verifying a single memory.
 The [screenshot tour](#what-it-looks-like) shows the current interface.
 
 <table>
@@ -552,10 +552,17 @@ Lists the current API contract and error codes as a reference for the team wirin
 Thinkback in.
 
 </td>
+<td width="50%" valign="top">
+
+**Memory graph**
+
+One page of memories laid out as a force-directed graph by user, conflict slot and source session; click a node to see what it connects to. Sampled from the most recent page (at most 200), with edges only from fields the items already carry.
+
+</td>
 </tr>
 </table>
 
-The seven pages are Overview, Memories, Tasks, Govern, Audit, Config and Integration.
+The eight pages are Overview, Memories, Graph, Tasks, Govern, Audit, Config and Integration.
 Integration is a reference sheet rather than a control surface.
 
 <img src="assets/rule.svg" alt="" width="100%">
