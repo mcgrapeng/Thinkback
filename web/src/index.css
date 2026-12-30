@@ -1,10 +1,22 @@
 @import "@fontsource/geist-mono/400.css";
 @import "@fontsource/geist-mono/500.css";
 /* 界面字体：过渡型衬线（方括号衬线、中等对比、升部斜切），latin 400/500/600。
-   中文回退链在 --font-sans 里 —— Fraunces 没有汉字字形，中文走系统字体。 */
+   Fraunces 没有汉字字形；中文不再回退到系统字体，改由自托管的 Noto Sans SC
+   承接 —— 原因见 --font-sans 的注释。 */
 @import "@fontsource/fraunces/latin-400.css";
 @import "@fontsource/fraunces/latin-500.css";
 @import "@fontsource/fraunces/latin-600.css";
+/* 中文自托管（OFL-1.1，SIL 开源字体许可）。只取简体中文子集（各字重 1 个
+   woff2，约 1.1MB，浏览器按 unicode-range 按需拉取）。
+   为什么不能用系统字体：mac 上是 PingFang SC，Linux CI 上是容器自带的 CJK
+   字体 —— 两者字形与字宽不同，视觉回归基线只能在「生成它的那个系统」上匹配，
+   开发者在自己机器上跑 visual 必红。
+   为什么是 chinese-simplified 而不是 400.css：400.css 按 unicode-range 切成
+   98 个分片，而 chinese-simplified-400.css 是 1 个完整简体字库，跨平台确定
+   性一致（同一文件、同一子集表）。 */
+@import "@fontsource/noto-sans-sc/chinese-simplified-400.css";
+@import "@fontsource/noto-sans-sc/chinese-simplified-500.css";
+@import "@fontsource/noto-sans-sc/chinese-simplified-600.css";
 @import "tailwindcss";
 /* 扫描 @appica/ui-react 的组件类名（v4 默认忽略 node_modules；漏了这行组件会裸奔）。
    只扫 dist、不引入它的 styles.css：那份文件会重定义全站 token 与 base 层
@@ -317,10 +329,15 @@
   --color-muted-foreground: var(--foreground-muted);
   /* 字体与圆角 */
   /* 界面字体（2026-12-17）：从 Geist Sans 换成 Fraunces —— 过渡型衬线，方括号衬线、
-     中等对比、升部斜切。中文不在 Fraunces 里，走下面的回退链。
-     数字仍是 Geist Mono（--font-mono）：ID / 时间戳 / 代码需要等宽对齐，衬线做不到。 */
-  --font-sans: "Fraunces", -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", monospace;
+     中等对比、升部斜切。中文不在 Fraunces 里，走 "Noto Sans SC"（自托管）。
+     中文不再回退系统字体（2026-12-30）：mac 用 PingFang SC、Linux CI 用容器字体，
+     同一段中文在两端的字宽与换行都不同，视觉回归基线跨平台对不上。自托管后
+     两端用的是同一个 woff2 文件里的同一套字形。系统字体仍保留在最后兜底
+     （字体文件加载失败时不至于无字可显），但正常路径命中不到它们。
+     数字仍是 Geist Mono（--font-mono）：ID / 时间戳 / 代码需要等宽对齐，衬线做不到。
+     等宽栈同样放 Noto Sans SC —— 代码块里出现中文注释时不能退回系统字体。 */
+  --font-sans: "Fraunces", "Noto Sans SC", -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", "JetBrains Mono", monospace;
   /* 字标不走字体：它是构造几何（layout.tsx 的 WORDMARK 路径），所以没有 --font-display。
      旧实现用 Caveat Brush 手写体（67KB woff2），与标记的直线/直角几何不是一套语言。 */
   /* 正文 15px（body 声明的 0.9375rem）。

@@ -1,0 +1,47 @@
+# 临时诊断 workflow：在 CI 的 Linux runner 上采集渲染指纹，用来判断
+# 「自托管中文字体 + Chromium 旗标」能否让 mac 与 Linux 渲染一致。
+# 不生成、不修改任何基线文件。验证完成后连同本文件一起删除。
+name: Font Probe (Linux)
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 系统 CJK 字体与 fontconfig 现状
+        run: |
+          echo "=== fc-list 版本 ==="
+          fc-list --version || true
+          echo "=== 中文字体（lang=zh）==="
+          fc-list :lang=zh | head -20 || true
+          echo "=== 字体总数 ==="
+          fc-list | wc -l || true
+          echo "=== fontconfig 配置（LCD/hint）==="
+          grep -rl "lcd" /etc/fonts/conf.d/ 2>/dev/null | head || true
+          grep -rh "lcddefault\|rgba\|hintslight" /etc/fonts/conf.d/ 2>/dev/null | head || true
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: 采集指纹（自托管 Noto，四种旗标组合）
+        working-directory: web
+        run: PROBE_TAG=linux PROBE_OUTDIR=/tmp node probe-ci.mjs > /tmp/probe-noto.json && cat /tmp/probe-noto.json
+      - name: 采集对照组（系统字体，证明不自托管必不一致）
+        working-directory: web
+        run: PROBE_TAG=linux PROBE_OUTDIR=/tmp PROBE_SYSTEM_FONT=1 PROBE_VARIANTS=default node probe-ci.mjs > /tmp/probe-sys.json && cat /tmp/probe-sys.json
+      - name: 上传 Linux 指纹与截图
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-font-probe
+          path: |
+            /tmp/probe-*.json
+            /tmp/linux-*.png
+          if-no-files-found: error
