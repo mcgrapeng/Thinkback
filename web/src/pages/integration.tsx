@@ -95,7 +95,12 @@ const FACTS = [
   { icon: AlertTriangle, title: "错误码 TB-1xxx", desc: "标准化错误响应" },
 ];
 
-const APPEND_CURL = `# 写入一条事件（写操作，带幂等键）
+/** curl 示例的**注释**过翻译（英文界面不该漏中文），示例数据保持中文 ——
+ * 那是「用户说的话」，不是界面文案。
+ *
+ * 写成函数而不是常量：常量在模块加载时就固定了语言，切语言不会重算。 */
+function appendCurl(t: (key: string) => string): string {
+  return `${t("# 写入一条事件（写操作，带幂等键）")}
 curl -X POST https://thinkback.internal/v2/memory/events \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: idem_001" \\
@@ -113,10 +118,12 @@ curl -X POST https://thinkback.internal/v2/memory/events \\
     "namespace": "thinkback"
   }'
 
-# 异步模式下返回 status="accepted"，轮询任务取终态
+${t("# 异步模式下返回 status=\"accepted\"，轮询任务取终态")}
 curl -X GET "https://thinkback.internal/v2/memory/tasks/task_123?user_id=u_8421"`;
+}
 
-const RECALL_CURL = `# 召回记忆（读操作：不带幂等键，不进幂等缓存）
+function recallCurl(t: (key: string) => string): string {
+  return `${t("# 召回记忆（读操作：不带幂等键，不进幂等缓存）")}
 curl -X POST https://thinkback.internal/v2/memory/recall \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -126,9 +133,12 @@ curl -X POST https://thinkback.internal/v2/memory/recall \\
     "l3_limit": 5,
     "namespace": "thinkback"
   }'`;
+}
 
-const ADMIN_CURL = `# 管理面：内网直连，无鉴权头
+function adminCurl(t: (key: string) => string): string {
+  return `${t("# 管理面：内网直连，无鉴权头")}
 curl -X GET https://thinkback.internal/admin/api/overview`;
+}
 
 function CopyButton({ text, label = "已复制" }: { text: string; label?: string }) {
   const { t } = useTranslation();
@@ -396,17 +406,18 @@ export function IntegrationPage() {
               {t("擦除后不可重写")}
             </dt>
             <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
-              某轮被 <code className="font-mono text-foreground-emphasis">erase</code>{" "}
-              物理擦除后，重放同一 <code className="font-mono">round_id</code> 会返回 409
-              （TB-1005，round_id conflict）——调用方必须换一个新的{" "}
-              <code className="font-mono">round_id</code>。
+              {t("某轮被")} <code className="font-mono text-foreground-emphasis">erase</code>{" "}
+              {t("物理擦除后，重放同一")} <code className="font-mono">round_id</code>{" "}
+              {t("会返回 409（TB-1005，round_id conflict）——调用方必须换一个新的")}{" "}
+              <code className="font-mono">round_id</code>
+              {t("。")}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
             <dt className="section-label break-words sm:w-56 sm:shrink-0 sm:pt-0.5">{t("限流（429）")}</dt>
             <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
-              业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带{" "}
-              <code className="font-mono">Retry-After</code> 头，调用方应退避重试。
+              {t("业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带")}{" "}
+              <code className="font-mono">Retry-After</code> {t("头，调用方应退避重试。")}
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-4 sm:flex-row sm:gap-6">
@@ -414,9 +425,9 @@ export function IntegrationPage() {
               {t("业务级幂等键 operation_id")}
             </dt>
             <dd className="min-w-0 break-words text-sm leading-relaxed text-foreground-muted">
-              删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带{" "}
+              {t("删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带")}{" "}
               <code className="font-mono text-foreground-emphasis">operation_id</code>
-              ，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。
+              {t("，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。")}
             </dd>
           </div>
         </dl>
@@ -430,9 +441,9 @@ export function IntegrationPage() {
           <Code2 className="size-4" /> Quick Start
         </h2>
         <div className="space-y-3">
-          <CodeBlock title="写入一条事件" code={APPEND_CURL} />
-          <CodeBlock title="召回相关记忆" code={RECALL_CURL} />
-          <CodeBlock title="调用管理端点" code={ADMIN_CURL} />
+          <CodeBlock title="写入一条事件" code={appendCurl(t)} />
+          <CodeBlock title="召回相关记忆" code={recallCurl(t)} />
+          <CodeBlock title="调用管理端点" code={adminCurl(t)} />
         </div>
         {/* break-words：这段正文含长英文标识符
             （event[event_id, source, role, payload, occurred_at]），在 200%
@@ -444,7 +455,8 @@ export function IntegrationPage() {
           )}{" "}
           <code className="font-mono">src/thinkback/memory/schemas.py</code>
           {t("，接口文档见")}{" "}
-          <code className="font-mono">/docs</code>。
+          <code className="font-mono">/docs</code>
+          {t("。")}
         </p>
       </section>
 

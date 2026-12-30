@@ -1182,7 +1182,15 @@
 }
 .aurora-scrim {
   /* 两头压暗、中间露出极光：左侧是主数字/正文区，右侧是趋势读数区，
-     两处都需要近黑底才过 AA；极光作为「中景」从 46% 到 84% 透出来。 */
+     两处都需要近黑底才过 AA；极光作为「中景」从 44% 渐显、78% 起压回实心。
+
+     右舱的文字从 80.2% 开始（实测 1440px：过去 24h / 下次刷新 / 上次同步
+     都在 x=1148–1367，canvas 宽 1310 ⇒ 80.2%–97%）。旧实现到 86% 才压到
+     82% 不透明、93% 才全实心，于是这些 12–14px 的 --foreground-muted 灰字
+     （rel-lum 0.2542）压在极光最亮的一段上，实测对比度 2.66–3.94:1
+     （AA 要 4.5:1）。极光最亮处就在 50–76%，所以把实心段提前到 78%
+     不损失主视觉 —— 亮带整段都还在窗口里。
+     实际档位：0–44% 实心 → 55% 七成 → 64–70% 全透 → 78% 起实心。 */
   background: linear-gradient(
     to right,
     var(--background) 0%,
@@ -1190,23 +1198,27 @@
     color-mix(in oklab, var(--background) 70%, transparent) 55%,
     transparent 64%,
     transparent 70%,
-    color-mix(in oklab, var(--background) 58%, transparent) 78%,
-    color-mix(in oklab, var(--background) 82%, transparent) 86%,
-    var(--background) 93%,
+    var(--background) 78%,
     var(--background) 100%
   );
 }
 /* 窄屏是单列纵向布局：极光改为只在中段露一条（上下都压暗），
-   否则文字会直接压在亮色极光上（灰字压浅蓝，对比度掉到 2:1 以下）。 */
+   否则文字会直接压在亮色极光上（灰字压浅蓝，对比度掉到 2:1 以下）。
+
+   实测 390px 的纵向落点（canvas 高 460）：标签 5.7–8.9%、主数字 14.6–30.2%、
+   正文 36.1–46.1%、右舱文字 73.0–94.6% ⇒ 唯一无字窗口是 46.5%–73%。
+   旧实现在 32%–44% 就开始放亮，正文那段（16px 灰字）压在极光上实测
+   1.69:1。实际档位：0–47% 实心 → 54–66% 全透 → 73% 起实心，两端都在文字
+   边缘之前压回去。 */
 @media (max-width: 767px) {
   .aurora-scrim {
     background: linear-gradient(
       to bottom,
       var(--background) 0%,
-      var(--background) 22%,
-      color-mix(in oklab, var(--background) 70%, transparent) 32%,
-      color-mix(in oklab, var(--background) 55%, transparent) 44%,
-      var(--background) 62%,
+      var(--background) 47%,
+      transparent 54%,
+      transparent 66%,
+      var(--background) 73%,
       var(--background) 100%
     );
   }

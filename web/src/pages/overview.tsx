@@ -657,9 +657,9 @@ export function OverviewPage() {
                       <span className="font-mono text-lg tabular-nums text-foreground-emphasis">
                         {throughput.recall_ok.per_minute}
                       </span>{" "}
-                      次 / 分钟
+                      {t("次 / 分钟")}
                       <span className="block text-xs text-foreground-soft">
-                        后端未提供逐格分布
+                        {t("后端未提供逐格分布")}
                       </span>
                     </p>
                   )}

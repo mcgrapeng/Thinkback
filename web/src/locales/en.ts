@@ -220,7 +220,6 @@ const en: Record<string, string> = {
   "后端未提供 24h 趋势数据": "Backend did not provide 24h trend data",
   "下方为当前快照值，30s 刷新一次": "Showing the current snapshot, refreshed every 30s",
   "下次刷新 ·": "Next refresh ·",
-  "秒": "s",
   "较上次刷新": "vs last refresh",
   "增加 {{delta}}": "+{{delta}}",
   "减少 {{delta}}": "-{{delta}}",
@@ -454,6 +453,31 @@ const en: Record<string, string> = {
     "Auth: none. The business plane does not authenticate callers; reachability on the internal network constrains them.",
   "鉴权：无。管理面同样只靠内网可达性约束调用方。":
     "Auth: none. The admin plane likewise relies only on internal reachability.",
+  // 端点表第一行的描述 —— 旧实现里少了「写入」两个字，与后面那条
+  // 「一条原始事件…」不是同一个 key，英文界面会静默回退成中文。
+  "写入一条原始事件（event_id 即幂等锚点），触发 L1/L2 更新与 L3 沉淀":
+    "Append one raw event (event_id is the idempotency anchor), triggering L1/L2 updates and L3 extraction",
+  // 擦除后不可重写 / 限流 / operation_id 三段正文（原先是裸 JSX 文本，
+  // 英文界面整段漏中文）。
+  "某轮被": "Once a round has been",
+  "物理擦除后，重放同一": "physically erased, replaying the same",
+  "会返回 409（TB-1005，round_id conflict）——调用方必须换一个新的":
+    "returns 409 (TB-1005, round_id conflict) — the caller has to use a new",
+  "。": ".",
+  "业务面按客户端 IP 分桶：600 请求/分钟、突发 50。超限返回 429（TB-1007）并带":
+    "The business plane buckets by client IP: 600 requests/min with a burst of 50. Over the limit returns 429 (TB-1007) with a",
+  "头，调用方应退避重试。": "header; callers should back off and retry.",
+  "删除 / 下架 / 擦除 / 编辑 / 重建在请求体里带":
+    "Delete / suppress / erase / edit / rebuild carry",
+  "，同一 operation_id 的重复提交会合并到同一个后台任务，与 Idempotency-Key 是两套机制。":
+    " in the request body; repeated submissions with the same operation_id merge into one background task — a separate mechanism from Idempotency-Key.",
+  // curl 示例里的注释（示例数据保持中文，那是「用户说的话」）。
+  "# 写入一条事件（写操作，带幂等键）": "# Append an event (a write; carries an idempotency key)",
+  "# 异步模式下返回 status=\"accepted\"，轮询任务取终态":
+    "# Async mode returns status=\"accepted\"; poll the task for its terminal state",
+  "# 召回记忆（读操作：不带幂等键，不进幂等缓存）":
+    "# Recall memory (a read: no idempotency key, never enters the idempotency cache)",
+  "# 管理面：内网直连，无鉴权头": "# Admin plane: direct over the internal network, no auth header",
   "一条原始事件（event_id 即幂等锚点），触发 L1/L2 更新与 L3 沉淀":
     "Append one raw event (event_id is the idempotency anchor), triggering L1/L2 updates and L3 extraction",
   "按 user / session / query 召回 L1/L2/L3 记忆，返回降级状态与原因":

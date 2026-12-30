@@ -168,8 +168,7 @@ export function OverviewHero({
                       startedAt={dataUpdatedAt || Date.now()}
                       intervalSeconds={refetchSeconds}
                       className="inline"
-                    />{" "}
-                    {t("秒")}
+                    />
                   </span>
                   <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
                 </div>

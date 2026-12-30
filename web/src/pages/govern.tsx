@@ -687,8 +687,8 @@ export function GovernPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="yes">是</SelectItem>
-                    <SelectItem value="no">否</SelectItem>
+                    <SelectItem value="yes">{t("是")}</SelectItem>
+                    <SelectItem value="no">{t("否")}</SelectItem>
                   </SelectContent>
                 </Select>
               </FormField>
@@ -790,7 +790,7 @@ export function GovernPage() {
           // 远低于 44px 触达指引。
           className="inline-flex min-h-11 items-center font-medium text-foreground-intense underline underline-offset-4"
         >
-          任务监控
+          {t("任务监控")}
         </AppLink>{" "}
         {t("跟踪执行状态。")}
       </p>
