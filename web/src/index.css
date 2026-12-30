@@ -6,17 +6,20 @@
 @import "@fontsource/fraunces/latin-400.css";
 @import "@fontsource/fraunces/latin-500.css";
 @import "@fontsource/fraunces/latin-600.css";
-/* 中文自托管（OFL-1.1，SIL 开源字体许可）。只取简体中文子集（各字重 1 个
-   woff2，约 1.1MB，浏览器按 unicode-range 按需拉取）。
+/* 中文自托管（OFL-1.1，SIL 开源字体许可）。
    为什么不能用系统字体：mac 上是 PingFang SC，Linux CI 上是容器自带的 CJK
    字体 —— 两者字形与字宽不同，视觉回归基线只能在「生成它的那个系统」上匹配，
    开发者在自己机器上跑 visual 必红。
-   为什么是 chinese-simplified 而不是 400.css：400.css 按 unicode-range 切成
-   98 个分片，而 chinese-simplified-400.css 是 1 个完整简体字库，跨平台确定
-   性一致（同一文件、同一子集表）。 */
-@import "@fontsource/noto-sans-sc/chinese-simplified-400.css";
-@import "@fontsource/noto-sans-sc/chinese-simplified-500.css";
-@import "@fontsource/noto-sans-sc/chinese-simplified-600.css";
+   为什么用 400.css（分片）而不是 chinese-simplified-400.css（整包）：
+   整包版每个字重是一个 1.1MB 的完整简体字库，三个字重就是 3.3MB —— 实测首屏
+   全部下载（浏览器不按需加载，因为 unicode-range 覆盖了整个简体常用集）。
+   分片版把这个字库按 unicode-range 切成 97 片，每片约 24KB，浏览器只拉
+   页面上真正用到的那些 —— 实测首屏字体降到 300KB 上下。
+   代价是 CSS 变大：每个字重的 400.css 有 102 条 @font-face（gzip 后约 47KB），
+   三个字重共约 140KB CSS。换来的是首屏少下 3MB。 */
+@import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";
+@import "@fontsource/noto-sans-sc/600.css";
 @import "tailwindcss";
 /* 扫描 @appica/ui-react 的组件类名（v4 默认忽略 node_modules；漏了这行组件会裸奔）。
    只扫 dist、不引入它的 styles.css：那份文件会重定义全站 token 与 base 层

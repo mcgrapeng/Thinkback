@@ -44,6 +44,54 @@ const PAGES = [
 
 const THEMES = ["light", "dark"] as const;
 
+/**
+ * 页面上每个可见汉字，是否都被某个**已加载**的 Noto Sans SC 字体面覆盖。
+ *
+ * 这直接证明「渲染出的中文用的是真字形」，而不是间接推断：在页面里跑这个
+ * 函数（page.evaluate 会把函数体带进浏览器执行）。
+ *
+ * 为什么不直接用 document.fonts.check()：它的语义是「用这个族渲染**这串字符串**
+ * 会不会用已加载的字形」，对还没被请求的分片也返回 false —— 分片版下实测：
+ * 「审计日志」返回 false（它的分片未全部下载），而单字「审」「计」「志」都
+ * 返回 true。用整串去查会误判。
+ */
+function chineseGlyphsCoveredByLoadedNoto(): boolean {
+	const noto = [...document.fonts].filter((f) => f.family.includes("Noto Sans SC"));
+	const ranges = noto
+		.filter((f) => f.status === "loaded")
+		.flatMap((f) =>
+			(f.unicodeRange ?? "")
+				.split(",")
+				.map((s) => s.trim().replace(/^U\+/, ""))
+				.filter(Boolean)
+				.map((s) => {
+					const m = s.match(/^([0-9A-Fa-f]+)-([0-9A-Fa-f]+)$/);
+					return m
+						? ([parseInt(m[1], 16), parseInt(m[2], 16)] as const)
+						: ([parseInt(s, 16), parseInt(s, 16)] as const);
+				}),
+		);
+	if (ranges.length === 0) return false;
+
+	// 收集页面上所有可见中文（跳过 script/style 里的文本）
+	const chars = new Set<string>();
+	const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+	while (walker.nextNode()) {
+		const node = walker.currentNode;
+		if (!node) continue;
+		if (node.parentElement?.closest("script,style,noscript")) continue;
+		for (const ch of node.textContent ?? "") {
+			if (/[\u4e00-\u9fff]/.test(ch)) chars.add(ch);
+		}
+	}
+	if (chars.size === 0) return true; // 本页没有中文，不构成约束
+
+	return [...chars].every((ch) => {
+		const cp = ch.codePointAt(0) ?? 0;
+		return ranges.some(([lo, hi]) => cp >= lo && cp <= hi);
+	});
+}
+
 /** 关掉所有动画与过渡，让截图落在稳定的终态。 */
 const FREEZE_CSS = `
   *, *::before, *::after {
@@ -75,23 +123,26 @@ test.describe("视觉回归", () => {
         // 是异步应用的：不等它，截图会拿到 fallback 字体的画面 —— 基线看着
         // 对，渲染其实不对。document.fonts.ready 等的是「所有已用字体加载完」。
         await page.evaluate(() => document.fonts.ready);
-        // fonts.ready 只保证「当前已发起、且确实被用到的字体」就绪。中文字体
-        // 有 1.1MB（OFL 字体整包），font-display 是 swap —— 首帧可能先用系统
-        // 字体画一遍，等字体到了再换过去。若截图正好落在换字中间，拍到的就是
-        // 一次性的回退字形（基线上再也复现不了）。
+        // fonts.ready 只保证「当前已发起、且确实被用到的字体」就绪。
+        // font-display 是 swap —— 首帧可能先用系统字体画一遍，等字体到了再换
+        // 过去。若截图正好落在换字中间，拍到的就是一次性的回退字形
+        // （基线上再也复现不了）。
         //
-        // 判据用 document.fonts.check()：它问的是「用这个字体族+字重渲染这段
-        // 文字时，浏览器会用已加载的字形吗」。不能改成「所有 Noto 面都
-        // loaded」—— 页面上没出现过的字重（比如 500）对应的字体面根本不会被
-        // 请求，状态恒为 unloaded，那样断言永远不成立。
+        // 判据：**页面上每个可见汉字，都被某个已加载的 Noto 字体面覆盖**。
+        // 这直接证明了「渲染出的中文用的是真字形」，而不是间接推断。
+        //
+        // 为什么不用 document.fonts.check()：它的语义是「用这个族渲染这段
+        // 字符串会不会用已加载的字形」，对**还没被请求的分片**也返回 false
+        // —— 分片版下实测：「审计日志」返回 false（它的分片未全部下载），
+        // 而单字「审」「计」「志」都返回 true。用整串去查会误判。
+        //
+        // 为什么不用「所有 Noto 面都 loaded」：页面上没出现过的字重对应的
+        // 字体面根本不会被请求，状态恒为 unloaded。
         await expect
-          .poll(
-            async () =>
-              page.evaluate(() =>
-                document.fonts.check('16px "Noto Sans SC"', "运行时只读视图，敏感值已脱敏"),
-              ),
-            { timeout: 15_000, message: "中文字体（Noto Sans SC）未在 15s 内加载完成" },
-          )
+          .poll(async () => page.evaluate(chineseGlyphsCoveredByLoadedNoto), {
+            timeout: 15_000,
+            message: "中文字体（Noto Sans SC）未在 15s 内加载完成",
+          })
           .toBe(true);
         await page.waitForTimeout(300);
         await page.addStyleTag({ content: FREEZE_CSS });
