@@ -44,7 +44,7 @@ import {
  */
 
 /** 审计覆盖的路由。 */
-const ROUTES = ["/", "/memories", "/tasks", "/govern", "/integration", "/audit", "/config"] as const;
+const ROUTES = ["/", "/memories", "/graph", "/tasks", "/govern", "/integration", "/audit", "/config"] as const;
 
 /** 主题。与视觉回归一致：亮/暗两套都要查 —— 极光在两套里表现不同。 */
 const THEMES = ["light", "dark"] as const;

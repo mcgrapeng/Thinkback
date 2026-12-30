@@ -166,6 +166,14 @@ function buildMemories(count: number) {
     { text: "用户的通勤路线通常是地铁 2 号线转 11 号线。", cls: "personal", type: "fact" },
   ];
   const statuses = ["ACTIVE", "ACTIVE", "ACTIVE", "SUPERSEDED", "DELETED", "SUPPRESSED"];
+  // 用户 / 槽位 / 来源会话都聚成几簇（不是一人一条、一会话一条）：
+  // 记忆图谱页要能看出「同一槽位的记忆互相排斥」「一批记忆共享来源」这类
+  // 结构，一人一条的 mock 只会画成一圈互不相连的辐条。
+  const users = ["u_8421", "u_8422", "u_8423", "u_8424", "u_8425", "u_8426"];
+  // 槽位名保持短（不超过 12 字符）：记忆浏览器在 390px + 200% 根字号下，
+  // flex-wrap 里的长 token（不含空格的字符串）会把容器撑破视口。
+  const slots = ["dietary", "city", "nickname", "tone"];
+  const sessions = ["sess_a1", "sess_a2", "sess_b1", "sess_c1", "sess_c2", "sess_d1"];
   return Array.from({ length: count }, (_, i) => {
     const seed = seeds[i % seeds.length]!;
     const status = statuses[i % statuses.length]!;
@@ -173,7 +181,7 @@ function buildMemories(count: number) {
     return {
       memory_id: `mem_${String(i + 1).padStart(3, "0")}`,
       backend_memory_id: `be_${String(i + 1).padStart(3, "0")}`,
-      user_id: `u_${8000 + i * 17}`,
+      user_id: users[i % users.length]!,
       memory_scope_id: i % 3 === 0 ? "scope_b" : "scope_a",
       memory_status: status,
       memory_type: seed.type,
@@ -181,14 +189,14 @@ function buildMemories(count: number) {
       memory_text: seed.text,
       source_refs:
         i % 4 === 0
-          ? [{ session_id: `sess_${i}`, round_id: `round_${i}` }]
+          ? [{ session_id: sessions[i % sessions.length]!, round_id: `round_${i}` }]
           : [],
       valid_at: `2026-09-${day}T10:20:33`,
       invalid_at: status === "DELETED" ? `2026-10-${day}T12:00:00` : null,
       expires_at: i % 5 === 0 ? `2026-12-${day}T00:00:00` : null,
       last_recalled_at: `2026-09-${day}T16:45:11`,
       recall_count: (i * 7) % 50,
-      conflict_slot: i % 3 === 0 ? "dietary" : null,
+      conflict_slot: i % 7 === 6 ? null : slots[i % slots.length]!,
     };
   });
 }

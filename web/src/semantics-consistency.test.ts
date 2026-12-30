@@ -259,8 +259,9 @@ describe("H1 与侧栏导航同名（F16）", () => {
     ([, to, label]) => ({ to: to!, label: label! }),
   );
 
-  it("侧栏解析出 7 条导航", () => {
-    expect(navItems).toHaveLength(7);
+  it("侧栏解析出 8 条导航", () => {
+    // 2026-12-31：新增「记忆图谱」(/graph) —— 7 → 8 条。
+    expect(navItems).toHaveLength(8);
   });
 
   it("每个页面的 PageHeader title 等于对应侧栏 label", () => {

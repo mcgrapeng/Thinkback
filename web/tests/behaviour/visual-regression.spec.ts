@@ -35,6 +35,7 @@ import { expect, test } from "@playwright/test";
 const PAGES = [
   "/",
   "/memories",
+  "/graph",
   "/tasks",
   "/govern",
   "/audit",

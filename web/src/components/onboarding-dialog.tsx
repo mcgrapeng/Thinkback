@@ -14,6 +14,7 @@ import {
   ListTodo,
   Settings,
   ShieldAlert,
+  Waypoints,
   X,
 } from "lucide-react";
 import { BackgroundPattern } from "@appica/ui-react/background-pattern";
@@ -37,6 +38,12 @@ const PAGES = [
     title: "记忆浏览器",
     desc: "搜索、筛选、查看每条记忆的来源反链（journal 原文）。",
     tip: "点击任意记忆行打开详情；ⓘ 图标解释每个字段含义。",
+  },
+  {
+    icon: Waypoints,
+    title: "记忆图谱",
+    desc: "按用户 / 槽位 / 来源会话展开一页记忆的结构。",
+    tip: "图是纯呈现：每个节点在右侧列表里都是一个可键盘操作的按钮。",
   },
   {
     icon: ListTodo,

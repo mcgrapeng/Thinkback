@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 /** 所有页面路径。 */
-const PAGES = ["/", "/memories", "/tasks", "/govern", "/audit", "/config", "/integration"];
+const PAGES = ["/", "/memories", "/graph", "/tasks", "/govern", "/audit", "/config", "/integration"];
 
 test.describe("P1-8 浮层关闭后焦点回到原处", () => {
   test("命令面板关闭后焦点回到打开它的按钮", async ({ page }) => {

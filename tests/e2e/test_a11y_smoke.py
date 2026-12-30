@@ -30,7 +30,7 @@ from playwright.sync_api import Browser, Page
 AXE_PATH = Path(__file__).resolve().parent / "vendor" / "axe.min.js"
 
 # 治理台全部 7 个路由
-ALL_PAGES = ("/", "/memories", "/tasks", "/govern", "/audit", "/config", "/integration")
+ALL_PAGES = ("/", "/memories", "/graph", "/tasks", "/govern", "/audit", "/config", "/integration")
 
 _THEMES = ("light", "dark")
 

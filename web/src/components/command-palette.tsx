@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText, Cable } from "lucide-react";
+import { Command, Database, ListTodo, Search, Settings, ShieldAlert, ScrollText, Cable, Waypoints } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +32,7 @@ type PageItem = { to: string; label: string; icon: typeof Database };
 const PAGES: PageItem[] = [
   { to: "/", label: "总览 Overview", icon: Command },
   { to: "/memories", label: "记忆浏览器 Memory Browser", icon: Database },
+  { to: "/graph", label: "记忆图谱 Memory Graph", icon: Waypoints },
   { to: "/tasks", label: "任务监控 Tasks", icon: ListTodo },
   { to: "/govern", label: "治理操作 Govern", icon: ShieldAlert },
   { to: "/audit", label: "审计日志 Audit", icon: ScrollText },

@@ -1,0 +1,308 @@
+/** 记忆图谱：把一页记忆条目按「用户 / 槽位 / 来源会话」展开成力导向图。
+ *
+ * 为什么单独一页：现有 7 页都是表格 / 卡片，看不出「同一槽位的记忆互相排斥」
+ * 与「一批记忆共享同一个来源会话」这类结构。图谱把这层结构显式化。
+ *
+ * 诚实边界（页面里写明，不靠用户猜）：
+ *   - 取样不是全量：后端一页最多 200 条，图上是最近取到的那一页；
+ *   - 边只有三种，全部来自条目里已有的字段（归属 / 槽位 / 来源会话）；
+ *     「A 取代了 B」不在数据里，图上没有也不编。
+ *
+ * 无障碍：canvas 是纯呈现层（aria-hidden）；每个节点在右侧列表里是一个真按钮，
+ * 键盘可走完、读屏可读完。图上的颜色只编码记忆状态，与记忆浏览器同一套
+ * `--cat-*`。
+ */
+
+import { useTranslation } from "react-i18next";
+import { useMemo, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { AlertTriangle, Database } from "lucide-react";
+import { useMemoryGraph, GRAPH_SAMPLE_SIZE } from "@/api/queries";
+import type { AdminMemoryItem } from "@/api/client";
+import { PageHeader } from "@/components/page-header";
+import { MemoryGraphCanvas } from "@/components/memory-graph-canvas";
+import { MemoryDetail } from "@/components/memory-detail";
+import { StaleIndicator } from "@/components/stale-indicator";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { SkeletonLines } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/empty-state";
+import { MEMORY_STATUS_ORDER } from "@/components/distribution-bars";
+import { useReturnFocus } from "@/lib/use-return-focus";
+import { useDocumentTitle } from "@/lib/document-title";
+import { buildMemoryGraph, neighborsOf, type GraphNode } from "@/lib/memory-graph";
+import { cn } from "@/lib/utils";
+
+const KIND_LABEL: Record<GraphNode["kind"], string> = {
+  memory: "记忆",
+  user: "用户",
+  slot: "槽位",
+  session: "来源会话",
+};
+
+/** 图上节点的圆点色（列表行上的圆点与 canvas 同一套色）。 */
+const KIND_DOT: Record<GraphNode["kind"], string> = {
+  memory: "bg-foreground-soft",
+  user: "bg-cat-1",
+  slot: "bg-cat-5",
+  session: "bg-cat-3",
+};
+
+export function GraphPage() {
+  const { t } = useTranslation();
+  useDocumentTitle("记忆图谱");
+  // `useNavigate` 只用于图上的「去治理台」跳转（带 memory_id 深链）。
+  const navigate = useNavigate();
+  const { data, isPending, isError, error, dataUpdatedAt, refetch } = useMemoryGraph();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<AdminMemoryItem | null>(null);
+  const returnFocus = useReturnFocus();
+
+  const memories = useMemo(() => data?.items ?? [], [data]);
+  const graph = useMemo(() => buildMemoryGraph(memories), [memories]);
+
+  // 高亮优先级：悬停 > 选中。悬停只是描一下，不压暗其他节点（避免抖动）。
+  const activeId = hoverId ?? selectedId;
+  const dimOthers = hoverId === null && selectedId !== null;
+
+  const selectedNode = useMemo(
+    () => graph.nodes.find((node) => node.id === selectedId) ?? null,
+    [graph, selectedId],
+  );
+  const related = useMemo(() => {
+    if (!selectedNode) return [];
+    const neighbors = neighborsOf(graph, selectedNode.id);
+    neighbors.delete(selectedNode.id);
+    return graph.nodes
+      .filter((node) => neighbors.has(node.id))
+      .sort((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
+  }, [graph, selectedNode]);
+
+  // 有记忆节点才值得画：一条记忆只是一根连到用户的线，图上是空的结构。
+  const hasGraph = graph.nodes.length > 0;
+
+  const openDetail = (memory: AdminMemoryItem) => {
+    returnFocus.remember();
+    setDetail(memory);
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="记忆图谱"
+        description="按用户 / 槽位 / 来源会话展开一页记忆的结构 · 点击节点看关联"
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            <StaleIndicator updatedAt={dataUpdatedAt} prefix="上次同步" />
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
+              {t("刷新")}
+            </Button>
+          </div>
+        }
+      />
+
+      {isError ? (
+        <div className="animate-editorial-fade-up rounded-2xl border border-error/30 bg-error-soft p-6">
+          <div className="flex items-start gap-3">
+            <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-error" />
+            <div className="space-y-2">
+              <p className="font-medium text-foreground-intense">{t("无法加载记忆图谱")}</p>
+              <p className="text-body text-foreground-muted">
+                {error instanceof Error ? error.message : t("未知错误")}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : isPending ? (
+        <div aria-busy="true" className="space-y-4">
+          <SkeletonLines count={3} />
+          <div className="h-96 rounded-2xl bg-background-muted animate-shimmer" />
+        </div>
+      ) : !hasGraph ? (
+        <EmptyState
+          icon={Database}
+          title={t("还没有可画的记忆")}
+          description={t("本页没有取到记忆条目。先去接入协议页写入一轮对话，再回来看结构。")}
+        />
+      ) : (
+        <>
+          {/* 取样边界：这是「一页」不是全库。数值取真实返回值，不编。 */}
+          <section className="animate-editorial-fade-up rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-body">
+              <p className="text-foreground-muted">
+                {t("本图取样自最近一页记忆（最多 {{limit}} 条）", { limit: GRAPH_SAMPLE_SIZE })}
+              </p>
+              <p className="font-mono tabular-nums text-foreground-intense">
+                {t("{{count}} 条记忆", { count: graph.counts.memory })}
+              </p>
+              <p className="font-mono tabular-nums text-foreground-emphasis">
+                {t("{{count}} 个用户", { count: graph.counts.user })}
+              </p>
+              <p className="font-mono tabular-nums text-foreground-emphasis">
+                {t("{{count}} 个槽位", { count: graph.counts.slot })}
+              </p>
+              <p className="font-mono tabular-nums text-foreground-emphasis">
+                {t("{{count}} 个来源会话", { count: graph.counts.session })}
+              </p>
+              {graph.unlinked > 0 ? (
+                <p className="font-mono tabular-nums text-foreground-muted">
+                  {t("{{count}} 条无槽位、无来源引用", { count: graph.unlinked })}
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          {/* grid-cols-1 不能省：默认的 grid 列是 auto，窄屏下会被内容的 min-content
+              撑破视口（实测 390px + 200% 根字号横向溢出 222px）。 */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            {/* 画布容器用固定高度：flex / aspect 在 200% 根字号下会把图挤成一条线。 */}
+            <section className="animate-editorial-fade-up rounded-2xl border border-border bg-card p-4">
+              <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="section-label label-latin" aria-hidden="true">
+                  GRAPH
+                </p>
+                <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                  {MEMORY_STATUS_ORDER.map((status) => (
+                    <li
+                      key={status.key}
+                      className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted"
+                    >
+                      <span aria-hidden="true" className={cn("size-2.5 shrink-0 rounded-full", status.bar)} />
+                      <span className="min-w-0 break-words">{t(status.label)}</span>
+                    </li>
+                  ))}
+                  <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                    <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-2 border-foreground-soft" />
+                    <span className="min-w-0 break-words">{t("用户 / 槽位 / 来源会话")}</span>
+                  </li>
+                </ul>
+              </div>
+              <MemoryGraphCanvas
+                graph={graph}
+                activeId={activeId}
+                dimOthers={dimOthers}
+                onHover={(node) => setHoverId(node?.id ?? null)}
+                onActivate={(node) => setSelectedId(node?.id ?? null)}
+                className="h-[400px] w-full overflow-hidden rounded-xl border border-border-muted bg-background-subtle sm:h-[480px]"
+              />
+            </section>
+
+            {/* 节点列表：canvas 的键盘与读屏等价物。每个节点是一个真按钮。 */}
+            <section className="animate-editorial-fade-up space-y-3 rounded-2xl border border-border bg-card p-5">
+              <p className="section-label label-latin" aria-hidden="true">
+                NODES
+              </p>
+              {selectedNode ? (
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-xs text-foreground-muted">{t(KIND_LABEL[selectedNode.kind])}</p>
+                    <p className="mt-1 break-words text-lg font-medium text-foreground-intense">
+                      {selectedNode.fullLabel}
+                    </p>
+                  </div>
+                  <p className="font-mono tabular-nums text-body text-foreground-muted">
+                    {t("{{count}} 个邻居", { count: selectedNode.degree })}
+                  </p>
+                  <ul className="flex flex-col gap-1">
+                    {related.map((node) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(node.id)}
+                          className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-body text-foreground-emphasis transition-colors hover:bg-background-muted hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        >
+                          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", KIND_DOT[node.kind])} />
+                          <span className="min-w-0 break-words">{node.fullLabel}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {selectedNode.memory ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openDetail(selectedNode.memory!)}
+                      >
+                        {t("查看详情")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          void navigate({
+                            to: "/govern",
+                            search: {
+                              tab: "delete",
+                              memory_id: selectedNode.memory!.memory_id,
+                              user_id: selectedNode.memory!.user_id,
+                            },
+                          })
+                        }
+                      >
+                        {t("去治理台")}
+                      </Button>
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(null)}
+                    className="min-h-11 text-body text-foreground-muted underline decoration-border-emphasis underline-offset-2 hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                  >
+                    {t("取消选中")}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-body text-foreground-muted">
+                  {t("点击图上或下面列表里的节点，查看它连着哪些用户、槽位与会话。")}
+                </p>
+              )}
+
+              <div className="space-y-1.5 border-t border-border-muted pt-4">
+                <p className="text-xs text-foreground-muted">{t("全部节点")}</p>
+                <ul className="max-h-64 overflow-y-auto">
+                  {graph.nodes
+                    .slice()
+                    .sort((a, b) => b.degree - a.degree || a.kind.localeCompare(b.kind))
+                    .map((node) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          aria-pressed={selectedId === node.id}
+                          onClick={() => setSelectedId(node.id)}
+                          className={cn(
+                            "flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
+                            selectedId === node.id
+                              ? "bg-background-muted font-medium text-foreground-intense"
+                              : "text-foreground-muted hover:bg-background-muted hover:text-foreground-emphasis",
+                          )}
+                        >
+                          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", KIND_DOT[node.kind])} />
+                          <span className="min-w-0 flex-1 break-words">{node.label}</span>
+                          <span className="shrink-0 font-mono text-xs tabular-nums text-foreground-soft">
+                            {node.degree}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
+      <Sheet
+        open={detail !== null}
+        onOpenChange={(open) => {
+          if (open) return;
+          setDetail(null);
+          returnFocus.restore();
+        }}
+      >
+        <SheetContent className="p-0">{detail ? <MemoryDetail memory={detail} /> : null}</SheetContent>
+      </Sheet>
+    </div>
+  );
+}

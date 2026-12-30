@@ -689,6 +689,32 @@ const en: Record<string, string> = {
   "要操作的目标用户唯一标识。": "Unique identifier of the target user.",
   "业务面 /v2/memory/* · 管理面 /admin/api/* · 内网部署，全部端点免鉴权":
     "Business plane /v2/memory/* · admin plane /admin/api/* · internal deployment, no endpoint requires auth",
+
+  // ── memory graph ──────────────────────────────────────────────────
+  "记忆图谱": "Memory Graph",
+  "记忆图谱 Memory Graph": "Memory Graph",
+  "记忆": "Memory",
+  "槽位": "Slot",
+  "来源会话": "Source session",
+  "用户 / 槽位 / 来源会话": "User / Slot / Source session",
+  "无法加载记忆图谱": "Cannot load the memory graph",
+  "还没有可画的记忆": "No memories to draw yet",
+  "本页没有取到记忆条目。先去接入协议页写入一轮对话，再回来看结构。":
+    "No memory items were returned for this page. Write a conversation round through the integration page first, then come back for the structure.",
+  "本图取样自最近一页记忆（最多 {{limit}} 条）":
+    "This graph samples the most recent page of memories (at most {{limit}})",
+  "{{count}} 条记忆": "{{count}} memories",
+  "{{count}} 个用户": "{{count}} users",
+  "{{count}} 个槽位": "{{count}} slots",
+  "{{count}} 个来源会话": "{{count}} source sessions",
+  "{{count}} 条无槽位、无来源引用": "{{count}} with no slot and no source reference",
+  "{{count}} 个邻居": "{{count}} neighbors",
+  "查看详情": "View detail",
+  "去治理台": "Open in governance",
+  "取消选中": "Clear selection",
+  "全部节点": "All nodes",
+  "点击图上或下面列表里的节点，查看它连着哪些用户、槽位与会话。":
+    "Select a node on the graph or in the list below to see which users, slots and sessions it connects to.",
 };
 
 export default en;

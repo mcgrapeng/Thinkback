@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldAlert,
   Sun,
+  Waypoints,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,7 @@ const NAV_GROUPS = [
     items: [
       { to: "/", label: "总览", icon: Activity },
       { to: "/memories", label: "记忆浏览器", icon: Database },
+      { to: "/graph", label: "记忆图谱", icon: Waypoints },
       { to: "/tasks", label: "任务监控", icon: ListTodo },
     ],
   },

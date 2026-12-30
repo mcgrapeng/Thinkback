@@ -37,6 +37,7 @@ const GovernPage = lazy(() => import("@/pages/govern").then((m) => ({ default: m
 const AuditPage = lazy(() => import("@/pages/audit").then((m) => ({ default: m.AuditPage })));
 const ConfigPage = lazy(() => import("@/pages/config").then((m) => ({ default: m.ConfigPage })));
 const IntegrationPage = lazy(() => import("@/pages/integration").then((m) => ({ default: m.IntegrationPage })));
+const GraphPage = lazy(() => import("@/pages/graph").then((m) => ({ default: m.GraphPage })));
 
 function PageFallback() {
   return (
@@ -168,9 +169,17 @@ const integrationRoute = createRoute({
   component: IntegrationPage,
 });
 
+// 记忆图谱：没有 search 参数（它是一张图，不是可筛列表）。
+const graphRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/graph",
+  component: GraphPage,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   memoriesRoute,
+  graphRoute,
   tasksRoute,
   governRoute,
   auditRoute,

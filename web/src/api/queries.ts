@@ -109,6 +109,21 @@ export function useMemories(filters: MemoryFilters) {
   });
 }
 
+/** 图谱页取样上限：后端 `/admin/api/memories` 的 limit 上限是 200。
+ *
+ * 图谱不是全量视图 —— 一次画全库会变成一团糊。200 条是接口能一次给到的
+ * 最大页，页面自己把「这是取样」写出来（不许让人以为是全量）。 */
+export const GRAPH_SAMPLE_SIZE = 200;
+
+export function useMemoryGraph() {
+  return useQuery({
+    queryKey: ["admin", "memories", "graph"],
+    queryFn: ({ signal }) => api.memories({ limit: GRAPH_SAMPLE_SIZE, offset: 0 }, signal),
+    refetchInterval: () => pollInterval(30_000),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useMemorySource(memoryId: string | null) {
   return useQuery({
     queryKey: ["admin", "memory-source", memoryId],

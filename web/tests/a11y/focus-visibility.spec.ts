@@ -38,7 +38,7 @@ import { contrastRatio, readPixels, toRgbPixels } from "./_contrast-lib";
  */
 
 /** 审计覆盖的路由。 */
-const ROUTES = ["/", "/memories", "/tasks", "/govern", "/integration", "/audit", "/config"] as const;
+const ROUTES = ["/", "/memories", "/graph", "/tasks", "/govern", "/integration", "/audit", "/config"] as const;
 
 /** 可交互控件。 */
 const INTERACTIVE = "a[href], button, input, select, textarea, [role='button']";

@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 export type NavTo =
   | "/"
   | "/memories"
+  | "/graph"
   | "/tasks"
   | "/govern"
   | "/audit"
