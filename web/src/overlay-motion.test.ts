@@ -93,7 +93,25 @@ describe("弹层动画类用 Tailwind 变体语法挂自定义类名（F15）", 
 });
 
 describe("index.css 里每个弹层动画类都有 [data-state=...] 选择器（F15）", () => {
-  const custom = customAnimationClasses(CSS);
+  /**
+   * 环境动效（ambient）不是弹层动画，不归 [data-state] 管。
+   *
+   * 它们挂在常驻元素上（格栅扫光、仪表瓦片顶线流光、骨架 shimmer、倒计时 pulse），
+   * 没有 open / closed 两种状态，也就不可能有 [data-state=...] 选择器。
+   * 2026-12-30 放宽为 Motion 6「仪器的呼吸」（DESIGN.md §6）后新增了前两条。
+   * 新增环境动效时把它加到这个表里，不要为它造一个假的 data-state。
+   */
+  const AMBIENT_ANIMATIONS = new Set([
+    "shimmer",
+    "pulse-soft",
+    "hero-grid-scan",
+    "pulse-line-drift",
+    "sparkline-trace",
+    "bar-grow",
+    "editorial-fade-up",
+    "fetch-bar",
+  ]);
+  const custom = customAnimationClasses(CSS).filter((cls) => !AMBIENT_ANIMATIONS.has(cls));
 
   for (const cls of custom) {
     // tooltip 的 data-state 是 delayed-open / instant-open（Radix Tooltip 的取值），

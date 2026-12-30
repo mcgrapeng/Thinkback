@@ -16,6 +16,7 @@
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { BorderBeam } from "@appica/ui-react/border-beam";
+import { GradientGlow } from "@appica/ui-react/gradient-glow";
 import { AuroraBackdrop } from "@/components/aurora-backdrop";
 import { Odometer } from "@/components/odometer";
 import { RefreshCountdown } from "@/components/refresh-countdown";
@@ -55,24 +56,34 @@ export function OverviewHero({
         length={14}
         thickness={1.5}
         speed={7}
-        // 悬停才亮：DESIGN.md §1「不做常驻循环动画（只有倒计时最后 3s 与 fetch
-        // 进度条在动）」。这条光带绕 hero 一圈 7 秒，是常驻循环 —— 改成
-        // 悬停点亮后，「纸面上的仪器舱」保住了品牌描边（上面还有一条静态的
-        // editorial-hairline），但页面静止时不再有东西在绕圈。
-        // 触屏没有 hover，所以不设 showOnTouch：触屏上这条描边不出现，
-        // 极光本身才是 hero 的主视觉。
-        revealOn="hover"
+        // 常驻绕边（2026-12-30 放宽，DESIGN.md §6「常驻环境动效」）：
+        // 光带是 hero 的主视觉之一，7s 一圈。它是环境动效，不传递假信息：
+        // 亮的是品牌描边，不表示任何状态。全设备一致，不靠 hover 点亮。
         className="animate-editorial-fade-up rounded-3xl"
       >
-        <SpotlightCard className="overflow-hidden rounded-[inherit] border border-border bg-background">
+        <GradientGlow
+          from="var(--brand)"
+          via="var(--info-strong)"
+          to="var(--violet-strong)"
+          angle={110}
+          glow={false}
+          border
+          borderWidth={1}
+          speed={9}
+          className="animate-editorial-fade-up rounded-3xl"
+        >
+          <SpotlightCard className="overflow-hidden rounded-[inherit] border border-border bg-background">
           <div className="relative">
             {/* 极光底：装饰层，读屏与键盘完全不可见。 */}
             <div aria-hidden="true" className="aurora-mask pointer-events-none absolute inset-0">
               <AuroraBackdrop className="absolute inset-0" />
               <div className="aurora-grain absolute inset-0" />
             </div>
-            {/* 格栅：48px 细线网格，只在右侧极光区可见（径向蒙版）。 */}
-            <div aria-hidden="true" className="hero-grid pointer-events-none absolute inset-0" />
+            {/* 格栅：48px 细线网格，只在右侧极光区可见（径向蒙版）。
+                子层是自上而下的扫光带（常驻环境动效，§6）。 */}
+            <div aria-hidden="true" className="hero-grid pointer-events-none absolute inset-0">
+              <div className="hero-grid-scan absolute inset-x-0 top-0 h-24" />
+            </div>
             {/* 压暗层：左舱是文字区，用近黑底把极光盖住（正文/旁白才过 AA），
                 到右舱才让极光露出来。 */}
             <div aria-hidden="true" className="aurora-scrim pointer-events-none absolute inset-0" />
@@ -176,6 +187,7 @@ export function OverviewHero({
             </div>
           </div>
         </SpotlightCard>
+        </GradientGlow>
       </BorderBeam>
     </section>
   );

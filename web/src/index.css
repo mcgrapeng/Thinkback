@@ -1194,6 +1194,29 @@
   -webkit-mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
   mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
 }
+/* 格栅扫光：一条极淡的亮带沿格栅自上而下掠过（10s 一圈）。
+   子元素起身，与格栅共用同一层 mask（mask 在父上，会裁掉子）——
+   用 transform 而不是 background-position：前者能上合成层、不重算背景，
+   也符合 §6「只动 transform / opacity」的预算。
+   亮度上限：亮带只取 22% 品牌色，压在格栅上是「量测面在呼吸」而不是灯带。*/
+@keyframes hero-grid-scan {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(560%);
+  }
+}
+.hero-grid-scan {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in oklab, var(--brand) 22%, transparent) 50%,
+    transparent 100%
+  );
+  animation: hero-grid-scan 10s linear infinite;
+  will-change: transform;
+}
 .aurora-grain {
   background-image: radial-gradient(rgb(0 0 0 / 0.5) 0.5px, transparent 0.5px);
   background-size: 3px 3px;
@@ -1278,16 +1301,79 @@
   overflow: hidden;
 }
 .pulse-tile::after {
-  /* 顶部一抹极淡的亮线：让瓦片上沿「被灯打到」，不用阴影也不悬浮。 */
+  /* 顶部一抹极淡的亮线：让瓦片上沿「被灯打到」，不用阴影也不悬浮。
+     2026-12-30：加一条横向流光（6s 一圈，§6「常驻环境动效」），
+     让四个仪表瓦片的上沿依次「呼吸」而不是死线。
+     只动 background-position（不触发布局、不新建层）。 */
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
   height: 1px;
+  background-image: linear-gradient(
+      to right,
+      color-mix(in oklab, var(--brand) 22%, transparent),
+      transparent 72%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0%,
+      color-mix(in oklab, var(--brand) 85%, transparent) 50%,
+      transparent 100%
+    );
+  background-size:
+    100% 100%,
+    38% 100%;
+  background-repeat: no-repeat;
+  background-position:
+    0 0,
+    -40% 0;
+  animation: pulse-line-drift 6s linear infinite;
+}
+@keyframes pulse-line-drift {
+  from {
+    background-position:
+      0 0,
+      -40% 0;
+  }
+  to {
+    background-position:
+      0 0,
+      140% 0;
+  }
+}
+
+/* ── 流动细线（页头下沿 / 任意 editorial 分剂线）─────────────────
+   一条 1px 的基线 + 一段沿它横移的亮斑（12s 一圈）。
+   实现：基线走 background-color，亮斑是 ::after 的 24% 宽渐变带走 transform —— 
+   只动 transform，不重算 paint。
+   用于 PageHeader 下沿，让每一页的头图都带上「仪器在心跳」的存在感。 */
+.editorial-flow-rule {
+  position: relative;
+  height: 1px;
+  background: var(--border-warm);
+  overflow: hidden;
+}
+.editorial-flow-rule::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 24%;
   background: linear-gradient(
     to right,
-    color-mix(in oklab, var(--brand) 22%, transparent),
-    transparent 72%
+    transparent 0%,
+    color-mix(in oklab, var(--brand) 70%, transparent) 50%,
+    transparent 100%
   );
+  animation: editorial-flow 12s linear infinite;
+  will-change: transform;
+}
+@keyframes editorial-flow {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(560%);
+  }
 }
 
 /* ── 吸顶细光带：当前页 h1 顶部的一条 1px 渐变亮线 ───────────────── */

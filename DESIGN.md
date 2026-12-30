@@ -22,10 +22,11 @@
 - **Density 6（Daily App 偏密）** — 运维台要看数字，但每页保留一个大数字锚点与呼吸区。
 - **Variance 4（轻度不对称）** — 侧栏 + 主区固定骨架；Hero 左对齐，KPI 网格等分。
   不做杂志式错位，运维界面要可预期。
-- **Motion 4（克制）** — 入场 cascade、悬停上浮、路由淡入淡出。不用弹簧物理，
-  不做常驻循环动画（只有倒计时最后 3s 与 fetch 进度条在动）。
+- **Motion 6（有呼吸感）** — 入场 cascade、悬停上浮、路由淡入淡出；允许**常驻环境动效**
+  （品牌光带绕边、hero 格栅扫光、仪表瓦片顶线流动）——它们用 transform/opacity
+  驱动、受预算约束（见 §6「常驻环境动效」）。不用弹簧物理。
 
-一句话：**纸面的温度，仪器的克制**。
+一句话：**纸面的温度，仪器的呼吸**。
 
 ## 2. Color Palette & Roles
 
@@ -607,21 +608,24 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
   `-translate-x/y-1/2` 居中，实测均变 `none`）。也不要改成
   `@custom-variant hover (@media ...)`（v4.3.3 不支持在 custom-variant 选择器里嵌
   `@media`，实测 hover 规则数归零）。
-- **常驻循环**：只有倒计时最后 3s（`animate-pulse-soft`）与 fetch 进度条
-  （`fetch-bar`）。其余静止。
-  **唯一例外：总览 hero 的极光底**（WebGL MeshGradient，`aurora-backdrop.tsx`）。
-  它是 hero 的主视觉，去掉等于把 hero 降级成一张普通卡片。三条约束把它
-  圈在「有界」里：① 页面静止时它自己会停 —— ShaderMount 在标签页隐藏
-  或元素滚出视口时把 speed 归零（实测库内 `setCurrentSpeed(0)`）；
-  ② `prefers-reduced-motion` 下 speed=0，只画第 0 帧的静态渐变；
-  ③ 它是**唯一**一个 WebGL canvas，一屏只此一个，`aria-hidden`，
-  读屏与键盘完全不可见。
+- **常驻环境动效（2026-12-30 放宽）**：从「只有倒计时最后 3s 与 fetch 进度条」
+  放宽到四类，均属**环境动效（ambient）**，不得传递假信息：
+  ① 倒计时最后 3s（`animate-pulse-soft`）与 fetch 进度条（`fetch-bar`）——原样保留；
+  ② 品牌描边光带（appica `BorderBeam`，三处：总览 hero / 引导弹层 / 需关注告警区）
+     ——不再 `revealOn="hover"`，改为常驻绕边（各自 speed 7 / 9 / 9s）；
+  ③ hero 格栅扫光（`.hero-grid-scan`）：一条沿 48px 格栅下滑的极淡亮带（10s 一圈）；
+  ④ 仪表瓦片顶线流光（`.pulse-tile::after` 上的 `pulse-line-drift`，6s 一圈）。
+  **预算约束**：同时运行的常驻动画不限个数，但只动 `transform` / `opacity` /
+  `background-position`（不触发布局）；每个动效必须逐像素过对比度审计（
+  `web/tests/a11y/rendered-contrast.spec.ts`）；必须 `aria-hidden`；
+  reduced-motion 下全部压成终态。
+  总览 hero 的极光底（WebGL MeshGradient，`aurora-backdrop.tsx`）仍是**唯一**
+  一个 WebGL canvas，一屏只此一个：① 标签页隐藏/滚出视口时 ShaderMount 把
+  speed 归零；② `prefers-reduced-motion` 下 speed=0，只画第 0 帧；③ `aria-hidden`。
   代价是它走自己的 rAF，**CSS 的 `animation-duration: 0` 冻不住它** ——
-  所以视觉回归必须开 `reducedMotion: "reduce"`（见
-  `web/playwright.config.ts`），否则总览页基线靠运气过。
-  品牌描边光带（BorderBeam）**不算例外**：三处全部改成悬停才亮
-  （`revealOn="hover"`），不再常驻绕圈。
-- **性能**：只动 `transform` / `opacity`。
+  所以视觉回归必须开 `reducedMotion: "reduce"`（见 `web/playwright.config.ts`），
+  否则总览页基线靠运气过。
+- **性能**：只动 `transform` / `opacity` / `background-position`。
 - **reduced-motion**：`animation-duration` / `animation-delay` /
   `animation-iteration-count` / `transition-*` 全部压到近零，**并显式关掉
   `::view-transition-*`**（`*` 选择器盖不到这些伪元素）。
@@ -689,8 +693,8 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 | `web/src/dialog-centering.test.ts` | 弹层 keyframes 不含位移（`translate` 与 `transform` 不叠加） |
 | `web/src/command-palette-selection.test.ts` | 键盘选中项有视觉反馈 |
 | `web/src/data-viz-contrast.test.ts` | chip 边框 ≥3:1、热力图 0/1 次可分辨、分布条对轨道 ≥3:1 |
-| `web/src/motion-touch-consistency.test.ts` | 无冗余 `pointer-coarse`、动效 token 真的被用、无触屏复位块 |
-| `web/src/overlay-motion.test.ts` | 弹层动画类用 `[data-state=…]` 选择器挂（不用 Tailwind 变体）、四向出入场齐 |
+| `web/src/motion-touch-consistency.test.ts` | 无冗余 `pointer-coarse`、动效 token 真的被用、无触屏复位块、常驻环境动效都在且带 reduced-motion 终态 |
+| `web/src/overlay-motion.test.ts` | 弹层动画类用 `[data-state=…]` 选择器挂（不用 Tailwind 变体）、四向出入场齐；环境动效（非弹层）在显式白名单里 |
 | `web/src/flip-motion.test.ts` | FLIP 只动 transform、走 token、尊重 reduced-motion；行上无入场动画 |
 | `web/src/semantics-consistency.test.ts` | 可访问名不吞正文、移动卡带 user_id、中文旁白、填充与描边同源 |
 

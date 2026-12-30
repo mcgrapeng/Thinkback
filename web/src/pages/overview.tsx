@@ -367,20 +367,16 @@ export function OverviewPage() {
       {/* NEEDS ATTENTION: 纵向 editorial 列表。外沿一圈错误色 BorderBeam（9s 一圈，
           1px）—— 只在确实有失败/死信任务时渲染，光带本身就是「有事发生」的信号。
 
-          光带改成**悬停才亮**（revealOn="hover"）：DESIGN.md §1「不做常驻循环动画
-          （只有倒计时最后 3s 与 fetch 进度条在动）」—— 一个常驻 9 秒一圈的循环
-          动效放在页面正文里，会把「仪器克制」变成「展台霓虹」。
-          而这一块本来就是「有问题才出现」的告警区，用户会主动去看；
-          悬停才亮既保住了「有事发生」的信号，又不常驻。
-          showOnTouch 让触屏设备仍能看到（触屏没有 hover）。 */}
+          光带常驻绕行（DESIGN.md §6「常驻环境动效」）：告警区只在确实有
+          失败/死信时渲染，所以它本来就是「有事发生」的信号。常驻的 9s 光带
+          把它从静态卡升级为「会呼吸的告警」——不传递假信息，因为渲染条件本身
+          就是真实失败计数。 */}
       {hasFailedTasks || failed > 0 ? (
         <BorderBeam
           color="var(--error)"
           length={8}
           thickness={1}
           speed={9}
-          revealOn="hover"
-          showOnTouch
           className="animate-editorial-fade-up rounded-2xl"
           style={{ animationDelay: "120ms" }}
         >

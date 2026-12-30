@@ -89,9 +89,9 @@ export function AuroraBackdrop({ className }: { className?: string }) {
     <div aria-hidden="true" className={className}>
       <Gradient
         colors={colors}
-        speed={reduced ? 0 : 0.22}
-        distortion={0.9}
-        swirl={0.45}
+        speed={reduced ? 0 : 0.42}
+        distortion={1.15}
+        swirl={0.72}
         grainMixer={0.2}
         grainOverlay={0.2}
         minPixelRatio={1}

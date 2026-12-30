@@ -28,8 +28,9 @@ export function PageHeader({
   // 源码扫描型契约测试（semantics-consistency）也照旧能比对两侧同名。
   const { t } = useTranslation();
   return (
-    <div className={cn("flex flex-wrap items-end justify-between gap-4 pb-6", className)}>
-      <div className="min-w-0 space-y-2">
+    <div className={cn("pb-6", className)}>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 space-y-2">
         {/* 标题按字符逐个升起（appica TextAnimate）：h1 里保留 sr-only 完整标题，
             视觉层 aria-hidden —— 读屏与复制粘贴拿到的仍是一整句。时长读
             --duration-editorial，reduced-motion 下直接落终态。 */}
@@ -48,13 +49,17 @@ export function PageHeader({
             {t(description)}
           </p>
         ) : null}
+        </div>
+        {actions ? (
+          // flex-wrap：200% 根字号下（390px 视口）右侧操作组排不开，
+          // 整页横向溢出（实测 /overview 606px、/audit 637px、/integration 596px，
+          // 而基准 16px 下 390px 视口是干净的）。
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
       </div>
-      {actions ? (
-        // flex-wrap：200% 根字号下（390px 视口）右侧操作组排不开，
-        // 整页横向溢出（实测 /overview 606px、/audit 637px、/integration 596px，
-        // 而基准 16px 下 390px 视口是干净的）。
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
+      {/* 页头下沿的流动细线（常驻环境动效，DESIGN.md §6）：装饰层，
+          读屏/键盘不可见（纯呈现，无信息）。 */}
+      <div aria-hidden="true" className="editorial-flow-rule mt-5" />
     </div>
   );
 }

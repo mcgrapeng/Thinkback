@@ -180,10 +180,8 @@ export function OnboardingDialog() {
         length={10}
         thickness={1}
         speed={9}
-        // 悬停才亮（DESIGN.md §1：不做常驻循环动画）。引导弹层是一次性的
-        // 欢迎时刻，但光带不该在用户读正文时一直绕圈。
-        revealOn="hover"
-        showOnTouch
+        // 常驻绕边（DESIGN.md §6「常驻环境动效」）。引导弹层是一次性的
+        // 欢迎时刻，光带在用户读正文时就该是活的。
         className="w-full max-w-2xl rounded-3xl"
       >
         <div

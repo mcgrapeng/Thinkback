@@ -186,12 +186,16 @@ describe("F7 动效 token 真的被用上", () => {
     expect(offenders, `仍有硬编码时长/缓动:\n${offenders.join("\n")}`).toEqual([]);
   });
 
-  it("品牌描边光带不常驻绕圈（DESIGN.md §1「不做常驻循环动画」）", () => {
-    // 三处 BorderBeam 原来是 7s / 9s 一圈的常驻循环 —— 页面静止时 hero 与
-    // 告警区都有一条光在绕，把「仪器的克制」变成展台霓虹。
-    // 现在三处都改成 revealOn="hover"（悬停才亮）。
+  it("品牌描边光带是常驻环境动效（DESIGN.md §6「常驻环境动效」）", () => {
+    // 2026-12-30：DESIGN.md 把「不做常驻循环动画」放宽为 Motion 6「仪器的呼吸」——
+    // 常驻环境动效与只传递真实状态的状态动效分开。三处 BorderBeam（hero / 引导弹层 /
+    // 需关注告警区）现在都是常驻绕边（不传 revealOn）。
     //
-    // 极光底（WebGL）是 DESIGN.md 明写的唯一例外，它不在 BorderBeam 之内。
+    // 它们的安全网是 reduced-motion：appica 的 border-beam 自带
+    // `motion-safe:animate-border-beam motion-reduce:hidden`，而本文件的全局
+    // reduced-motion 兜底块把 animation-duration 压到 0.01ms。
+    // 断言：三处仍然存在，且**都不带** revealOn（一旦有人改回去就红，
+    // 反向锁定新决定）。
     const beams: Array<[string, string]> = [
       ["src/components/overview-hero.tsx", "hero"],
       ["src/components/onboarding-dialog.tsx", "onboarding"],
@@ -202,9 +206,17 @@ describe("F7 动效 token 真的被用上", () => {
       const blocks = [...source.matchAll(/<BorderBeam[\s\S]*?\/>/g)].map((m) => m[0]);
       expect(blocks.length, `${name} 找不到 BorderBeam`).toBeGreaterThan(0);
       for (const block of blocks) {
-        expect(block, `${name} 的 BorderBeam 仍在常驻循环`).toContain("revealOn=");
+        expect(block, `${name} 的 BorderBeam 被改回了悬停才亮`).not.toContain("revealOn=");
       }
     }
+  });
+
+  it("常驻环境动效都带 reduced-motion 终态（§6 预算约束）", () => {
+    // 常驻动画的安全网是全局 reduced-motion 兜底块（见 reduced-motion.test.ts）。
+    // 这里只断言：本次新增的两条环境动效确实用了 animation 简写（而不是 JS 里
+    // 的 requestAnimationFrame 循环——后者不被 CSS 兜底管住）。
+    expect(CSS).toMatch(/\n\s*animation:\s*hero-grid-scan\s+[\d.]+s\s+linear\s+infinite/);
+    expect(CSS).toMatch(/\n\s*animation:\s*pulse-line-drift\s+[\d.]+s\s+linear\s+infinite/);
   });
 });
 
