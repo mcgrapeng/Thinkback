@@ -347,7 +347,20 @@ export function ConfigPage() {
                           </Tooltip>
                         ) : null}
                       </dt>
-                      <dd className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
+                      {/* overflow-hidden 从这个 <dd> 上移走了。
+                          它原来在这里是为了让里面的值文本能截断，但代价是
+                          **把按钮的焦点环整个裁掉**：按钮用 `-my-2` 撑到
+                          44px 高（触达指引），而这个 <dd> 只有 28px 高，
+                          裁剪区上下各差 8px —— outline 画在元素外侧 3px
+                          处（2px 宽 + 1px offset），**100% 落在裁剪区之外**。
+                          结果：Tab 到「复制」按钮时，键盘用户完全看不到
+                          焦点在哪（实测聚焦前后只有 1px 边缘变化，
+                          指示色 rgb(241,240,239) 对白底 1.14:1）。
+
+                          截断现在由按钮内部的 <span class="min-w-0 ... truncate">
+                          自己负责 —— 它有 min-w-0，在 flex 里能收缩并省略号，
+                          不需要祖先提供 overflow-hidden。 */}
+                      <dd className="flex min-w-0 shrink items-center gap-2">
                         <CopyButton
                           text={renderValue(field.value)}
                           label="配置项"
