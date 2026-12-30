@@ -47,7 +47,16 @@ export default defineConfig({
   // 换平台要重新生成基线：npm run test-behaviour:visual -- --update-snapshots
   snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{arg}.png",
   // 渲染层测试比单元测试慢（要起 dev server + 浏览器），超时放宽。
-  timeout: 30_000,
+  //
+  // 可访问性审计（PW_SUITE=a11y）要更宽：它每页每个控件截两帧做
+  // 逐像素比对，/memories mobile 是元素最多的页面。
+  // 实测本地 mac 10.9 秒，CI runner（慢约 3 倍）**32 秒 —— 撞上 30 秒
+  // 的上限**（CI 首次跑挂的就是这个）。所以给这一套单独放宽到 90 秒。
+  //
+  // 放宽超时而不是继续压耗时：压到 15ms 的 Tab 等待会读到上一个元素的
+  // 样式（误报「没有焦点环」），压采样数量会漏掉控件 —— 都是在用
+  // 覆盖面换时间，不划算。
+  timeout: process.env.PW_SUITE === "a11y" ? 90_000 : 30_000,
   expect: { timeout: 5_000 },
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

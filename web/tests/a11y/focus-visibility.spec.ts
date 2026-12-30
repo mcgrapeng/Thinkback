@@ -105,30 +105,30 @@ async function enterKeyboardMode(page: Page): Promise<void> {
 }
 
 /**
- * 用**真实 Tab** 逐个走过可交互控件，读每个被聚焦元素的计算样式。
+ * 读每个可交互控件**聚焦时**的计算样式（outline / box-shadow）。
  *
- * 这是焦点环「存在性」检查的正确测法：让浏览器自己按 Tab 序列走，
- * 每个被 Tab 到的元素都处于真正的 `:focus-visible` 状态。
+ * ── 为什么必须真的按 Tab 一个个走 ──────────────────────────────
  *
- * 之前用 `el.focus()` 逐个聚焦 —— 那样 `:focus-visible` 不生效，
- * 量到的是未聚焦态样式（`outline-style: none`），于是每个控件都被
- * 误判成「没有焦点环」。
+ * `:focus-visible` 只在**键盘交互**后生效。Chromium 的「输入模式」标志
+ * 只在**按键的那一刻**被消费 —— 程序化 `focus()` 不会置位它。
  *
- * ── 成本 ──────────────────────────────────────────────────────
+ * 所以「先按一次 Tab 建立键盘模式，再逐个 focus()」是**行不通**的：
+ * 实测这样做，14 条用例全部误报「没有焦点环」
+ *（`outline=none` 但 `width=2px` —— 未聚焦态的样式）。
+ * 键盘模式在第一次程序化 focus 之后就失效了。
  *
- * 这是整条审计里最慢的一段：每个控件要一次 Tab + 一次样式读取。
- * 60 步 × 40ms 等待 = 2.4 秒/页，7 页 × 2 视口 = 34 秒 —— 在 CI 上
- * （runner 更慢）单页可能撞上 30 秒的用例超时。
+ * 于是只能真的按 Tab：每次按键 + 每次读样式，30 步 = 30 次跨进程往返。
+ * 这也是为什么 CI 上 /memories mobile 会超时（runner 比本地慢约 3 倍）。
  *
- * 所以把步数收到 30、等待收到 15ms：足以走完首屏的控件序列
- * （实测首屏交互元素 13–25 个），又不至于把用例拖到超时边缘。
- * 被截断在 30 步之外的控件由下面的像素检查覆盖（它用属性定位，
- * 不依赖 Tab 序列）。
+ * 缓解办法是**给这一套单独的用例超时**（见 playwright.config.ts 的
+ * `timeout: PW_SUITE === "a11y" ? 90_000 : 30_000`），而不是压 Tab 步数 ——
+ * 压步数会漏掉控件，压等待会读到上一个元素的样式（两种都是在用
+ * 覆盖面换时间）。
  */
-async function tabThroughAndCollectStyles(
+async function collectFocusedStyles(
   page: Page,
   selector: string,
-  maxSteps = 30,
+  maxSteps = 40,
 ): Promise<
   {
     tag: string;
@@ -208,45 +208,16 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
 
       await enterKeyboardMode(page);
 
-      // 先查存在性（读计算样式）。
-      const styles = await page.evaluate((selector) => {
-        const out: {
-          tag: string;
-          text: string;
-          outlineStyle: string;
-          outlineWidth: string;
-          boxShadow: string;
-          focusVisible: boolean;
-        }[] = [];
-        for (const el of document.querySelectorAll(selector)) {
-          const cs = getComputedStyle(el);
-          if (cs.display === "none" || cs.visibility === "hidden") continue;
-          const r = el.getBoundingClientRect();
-          if (r.width < 2 || r.height < 2) continue;
-          if (r.bottom < 0 || r.top > innerHeight) continue;
-          out.push({
-            tag: el.tagName.toLowerCase(),
-            text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30),
-            outlineStyle: cs.outlineStyle,
-            outlineWidth: cs.outlineWidth,
-            boxShadow: cs.boxShadow,
-            focusVisible: el.matches(":focus-visible"),
-          });
-        }
-        return out;
-      }, INTERACTIVE);
-
-      // 存在性检查必须用**真实键盘 Tab**逐个走一遍。
+      // 存在性检查：逐个控件读**聚焦时**的计算样式。
       //
-      // 为什么不能用 `el.focus()`：`:focus-visible` 只在**键盘交互**后生效。
-      // 程序化 focus 不触发它（Chromium 内部有「输入模式」标志），合成
-      // KeyboardEvent 也不置位 —— 只有真实按键才置。
-      // 后果：脚本里量到的是**未聚焦态**样式（outline-style: none），
-      // 于是每个控件都被误判成「没有焦点环」。
+      // 关键：`:focus-visible` 只在**键盘交互**后生效 —— 程序化 focus
+      // 不触发它（Chromium 内部有「输入模式」标志），合成 KeyboardEvent
+      // 也不置位，只有真实按键才置。后果是量到**未聚焦态**样式
+      //（outline-style: none），于是每个控件都被误判成「没有焦点环」。
       //
-      // 所以这里真的按 Tab，让浏览器自己走到下一个控件，读它的计算样式。
+      // 所以先按一次真实 Tab 把键盘模式置上，再逐个 focus 读样式。
       const missing: string[] = [];
-      const tabbed = await tabThroughAndCollectStyles(page, INTERACTIVE);
+      const tabbed = await collectFocusedStyles(page, INTERACTIVE);
       for (const s of tabbed) {
         if (NOT_A_CONTROL[s.tag]) continue;
         // skip-link 聚焦时展开成完整链接，它的「焦点指示」是展开后的
@@ -260,21 +231,6 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
         if (!hasOutline && !hasRing) {
           missing.push(
             `${s.tag} “${s.text}” outline=${s.outlineStyle} ${s.outlineWidth}、` +
-              `box-shadow=${s.boxShadow.slice(0, 60)}`,
-          );
-        }
-      }
-      // 兜底：Tab 走不到的元素（被 tabindex=-1 排除、或数量超过步数）用
-      // 逐个 focus 补一遍 —— 那种情况下样式本就不该是「聚焦态」。
-      for (const s of styles) {
-        if (NOT_A_CONTROL[s.tag]) continue;
-        if (missing.some((m) => m.startsWith(`${s.tag} “${s.text}”`))) continue;
-        const outlineWidth = Number.parseFloat(s.outlineWidth);
-        const hasOutline = s.outlineStyle !== "none" && outlineWidth > 0;
-        const hasRing = shadowHasVisibleRing(s.boxShadow);
-        if (!hasOutline && !hasRing && s.focusVisible) {
-          missing.push(
-            `${s.tag} “${s.text}”（focus-visible）outline=${s.outlineStyle} ${s.outlineWidth}、` +
               `box-shadow=${s.boxShadow.slice(0, 60)}`,
           );
         }
@@ -294,7 +250,16 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
           if (r.right < 0 || r.left > innerWidth) return false;
           return true;
         });
-        for (let i = 0; i < els.length && i < 12; i++) {
+        // 采样 25 个可见控件 —— **不要压这个数**。
+        //
+        // 压到 12 时 /config 的「复制」按钮（可见元素里的第 13 个）刚好
+        // 落在边界外，于是**焦点环被裁掉那个真缺陷漏检了**（负对照失效：
+        // 恢复 overflow-hidden 后测试仍然绿）。
+        //
+        // 漏检比超时危险得多 —— 超时会让人来查，漏检会让缺陷长期存在。
+        // 耗时问题用「单独的用例超时」解决（见 playwright.config.ts），
+        // 不用覆盖面换时间。
+        for (let i = 0; i < els.length && i < 25; i++) {
           const r = els[i].getBoundingClientRect();
           // 用**临时属性**标记目标，而不是记下数组下标。
           // 下标会错位：这里的数组是**过滤后**的，而 querySelectorAll
