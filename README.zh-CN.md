@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback —— 企业 AI 助手的记忆治理服务" width="100%">
+<img src="assets/hero.svg" alt="Thinkback —— 跨记忆引擎的记忆治理层" width="100%">
 
 <p>
   <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>
@@ -19,7 +19,7 @@
 
 [English](README.md) · **简体中文**
 
-**企业 AI 助手的记忆治理服务，L3 引擎可插拔。** Thinkback 把助手事件变成可召回、可治理的三层记忆 —— 原始对话轮次（L1）、会话上下文（L2）、持久事实（L3）—— 通过 HTTP、gRPC 和 MCP 对外提供。治理留在服务层而不是引擎里：检索前准入、保留、带逐位置证明的擦除、只追加审计，以及诚实的 `degraded` 标志。L3 记忆引擎本身可插拔 —— 一个声明能力的引擎端口加上引擎注册表，用 `MEMORY_ENGINE` 选择（默认 `mem0`，随包另带 `hindsight`）。
+**跨记忆引擎的记忆治理层。** 检索前准入、保留、带逐位置证明的擦除与只追加审计留在服务层、放在可替换的 L3 引擎之上 —— 换引擎不换治理契约。引擎在声明能力的端口与注册表后面，用 `MEMORY_ENGINE` 选择（默认 `mem0`，随包另带 `hindsight`）；所选引擎兑现不了的能力会在响应里可见地降级，而不是被静默丢掉。底层把助手事件变成可召回的记忆 —— 原始对话轮次、会话上下文、持久事实 —— 通过 HTTP、gRPC 和 MCP 对外提供。
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -80,7 +80,7 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 
 | | 章节 | 内容 |
 | --- | --- | --- |
-| **01** | [Thinkback 到底解决什么](#01--thinkback-到底解决什么) | 三层记忆、可插拔 L3 引擎与内置治理契约 |
+| **01** | [Thinkback 到底解决什么](#01--thinkback-到底解决什么) | 治理契约、它背后的引擎端口，以及它做到哪一步为止 |
 | **02** | [它如何工作](#02--它如何工作) | L1 / L2 / L3、请求流程、可插拔引擎端口与注册表 |
 | **03** | [快速开始](#03--快速开始) | 跑起来、写入一轮、召回、按身份过滤召回 |
 | **04** | [治理台](#04--治理台) | 7 个页面导览 |

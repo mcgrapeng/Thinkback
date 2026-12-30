@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — memory governance service for enterprise AI assistants" width="100%">
+<img src="assets/hero.svg" alt="Thinkback — memory governance that holds across engines" width="100%">
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
@@ -19,13 +19,13 @@
 
 **English** · [Chinese](README.zh-CN.md)
 
-**A memory governance service for enterprise AI assistants, with a pluggable L3 engine.**
-Thinkback turns assistant events into recallable, governable memory across three layers —
-raw rounds (L1), session context (L2), durable facts (L3) — exposed over HTTP, gRPC and MCP.
-Governance lives in the service layer, not in the engine: pre-retrieval admission, retention,
-erase with per-location proof, an append-only audit trail, and an honest `degraded` flag. The
-L3 memory engine itself is pluggable — a capability-declaring engine port plus an engine
-registry, selected with `MEMORY_ENGINE` (default `mem0`, with `hindsight` also shipped).
+**Memory governance that holds across engines.** Pre-retrieval admission, retention, erase with
+per-location proof and an append-only audit trail live in the service layer, above a swappable
+L3 engine — so the governance contract does not change when the engine does. The engine sits
+behind a capability-declaring port plus a registry, selected with `MEMORY_ENGINE` (default
+`mem0`, with `hindsight` also shipped); a capability the chosen engine cannot back degrades
+visibly in the response instead of being silently dropped. Underneath, assistant events become
+recallable memory — raw rounds, session context, durable facts — over HTTP, gRPC and MCP.
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
@@ -88,7 +88,7 @@ Navigation collapses into a drawer and lists become cards. Governance is view-on
 
 | | Section | What it covers |
 | --- | --- | --- |
-| **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | Three-layer memory, a pluggable L3 engine, and the governance contract built into the service |
+| **01** | [What Thinkback actually does](#01--what-thinkback-actually-does) | The governance contract, the engine port behind it, and where it stops |
 | **02** | [How it works](#02--how-it-works) | L1 / L2 / L3, request flow, the pluggable engine port and registry |
 | **03** | [Quickstart](#03--quickstart) | Run it, write a round, recall, then gate recall by identity |
 | **04** | [Admin console](#04--admin-console) | Seven pages |

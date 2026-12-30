@@ -1,6 +1,6 @@
 """L3 记忆引擎注册表与选择入口。
 
-Thinkback 的定位是「企业 AI 助手的记忆治理服务（L3 引擎可插拔）」：
+Thinkback 的定位是「跨记忆引擎的记忆治理层」：
 
 - 三层记忆与治理契约（来源、保留、可见性、擦除、诚实降级）归服务层；
 - L3 事实抽取与语义检索归引擎，引擎放在带能力声明的 ``MemoryEngine``
@@ -10,10 +10,11 @@ Thinkback 的定位是「企业 AI 助手的记忆治理服务（L3 引擎可插
 - 接入新引擎时实现 ``MemoryEngine`` 与能力声明，再注册一个
   ``EngineFactory``，不需要改治理层。
 
-当前随包注册的适配器只有 ``mem0``。``EngineFactory`` 把「构造后端实例」
-与「构造引擎适配器」分开，是因为既有 ``MemoryService`` 仍保留一个
-``backend`` 引用（预热、兼容路径与测试观测），而 ``engine`` 是服务层
-真正调用的端口。
+当前随包注册两个适配器：``mem0``（默认）与 ``hindsight``。两者声明的能力位不对等
+（hindsight 不声明 ``HISTORY_PURGE`` / ``CALLER_EXTRACTION`` /
+``RETRIEVE_FILTERS_BEFORE_TOPK``），换引擎即治理强度可见降级。``EngineFactory`` 把
+「构造后端实例」与「构造引擎适配器」分开，是因为既有 ``MemoryService`` 仍保留一个
+``backend`` 引用（预热、兼容路径与测试观测），而 ``engine`` 是服务层真正调用的端口。
 """
 
 from __future__ import annotations
