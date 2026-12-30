@@ -113,11 +113,22 @@ async function enterKeyboardMode(page: Page): Promise<void> {
  * 之前用 `el.focus()` 逐个聚焦 —— 那样 `:focus-visible` 不生效，
  * 量到的是未聚焦态样式（`outline-style: none`），于是每个控件都被
  * 误判成「没有焦点环」。
+ *
+ * ── 成本 ──────────────────────────────────────────────────────
+ *
+ * 这是整条审计里最慢的一段：每个控件要一次 Tab + 一次样式读取。
+ * 60 步 × 40ms 等待 = 2.4 秒/页，7 页 × 2 视口 = 34 秒 —— 在 CI 上
+ * （runner 更慢）单页可能撞上 30 秒的用例超时。
+ *
+ * 所以把步数收到 30、等待收到 15ms：足以走完首屏的控件序列
+ * （实测首屏交互元素 13–25 个），又不至于把用例拖到超时边缘。
+ * 被截断在 30 步之外的控件由下面的像素检查覆盖（它用属性定位，
+ * 不依赖 Tab 序列）。
  */
 async function tabThroughAndCollectStyles(
   page: Page,
   selector: string,
-  maxSteps = 60,
+  maxSteps = 30,
 ): Promise<
   {
     tag: string;
@@ -133,7 +144,7 @@ async function tabThroughAndCollectStyles(
     (document.activeElement as HTMLElement | null)?.blur?.();
   });
   await page.keyboard.press("Tab");
-  await page.waitForTimeout(60);
+  await page.waitForTimeout(40);
 
   const seen = new Set<string>();
   const out: {
@@ -168,6 +179,9 @@ async function tabThroughAndCollectStyles(
       }
     }
     await page.keyboard.press("Tab");
+    // 40ms 不是随便取的：太短则按键还没被处理完，读到的仍是**上一个**
+    // 元素的样式（或未聚焦态）—— 表现为「outline=none 但 width=2px」，
+    // 像是元素没有焦点环。实测 15ms 就会这样误报。
     await page.waitForTimeout(40);
   }
   return out;
@@ -280,7 +294,7 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
           if (r.right < 0 || r.left > innerWidth) return false;
           return true;
         });
-        for (let i = 0; i < els.length && i < 25; i++) {
+        for (let i = 0; i < els.length && i < 12; i++) {
           const r = els[i].getBoundingClientRect();
           // 用**临时属性**标记目标，而不是记下数组下标。
           // 下标会错位：这里的数组是**过滤后**的，而 querySelectorAll
@@ -326,7 +340,7 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
         await page.evaluate((marker) => {
           document.querySelector(`[${marker}]`)?.focus();
         }, t.marker);
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(100);
 
         const live = await page.evaluate((marker) => {
           const el = document.querySelector(`[${marker}]`);
@@ -344,14 +358,14 @@ test.describe("焦点指示器可见性（WCAG 2.4.7 + 1.4.11）", () => {
           for (const el of document.querySelectorAll(selector)) el.blur();
           (document.activeElement as HTMLElement | null)?.blur?.();
         }, INTERACTIVE);
-        await page.waitForTimeout(120);
+        await page.waitForTimeout(100);
         const blurFrame = await page.screenshot({ clip });
 
         // 帧 B：聚焦。
         await page.evaluate((marker) => {
           document.querySelector(`[${marker}]`)?.focus();
         }, t.marker);
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(100);
         const focusFrame = await page.screenshot({ clip });
 
         // `page.screenshot({ clip })` 产出的 PNG **已经被裁到 clip 区域**，

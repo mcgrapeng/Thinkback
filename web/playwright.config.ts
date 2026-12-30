@@ -24,7 +24,18 @@ const PORT = process.env.PW_PORT ?? "7099";
  * 固定响应 —— 我们要验的是「发了几次、发了什么」，不是后端语义。
  */
 export default defineConfig({
-  testDir: "./tests/behaviour",
+  // 测试目录按环境变量切换。
+  //
+  // 默认跑 tests/behaviour/（交互与视觉回归）。可访问性审计
+  // （tests/a11y/：渲染后对比度 + 焦点指示器可见性）**单独跑** ——
+  // 它们有自己的 npm script 与独立的 CI step，原因是耗时：每页每个控件
+  // 要截两帧做逐像素比对，跟着 behaviour 跑会让那个步骤再长一截，
+  // 还让失败原因混在一起（曾因如此，CI 报「Frontend behaviour tests
+  // 超时」，而超时的是 a11y 审计，看不出来）。
+  //
+  // 用环境变量而不是 testIgnore：testIgnore 会把**显式指定文件**也滤掉
+  // （`playwright test tests/a11y/xxx.spec.ts` 会报 "No tests found"）。
+  testDir: process.env.PW_SUITE === "a11y" ? "./tests/a11y" : "./tests/behaviour",
   // 截图基线的命名规则。
   //
   // 默认规则会把平台名（darwin/linux/win32）塞进文件名，于是 mac 上生成的
