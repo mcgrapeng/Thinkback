@@ -33,7 +33,7 @@
 | 量表实测 | `role="meter"`，`aria-valuetext="队列已用 5%"`，指针在任何水位下可见 |
 | 视觉回归基线 | **需在 Linux 重新生成**（颜色变了；mac 上生成的基线与 CI 不匹配，见下） |
 
-**待办**：视觉回归基线（28 张）需用 `scripts/gen-visual-baselines-linux.sh` 在 Linux 容器里重新生成
+**待办**：视觉回归基线（28 张）需用 `scripts/gen-visual-baselines.sh` 重新生成（2026-12-30 起基线已跨平台收敛，中文字体改为自托管 + 确定性渲染旗标）
 （本机沙箱无 docker，且 mac 栅格化与 CI 的 linux 不匹配 —— 这也是仓库既有约定）。
 
 ---

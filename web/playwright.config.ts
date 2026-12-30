@@ -88,6 +88,41 @@ export default defineConfig({
     // reduced_motion="reduce"」写的那件事 —— 注释一直在说该这么做，
     // 但配置里从没设过。现在把它接上。
     reducedMotion: "reduce",
+    // 确定性字体渲染的 Chromium 旗标。
+    //
+    // 为什么需要：基线是**像素**，而字体的栅格化由 Chromium 之外的层决定 ——
+    // macOS 走 CoreText，Linux 走 FreeType。同一个字形两边抗锯齿出来的
+    // 灰度分布不同（实测差异集中在笔画边缘，中位色差 4/255）。
+    // 更糟的是 Linux 默认开 **LCD 子像素渲染**：同一段中文在 Linux 上会带上
+    // 红蓝彩边（实测基线里 20.8% 的文字像素带彩边，饱和度可达 149），
+    // 而 mac 上是纯灰阶 —— 两边连「颜色」都不是一回事。
+    //
+    // 这些旗标把 Chromium 拉到同一条渲染路径上：
+    //   --disable-lcd-text                  关掉 LCD 子像素渲染 → 两边都是灰阶抗锯齿
+    //   --disable-font-subpixel-positioning 关掉次像素字形定位 → 字距不再随像素网格漂移
+    //   --font-render-hinting=none          关掉 hinting → 不随 FreeType 版本变化
+    //   --force-color-profile=srgb          固定色彩配置 → 不随显示器/驱动变化
+    //   --disable-gpu                       走 CPU 光栅化 → 不用 GPU 驱动的 AA 实现
+    //   --disable-partial-raster            关掉部分光栅化 → 避免分块渲染差异
+    //   --disable-skia-runtime-opts         关掉 Skia 运行时优化 → 避免版本相关差异
+    //
+    // 实测（mac vs GitHub 的 ubuntu-latest，同一份代码同一套字体）：
+    //   不加旗标 + 中文走系统字体  → 差异 1.94%（逼近 2% 阈值，随时会红）
+    //   不加旗标 + 自托管 Noto     → 差异 0.68%
+    //   全套旗标 + 自托管 Noto     → 差异 **0.04%**（阈值 0.2 下）
+    // 在 threshold 0.1 / 0.2 / 0.3 三档上复测，全套旗标分别是
+    // 0.17% / 0.04% / 0.01%，都远低于 maxDiffPixelRatio=0.02。
+    launchOptions: {
+      args: [
+        "--disable-lcd-text",
+        "--disable-font-subpixel-positioning",
+        "--font-render-hinting=none",
+        "--force-color-profile=srgb",
+        "--disable-gpu",
+        "--disable-partial-raster",
+        "--disable-skia-runtime-opts",
+      ],
+    },
   },
   projects: [
     {

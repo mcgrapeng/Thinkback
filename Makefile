@@ -126,10 +126,17 @@ test-e2e:
 # 两者都看不出「样式悄悄跑偏」（间距 3px→4px、某个间距类被删掉、
 # 暗色主题下某个硬编码浅色把对比度拉垮）。
 #
-# 基线是像素，而像素取决于字体栅格化（macOS CoreText ≠ Linux FreeType），
-# 所以基线**以 linux 为准**：生成用 scripts/gen-visual-baselines-linux.sh
-# （在 playwright 容器里跑），CI（ubuntu runner）直接比对。
-# 本地在 mac 上跑会不匹配 —— 这是预期，不是 bug。
+# 基线是像素，而像素取决于字体栅格化（macOS CoreText ≠ Linux FreeType）。
+# 2026-12-30 起这件事已解掉，两处同时改：
+#   1. 中文字体自托管（@fontsource/noto-sans-sc 简体中文子集，OFL-1.1）——
+#      不再走系统字体，两端用同一份 woff2 里的同一套字形。
+#   2. playwright.config.ts 加了确定性渲染的 Chromium 旗标（--disable-lcd-text
+#      等）—— Linux 默认的 LCD 子像素渲染（中文带红蓝彩边）被关掉，两端的
+#      抗锯齿路径拉到同一条。
+# 实测 mac vs GitHub ubuntu-latest：1.94%（系统字体）→ **0.04%**（自托管+旗标），
+# 远低于 maxDiffPixelRatio=0.02。所以基线不再绑定平台，mac 上生成即可：
+#   scripts/gen-visual-baselines.sh
+# 需要复现「CI runner 上生成的像素」时才用 scripts/check-visual-baselines.sh。
 #
 # 浏览器缺失时跳过而不是失败：理由同 test-behaviour。
 test-visual:

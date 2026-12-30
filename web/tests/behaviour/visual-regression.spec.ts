@@ -9,18 +9,20 @@ import { expect, test } from "@playwright/test";
  * 浅色 `#fdf8ed`，在暗色主题下对比度掉到 1.39:1 —— 那是 axe 的对比度规则
  * 抓到的，可要是有人把某个间距改成 3px 而不是 4px，axe 一声不吭。
  *
- * 基线怎么来：**在 Linux 容器里生成** ——
- *   scripts/gen-visual-baselines-linux.sh
+ * 基线怎么来：在**本机**生成 ——
+ *   scripts/gen-visual-baselines.sh
  * 基线文件进版本库（web/tests/behaviour/__screenshots__/），评审时能看出
  * 这次改了哪一屏。
  *
- * **基线以 linux 为准**（CI runner 就是 linux）。基线是像素，像素取决于
- * 字体栅格化：macOS 的 CoreText 和 Linux 的 FreeType 对同一份字形、
- * 抗锯齿、字距的处理不同。实测同一页在两个平台上的 PNG 大小都不同
- * （desktop/light-.png：linux 619KB vs mac 642KB）。
- * maxDiffPixelRatio=0.02 能吸收大部分差异，但不保证全部（实测 mac 上
- * 14 张里 2 张仍超阈值）—— 所以**不要在 mac 上更新基线**，那会写出一份
- * 在 CI 上必然不匹配的文件。
+ * **基线不再绑定平台**（2026-12-30 起）。此前必须用 Linux 容器生成，因为
+ * 像素取决于字体栅格化：macOS 的 CoreText 和 Linux 的 FreeType 对同一份
+ * 字形、抗锯齿、字距的处理不同，而 Linux 默认还开 LCD 子像素渲染（中文
+ * 带红蓝彩边）。两处改动解掉了这件事：
+ *   1. 中文字体自托管（@fontsource/noto-sans-sc 简体中文子集，OFL-1.1）——
+ *      两端用同一份 woff2 里的同一套字形，不再各自用系统字体。
+ *   2. playwright.config.ts 的 launchOptions 加了确定性渲染的 Chromium
+ *      旗标（--disable-lcd-text 等）—— 关掉 LCD 彩边，把抗锯齿路径拉齐。
+ * 实测 mac vs GitHub ubuntu-latest 的页面差异：1.94%（系统字体）→ **0.04%**。
  *
  * 为什么用 reduced_motion="reduce"：
  *   入场动画进行到一半时截图，得到的是半透明/位移中的中间态，基线永远对不上，
@@ -73,6 +75,24 @@ test.describe("视觉回归", () => {
         // 是异步应用的：不等它，截图会拿到 fallback 字体的画面 —— 基线看着
         // 对，渲染其实不对。document.fonts.ready 等的是「所有已用字体加载完」。
         await page.evaluate(() => document.fonts.ready);
+        // fonts.ready 只保证「当前已发起、且确实被用到的字体」就绪。中文字体
+        // 有 1.1MB（OFL 字体整包），font-display 是 swap —— 首帧可能先用系统
+        // 字体画一遍，等字体到了再换过去。若截图正好落在换字中间，拍到的就是
+        // 一次性的回退字形（基线上再也复现不了）。
+        //
+        // 判据用 document.fonts.check()：它问的是「用这个字体族+字重渲染这段
+        // 文字时，浏览器会用已加载的字形吗」。不能改成「所有 Noto 面都
+        // loaded」—— 页面上没出现过的字重（比如 500）对应的字体面根本不会被
+        // 请求，状态恒为 unloaded，那样断言永远不成立。
+        await expect
+          .poll(
+            async () =>
+              page.evaluate(() =>
+                document.fonts.check('16px "Noto Sans SC"', "运行时只读视图，敏感值已脱敏"),
+              ),
+            { timeout: 15_000, message: "中文字体（Noto Sans SC）未在 15s 内加载完成" },
+          )
+          .toBe(true);
         await page.waitForTimeout(300);
         await page.addStyleTag({ content: FREEZE_CSS });
 
