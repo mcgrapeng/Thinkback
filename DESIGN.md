@@ -297,7 +297,21 @@ Fraunces 是**过渡型衬线**（方括号衬线、中等对比、升部斜切�
 衬线做不到。展示数字的容量断言（`display-type-scale.test.ts` 按 0.6em 算）也是
 按 Geist Mono 成立的 —— Fraunces 的数字更窄（0.436em），换成它反而更宽松。
 
-中文回退链：`-apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI"`。
+中文用 **Noto Sans SC 简体中文子集**（`@fontsource/noto-sans-sc`，OFL-1.1，2026-12-30 起
+自托管，不再回退系统字体）。
+
+为什么不回退系统字体：视觉回归基线是**像素**，而像素取决于字体栅格化。此前中文走
+`-apple-system, "PingFang SC", ...` 的系统链 —— mac 用 PingFang SC，Linux CI 用容器
+自带的 CJK 字体，两端字形与字宽都不同，同一段中文的换行位置都不一样，基线只能在
+「生成它的那个系统」上匹配，开发者在自己机器上跑视觉必红。自托管后两端用同一份
+woff2 里的同一套字形。
+
+各字重一个 woff2（约 1.1MB，`unicode-range` 只覆盖简体中文），浏览器按需拉取。
+系统字体仍留在栈尾兜底（字体加载失败时不至于无字可显），正常路径命中不到。
+
+配合 `web/playwright.config.ts` 的确定性渲染旗标（`--disable-lcd-text` 等，关掉 Linux
+默认的 LCD 子像素渲染 —— 中文会带红蓝彩边而 mac 是灰阶），实测 mac 与 GitHub
+ubuntu-latest 的页面差异从 1.94% 降到 **0.04%**。视觉基线因此不再绑定平台。
 
 字标不走字体：它是构造几何（`layout.tsx` 的 `WORDMARK` 路径），所以没有 `--font-display`，
 也不引任何字标字体。旧实现用 Caveat Brush 手写体（只有 400 一个字重，叠 `font-semibold`
