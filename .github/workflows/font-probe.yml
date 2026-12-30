@@ -3,6 +3,11 @@
 # 不生成、不修改任何基线文件。验证完成后连同本文件一起删除。
 name: Font Probe (Linux)
 on:
+  # 只在这个诊断分支上推时触发：workflow_dispatch 需要文件先在默认分支上，
+  # 而这是一次性的诊断文件，不该为了跑它去改 master。
+  push:
+    branches:
+      - "chore/font-and-visual-baselines"
   workflow_dispatch:
 
 jobs:
