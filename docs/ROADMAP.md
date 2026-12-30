@@ -39,12 +39,14 @@ Thinkback v0.1.0 is the first public release. The roadmap is a living document �
 
 ## Next milestones (2026-12-28)
 
-Positioning: **memory governance that holds across engines.** The governance contract
-(admission, retention, erase with per-location proof, append-only audit) stays in the service
-layer, above a swappable L3 engine selected through `MEMORY_ENGINE` (registry:
+Positioning: **a pluggable memory service for enterprise AI assistants.** Thinkback turns
+assistant events into recallable memory across three layers — raw rounds (L1), session context
+(L2), durable facts (L3) — and the L3 engine is swappable through `MEMORY_ENGINE` (registry:
 `src/thinkback/memory/backends/registry.py`, default `mem0`, with `hindsight` as the second
-bundled adapter). Governance *strength* varies with the selected engine's declared capabilities
-— see the capability table in the README. The engine is swappable; the vector store is not
+bundled adapter). Governance
+(admission, retention, erase with per-location proof, append-only audit) stays in the service
+layer and does not move with the engine; governance *strength* varies with the selected
+engine's declared capabilities — see the capability table in the README. The engine is swappable; the vector store is not
 (ADR-0019 is `partially implemented`), and the two bundled adapters are not equivalent.
 
 1. **P0 · Second engine adapter (in progress).** Land a `MemoryEngine` adapter beyond the

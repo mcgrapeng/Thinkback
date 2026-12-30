@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback — memory governance that holds across engines" width="100%">
+<img src="assets/hero.svg" alt="Thinkback — a pluggable memory service for enterprise AI assistants" width="100%">
 
 <p>
   <a href="#03--quickstart"><img src="https://img.shields.io/badge/Quick_start-0C1222?style=for-the-badge&color=3B6FD4" alt="Quick start"></a>
@@ -19,13 +19,15 @@
 
 **English** · [Chinese](README.zh-CN.md)
 
-**Memory governance that holds across engines.** Pre-retrieval admission, retention, erase with
-per-location proof and an append-only audit trail live in the service layer, above a swappable
-L3 engine — so the governance contract does not change when the engine does. The engine sits
-behind a capability-declaring port plus a registry, selected with `MEMORY_ENGINE` (default
-`mem0`, with `hindsight` also shipped); a capability the chosen engine cannot back degrades
-visibly in the response instead of being silently dropped. Underneath, assistant events become
-recallable memory — raw rounds, session context, durable facts — over HTTP, gRPC and MCP.
+**A pluggable memory service for enterprise AI assistants.** Thinkback turns assistant events
+into recallable, governable memory across three layers — raw rounds (L1), session context
+(L2), durable facts (L3) — exposed over HTTP, gRPC and MCP. The L3 memory engine is pluggable:
+a capability-declaring engine port plus an engine registry, selected with `MEMORY_ENGINE`
+(default `mem0`, with `hindsight` also shipped). Governance stays in the service layer and does
+not move when the engine does: pre-retrieval admission, retention, erase with per-location proof,
+an append-only audit trail, and an honest `degraded` flag. Governance *strength* follows the
+capabilities the chosen engine actually declares — a capability it cannot back degrades in the
+response instead of being silently dropped.
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev

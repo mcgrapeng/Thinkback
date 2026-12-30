@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/hero.svg" alt="Thinkback —— 跨记忆引擎的记忆治理层" width="100%">
+<img src="assets/hero.svg" alt="Thinkback —— 企业 AI 助手的可插拔记忆服务" width="100%">
 
 <p>
   <a href="#03--快速开始"><img src="https://img.shields.io/badge/快速开始-0C1222?style=for-the-badge&color=3B6FD4" alt="快速开始"></a>
@@ -19,7 +19,7 @@
 
 [English](README.md) · **简体中文**
 
-**跨记忆引擎的记忆治理层。** 检索前准入、保留、带逐位置证明的擦除与只追加审计留在服务层、放在可替换的 L3 引擎之上 —— 换引擎不换治理契约。引擎在声明能力的端口与注册表后面，用 `MEMORY_ENGINE` 选择（默认 `mem0`，随包另带 `hindsight`）；所选引擎兑现不了的能力会在响应里可见地降级，而不是被静默丢掉。底层把助手事件变成可召回的记忆 —— 原始对话轮次、会话上下文、持久事实 —— 通过 HTTP、gRPC 和 MCP 对外提供。
+**企业 AI 助手的可插拔记忆服务。** Thinkback 把助手事件变成可召回、可治理的三层记忆 —— 原始对话轮次（L1）、会话上下文（L2）、持久事实（L3）—— 通过 HTTP、gRPC 和 MCP 对外提供。L3 记忆引擎可插拔：一个声明能力的引擎端口加上引擎注册表，用 `MEMORY_ENGINE` 选择（默认 `mem0`，随包另带 `hindsight`）。治理留在服务层，不随引擎搬家：检索前准入、保留、带逐位置证明的擦除、只追加审计，以及诚实的 `degraded` 标志；治理的**强度**则跟随所选引擎声明的能力 —— 引擎兑现不了的那一项在响应里可见地降级，而不是被静默丢掉。
 
 ```bash
 git clone https://github.com/mcgrapeng/thinkback.git && cd thinkback && make dev
