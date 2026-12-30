@@ -428,6 +428,30 @@ jobs:
       - name: Frontend behaviour tests
         working-directory: web
         run: npm run test-behaviour
+      # 可访问性审计：渲染后的对比度 + 焦点指示器可见性（像素级实测）。
+      #
+      # 补的是哪块空白：vitest 那层的对比度断言全是 **token 对 token** ——
+      # 它们算「设计令牌之间」的对比度，看不见**渲染后的实际对比度**。
+      # 文字压在渐变/极光/阴影上时，实际对比度与令牌对比度无关。
+      #
+      # 真实案例（2026-12-30）：总览页 hero 右舱 12–14px 的 --foreground-muted
+      # 灰字压在极光 MeshGradient 最亮的一段上 —— 令牌层面 muted 对 background
+      # 远超 4.5:1，渲染出来只有 **2.66–3.94:1**，不满足 AA。token 级断言
+      # 对此完全无感，而这个缺陷**已经真实发生过一次**。
+      #
+      # 这一层做像素级实测：两帧差分定位字形笔画 → 逐笔画像素取真实背景 →
+      # 算对比度。焦点指示器同理：聚焦前后两帧做差，看画面是否真的变了。
+      #
+      # 它抓到过一个真缺陷：/config 的复制按钮用 `-my-2` 撑到 44px 高，
+      # 而父容器 <dd class="overflow-hidden"> 只有 28px —— outline 画在元素
+      # 外侧 3px 处，100% 落在裁剪区之外，Tab 过去完全看不到焦点。
+      #
+      # 与视觉回归一样用 PW_PORT 固定端口，避免和本机并行会话抢 7099。
+      - name: Frontend accessibility audit (rendered contrast + focus)
+        working-directory: web
+        env:
+          PW_PORT: "7099"
+        run: npm run test-behaviour:a11y
       # 视觉回归：7 页 × 亮/暗 × 桌面/移动 = 28 张整页截图基线。
       # 补的是这一层的空白：vitest 断言源码文本、Playwright 行为断言交互，
       # 两者都看不出「样式悄悄跑偏」（间距 3px→4px、某个间距类被删掉）。

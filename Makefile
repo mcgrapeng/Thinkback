@@ -139,6 +139,32 @@ test-visual:
 		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
 	fi
 
+# 管理台可访问性审计（渲染后的对比度 + 焦点指示器可见性）。
+#
+# 补的是哪块空白：仓库已有的对比度断言（web/src/typography-contrast.test.ts、
+# data-viz-contrast.test.ts）全是**token 对 token** —— 它们算「设计令牌之间」
+# 的对比度，看不见**渲染后的实际对比度**。
+#
+# 文字压在渐变/极光/阴影上时，实际对比度与令牌对比度无关。真实案例
+# （2026-12-30）：总览页 hero 右舱 12–14px 的 --foreground-muted 灰字压在
+# 极光 MeshGradient 最亮的一段上 —— 令牌层面 muted 对 background 远超
+# 4.5:1，渲染出来只有 **2.66–3.94:1**，不满足 AA。token 级断言对此
+# 完全无感，而这个缺陷**已经真实发生过一次**。
+#
+# 这一层做的是像素级实测：两帧差分定位字形笔画 → 逐笔画像素取真实背景
+# → 算对比度。焦点指示器同理：聚焦前后两帧做差，看画面是否真的变了。
+#
+# 为什么不接 make check：它要起浏览器、跑 14×2 个页面，比其他门禁慢一个量级；
+# 且和 test-behaviour 一样，浏览器缺失时应当跳过而不是失败。
+#
+# 浏览器缺失时跳过而不是失败：理由同 test-behaviour。
+test-a11y:
+	@if [ -d "$$HOME/Library/Caches/ms-playwright" ] || [ -d "$$HOME/.cache/ms-playwright" ]; then \
+		cd web && npm run test-behaviour:a11y; \
+	else \
+		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
+	fi
+
 # 前端变异审计（Stryker，仅 src/lib/ 下的纯逻辑模块）。
 #
 # 口径和 Python 侧一致（纯函数 + 有判定分支）。vitest 的断言大多是
