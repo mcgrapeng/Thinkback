@@ -97,7 +97,14 @@ export const NON_TEXT_THRESHOLD = 3;
 /**
  * 在浏览器里解码 PNG 并取指定矩形的像素。
  *
- * 返回 `null` 表示该矩形超出图片范围。
+ * `rect` 用的是 **CSS 像素**（`getBoundingClientRect` 的坐标系）。
+ * PNG 是**设备像素** —— 高 DPR 屏上两者差一个 `deviceScaleFactor`
+ * （Pixel 7 是 2.625）。
+ *
+ * 踩过这个坑：Pixel 7 上 14 条用例全失败，报「元素未能测量」——
+ * 因为拿 CSS 坐标去切设备像素的图，切出来的是错位的区域。
+ * 桌面项目 dsf=1，所以只有 mobile 挂 —— 看起来像「移动端有问题」，
+ * 其实是测量层的坐标系错了。
  *
  * ── 性能 ──────────────────────────────────────────────────────
  *
@@ -121,7 +128,7 @@ export async function readPixels(
   return await page.evaluate(
     async ([dataB64, r]) => {
       const w = window as Window & {
-        __pngCache?: Map<string, { w: number; h: number; data: Uint8ClampedArray }>;
+        __pngCache?: Map<string, { w: number; h: number; data: Uint8ClampedArray; dpr: number }>;
       };
       if (!w.__pngCache) w.__pngCache = new Map();
 
@@ -141,15 +148,22 @@ export async function readPixels(
         if (!ctx) return null;
         ctx.drawImage(bmp, 0, 0);
         const full = ctx.getImageData(0, 0, bmp.width, bmp.height);
-        decoded = { w: bmp.width, h: bmp.height, data: full.data };
+        decoded = { w: bmp.width, h: bmp.height, data: full.data, dpr: devicePixelRatio };
         w.__pngCache.set(key, decoded);
       }
 
-      if (r.x + r.w > decoded.w || r.y + r.h > decoded.h) return null;
-      const out = new Uint8ClampedArray(r.w * r.h * 4);
-      for (let row = 0; row < r.h; row++) {
-        const src = ((r.y + row) * decoded.w + r.x) * 4;
-        out.set(decoded.data.subarray(src, src + r.w * 4), row * r.w * 4);
+      // CSS 像素 → 设备像素。
+      const dpr = decoded.dpr || 1;
+      const px = Math.round(r.x * dpr);
+      const py = Math.round(r.y * dpr);
+      const pw = Math.round(r.w * dpr);
+      const ph = Math.round(r.h * dpr);
+      if (px < 0 || py < 0 || px + pw > decoded.w || py + ph > decoded.h) return null;
+
+      const out = new Uint8ClampedArray(pw * ph * 4);
+      for (let row = 0; row < ph; row++) {
+        const src = ((py + row) * decoded.w + px) * 4;
+        out.set(decoded.data.subarray(src, src + pw * 4), row * pw * 4);
       }
       return Array.from(out);
     },
