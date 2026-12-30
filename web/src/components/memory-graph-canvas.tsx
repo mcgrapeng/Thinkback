@@ -14,7 +14,7 @@
  * reduced-motion：不跑 rAF，直接 `tick(340)` 把模拟推到终态再画一帧。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import {
   forceCenter,
@@ -106,12 +106,29 @@ export function MemoryGraphCanvas({
   const paletteRef = useRef<Palette>(FALLBACK_PALETTE);
   const highlightRef = useRef<string | null>(activeId);
   const dimRef = useRef(dimOthers);
-  // 节点屏幕坐标（命中测试用）与当前节点表（回调里按 id 找）。
+  // 节点 / 边的缓存：结构没变（轮询拿回同一批条目）时直接用现成的，
+  // 保留已收敛的 x / y —— 否则节点会从现位置重新抖一圈。
   const nodesRef = useRef<SimNode[]>([]);
   const hoverIdRef = useRef<string | null>(null);
 
   highlightRef.current = activeId;
   dimRef.current = dimOthers;
+
+  // 数据指纹：30s 轮询每次都会给一个新的 `MemoryGraph` 对象（哪怕内容一模一样），
+  // 没有这道闸就会反复重建模拟、把布局重新抖一遍（实测逐像素相同得靠运气）。
+  // 指纹只取「影响布局的字段」——记住 id / 状态 / 半径 / 度，不取记忆正文。
+  const signature = useMemo(
+    () =>
+      graph.nodes
+        .map((node) => `${node.id}:${node.status ?? ""}:${node.radius}:${node.degree}`)
+        .sort()
+        .join("|"),
+    [graph],
+  );
+  const sceneKeyRef = useRef<string | null>(null);
+  // 上一轮 effect 的 draw 闭包：结构 / 尺寸 / 动效路径都没变时直接复用，
+  // 不重建模拟。
+  const lastDrawRef = useRef<(() => void) | null>(null);
 
   // 容器尺寸：量化到 16px 步进，避免拖动窗口时每帧重建模拟。
   useEffect(() => {
@@ -153,6 +170,24 @@ export function MemoryGraphCanvas({
 
     paletteRef.current = readPalette();
 
+    // 结构、尺寸、动效路径都没变（轮询拿回同一批条目）：只重绘，不重建模拟。
+    // 否则节点会从现位置重新抖一圈。
+    //
+    // 键里必须带尺寸：上一轮的 draw 闭包与 forceCenter / boundForce 都捕获了
+    // 旧的 size，尺寸一变就得重建（否则边界还是旧尺寸）。
+    const sceneKey = `${signature}|${size.w}x${size.h}|${reduced ? 1 : 0}`;
+    const unchanged = sceneKeyRef.current === sceneKey;
+    sceneKeyRef.current = sceneKey;
+    if (unchanged) {
+      // cleanup 已把 redrawRef 置空 —— 这里把上一轮的 draw 接回去。
+      const previous = lastDrawRef.current;
+      if (previous) {
+        redrawRef.current = previous;
+        previous();
+      }
+      return;
+    }
+
     // 深拷贝：d3 会往节点上写 x / y / vx / vy / index。
     const nodes: SimNode[] = graph.nodes.map((node) => ({ ...node }));
     const edges: SimEdge[] = graph.edges.map((edge) => ({
@@ -161,7 +196,6 @@ export function MemoryGraphCanvas({
       kind: edge.kind,
     }));
     nodesRef.current = nodes;
-
     // 边界：把节点夹在画布内（留出标签高度）。没有它时斥力一加大，
     // 边缘节点就被推到画外（实测两侧都裁掉了半拉圆点）。
     //
@@ -300,6 +334,7 @@ export function MemoryGraphCanvas({
     };
 
     redrawRef.current = draw;
+    lastDrawRef.current = draw;
 
     if (reduced) {
       // 直接推到终态：没有 rAF 循环，视觉回归与「减弱动态效果」用户拿到的是同一帧。
@@ -315,7 +350,7 @@ export function MemoryGraphCanvas({
       sim.stop();
       redrawRef.current = () => {};
     };
-  }, [graph, size.w, size.h, reduced]);
+  }, [graph, signature, size.w, size.h, reduced]);
 
   // 高亮变化只重绘，不重建模拟（布局不该因为悬停而跳动）。
   useEffect(() => {
