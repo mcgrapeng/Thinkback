@@ -160,3 +160,47 @@ test.describe("视觉回归", () => {
     }
   }
 });
+
+// 证据链光路的**元素级**基线（U5 / ADR-0039 §8.3）。
+//
+// 为什么单独一条而不是并进整页截图：证据链在记忆详情**抽屉**里，
+// 整页截图截不到它（抽屉是浮层，不在整页 DOM 流里）。
+//
+// 截**组件自身**而不是抽屉：抽屉里还有 tab、按钮等别的元素，它们变了
+// 会让这条基线跟着红 —— 那不是光路的问题。组件级基线只盯光路本身。
+test.describe("证据链光路", () => {
+  for (const theme of THEMES) {
+    test(`${theme} 证据链光路`, async ({ page }) => {
+      await page.addInitScript(
+        ([t]) => {
+          window.localStorage.setItem("thinkback-onboarding-done", "1");
+          window.localStorage.setItem("thinkback-admin-theme", t);
+        },
+        [theme],
+      );
+
+      await page.goto("/graph");
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      await page.getByRole("searchbox", { name: /在图谱里搜索|Search in the graph/ }).fill("用户");
+      const firstMatch = page
+        .getByTestId("graph-search-results")
+        .locator("button")
+        .first();
+      await expect(firstMatch).toBeVisible();
+      await firstMatch.click();
+      await page.getByRole("button", { name: /查看详情|View details|Details/ }).first().click();
+      await page.getByRole("tab", { name: /来源反链|^Source$/ }).click();
+
+      const chain = page.getByTestId("evidence-chain");
+      await expect(chain).toBeVisible();
+      await page.waitForTimeout(300);
+      await page.addStyleTag({ content: FREEZE_CSS });
+
+      await expect(chain).toHaveScreenshot(`evidence-chain-${theme}.png`, {
+        animations: "disabled",
+        maxDiffPixelRatio: 0.02,
+      });
+    });
+  }
+});
