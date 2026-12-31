@@ -249,6 +249,54 @@ async def admin_list_memories(
     return result
 
 
+@router.get("/entity-edges", operation_id="admin_entity_edges")
+async def admin_entity_edges(
+    request: Request,
+    service: MemoryService = Depends(get_memory_service),
+    user_id: str | None = Query(default=None, description="用户 ID（不传=全量）"),
+    memory_scope_id: str | None = Query(default=None),
+    entity_name: str | None = Query(
+        default=None, description="实体名（精确匹配；不传=该作用域全部）"
+    ),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    """实体边：实体与其关联事实（B7(a) / ADR-0042）。
+
+    **跨用户读要留痕**：与记忆列表端点同一口径 —— 免鉴权的前提下这是数据面
+    的一次暴露。留痕不写正文，只记 id 与条数。
+
+    ``entity_name`` 是**精确匹配**（不做模糊）：治理台要的是「这个实体」，
+    而「工艺」模糊命中「工艺节点」与「工艺良率」会给出错误的关系视图。
+    """
+
+    edges = await asyncio.to_thread(
+        service.entity_edges,
+        # 不传 user_id = 全部用户（None），不是空串 —— 空串是「user_id 恰好
+        # 是空串」，两者语义不同。
+        user_id=user_id,
+        memory_scope_id=memory_scope_id or "thinkback",
+        entity_name=entity_name,
+    )
+    if not user_id:
+        audited = await _audit(
+            service,
+            "entity_edges",
+            entity_name or "*",
+            {
+                "entity_name": entity_name or "",
+                "edge_count": len(edges),
+                "peer_kind": "gateway",
+                "peer": request.client.host if request.client else "unknown",
+            },
+        )
+        if not audited:
+            raise HTTPException(
+                status_code=503,
+                detail="admin audit write failed: refusing to serve an untracked entity listing",
+            )
+    return {"edges": edges[:limit], "total": len(edges)}
+
+
 @router.get("/memories/{memory_id}/source", operation_id="admin_memory_source")
 async def admin_memory_source(
     request: Request,

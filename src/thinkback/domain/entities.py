@@ -215,6 +215,23 @@ def memory_is_quarantined(entry: Any) -> bool:
 
 
 @dataclass
+class MemoryEntityEdge:
+    """实体-事实边（B7(a) / ADR-0042）：一条事实讲哪个实体。
+
+    **边是派生数据**：从 ``memory_text`` + ``memory_type`` 推导，可重建。
+    不参与删除的权威判据（权威是 ``ins_memory``），但必须跟着删除一起消失。
+    """
+
+    edge_id: str
+    memory_id: str
+    user_id: str
+    memory_scope_id: str
+    entity_name: str
+    entity_kind: str = "attribute"
+    created_at: datetime | None = None
+
+
+@dataclass
 class TaskEntry:
     """后台异步任务条目
 

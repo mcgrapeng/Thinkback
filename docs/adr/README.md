@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：42 份 ADR（0001–0042）加 README 索引；`implemented` 32 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 1 条（0042 实体-事实边，规格 §4 a 已定口径，实现是 B7），`superseded` 0 条。
+**索引计数**：42 份 ADR（0001–0042）加 README 索引；`implemented` 33 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -119,7 +119,7 @@
 | 0039 | accepted | `web/src/design-constitution.test.ts`、`web/src/visual-determinism.test.ts` |
 | 0040 | accepted | `tests/unit/test_hindsight_admission_tags.py`、`tests/unit/test_hindsight_adapter.py` |
 | 0041 | accepted | `tests/unit/test_vector_store_admin.py`、`tests/unit/test_verify_erase_cli.py` |
-| 0042 | proposed | `tests/unit/test_entity_edge_extraction.py`、`tests/unit/test_memory_entity_edge_repository.py`、`tests/unit/test_entity_edge_graph_wiring.py` |
+| 0042 | implemented | `tests/unit/test_entity_edge_extraction.py`、`tests/unit/test_memory_entity_edge_repository.py`、`tests/unit/test_memory_entity_edge_schema.py`、`tests/unit/test_entity_edge_service_wiring.py`、`tests/unit/test_entity_edge_api.py`、`scripts/verify_b7a_entity_edge_pg.py` |
 
 ## 状态与证据映射说明
 
@@ -136,6 +136,6 @@
 - 0039 已定「专业骨架 + 震撼舞台」并改完宪法（`DESIGN.md` §1/§2/§4/§6/§7/§8 + 装饰 token + 契约测试）。**未完成**：三处 Signature Moment 的实现（总览 Hero 整舱化、记忆图谱搜索与问答、溯源光路）是 U3/U4/U5 三批独立工作，故为 `accepted`。
 - 0040 已定「hindsight 接入准入过滤」并实现（tags 映射、`tag_groups` 过滤、能力位打开、测试覆盖）。**未完成**：存量 hindsight 数据的引擎侧 tags 回填未落地（端口仍缺「只改 tags」入口，ADR-0033 §3.1 未决），故为 `accepted`。
 - 0041 已定「向量库运维端口 + 核验器按后端分派」并实现（`VectorStoreAdmin` 端口、Milvus 实现、能力声明含中文全文检索、核验器不再写死 pymilvus、mem0 scope 收成一份定义）。**未完成**：端口实现目前只有 Milvus、运维动作尚未接进服务启动路径、默认后端未换（沿用既有实测评估的「现在不是切换时机」），故为 `accepted`。
-- 0042 已定「实体-事实边」口径（规格 §4 a）：实体从**属性名**起步（per-type 抽取指令已保证的 `属性名：值` 格式，零新增抽取成本），边落 PG 新表 `ins_memory_entity_edge`（不引图数据库），边是**派生数据**（不参与删除的权威判据、事实删除时必须一起消失、写失败不阻断事实写入）。**未完成**：实现是 B7(a)。
+- 0042「实体-事实边」**已实现**（规格 §4 a，B7(a)）：实体从**属性名**起步（per-type 抽取指令已保证的 `属性名：值` 格式，零新增抽取成本），边落 PG 新表 `ins_memory_entity_edge`（不引图数据库），边是**派生数据**（不参与删除的权威判据、事实删除时同一事务里一起消失、写失败不阻断事实写入）。**未完成**：图谱页接入第四类边（`attribute`）是 U 线的活（后端端点 `/admin/api/entity-edges` 已就绪）。
 - 0038「抽取权收回为默认路径」**三步全部落地**（B5 落第 1、2 步；B6 落第 3 步）：第 1 步引擎重排分进 L3 排序键（开关默认关）；第 2 步确定性抽取回归集 + 硬地板（接进 `make eval`）；第 3 步 own 抽取切默认（`MEMORY_EXTRACTION_MODE`，默认 own，一键回退 = 改环境变量）。真实栈 A/B（16 条半导体语料）own 与 mem0 的覆盖率 / 空抽率 / 中文合规打平，own 更快（29.7s vs 38.4s）。
 - 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

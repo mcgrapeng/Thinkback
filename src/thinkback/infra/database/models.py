@@ -254,3 +254,46 @@ class RuntimePolicyRecord(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MemoryEntityEdgeRecord(Base):
+    """实体-事实边（B7(a) / ADR-0042）：一条事实讲哪个实体。
+
+    **边是派生数据**：它从 ``memory_text`` + ``memory_type`` 推导（属性名），
+    可重建。所以它**不参与**删除的权威判据（权威是 ``ins_memory``），
+    但它**必须**跟着删除一起消失 —— 否则图上会留下指向已删事实的边。
+
+    字段含义：
+    - ``memory_id``：指向 ``ins_memory.memory_id``（不存在悬空边）；
+    - ``entity_name``：实体名（当前来源是属性名，如「工艺节点」）；
+    - ``entity_kind``：实体种类（目前只有 ``attribute``）；
+    - ``user_id`` / ``memory_scope_id``：与事实**同口径** —— 不同作用域的
+      同名实体是不同实体，跨作用域连边会把两个租户的事实混成一条关系。
+    """
+
+    __tablename__ = "ins_memory_entity_edge"
+
+    edge_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    memory_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    memory_scope_id: Mapped[str] = mapped_column(String(128), index=True)
+    entity_name: Mapped[str] = mapped_column(String(128), index=True)
+    entity_kind: Mapped[str] = mapped_column(String(32), default="attribute")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        # 同一事实对同一实体只留一条边（重放写入不产生重复）。
+        UniqueConstraint(
+            "memory_id",
+            "entity_name",
+            "entity_kind",
+            name="uq_ins_memory_entity_edge_target",
+        ),
+        # 按实体查事实是主查询路径（图谱页的实体搜索）。
+        Index(
+            "ix_ins_memory_entity_edge_entity_scope",
+            "user_id",
+            "memory_scope_id",
+            "entity_name",
+        ),
+    )

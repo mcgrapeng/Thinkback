@@ -1,7 +1,7 @@
 # 实体-事实边：把「这条事实讲哪个实体」从文本里升格为显式的边（执行规格 §4 a）
 
-**Status:** proposed
-**验收测试:** `tests/unit/test_entity_edge_extraction.py`; `tests/unit/test_memory_entity_edge_repository.py`; `tests/unit/test_entity_edge_graph_wiring.py`
+**Status:** implemented
+**验收测试:** `tests/unit/test_entity_edge_extraction.py`; `tests/unit/test_memory_entity_edge_repository.py`; `tests/unit/test_memory_entity_edge_schema.py`; `tests/unit/test_entity_edge_service_wiring.py`; `tests/unit/test_entity_edge_api.py`; `scripts/verify_b7a_entity_edge_pg.py`
 
 本条是执行规格 §4 a 的落定：**最小形态**的实体-事实边，落在 PG。
 
@@ -73,6 +73,26 @@ class MemoryEntityEdgeRecord(Base):
 让边反过来影响写入裁决，就等于让派生数据参与权威判据 —— 派生数据出错时
 会错在**不可逆**的覆盖动作上。
 
+### 5. 边依赖 per-type 抽取指令 —— 没有指令就没有边
+
+属性名的可信度**来自指令**：指令规定事实写成 ``<属性名>:<值>``，属性名才是
+事实的语义边界。没有指令时，事实文本形状不受约束，从中抽属性名是**猜**。
+
+所以：
+
+| 部署形态 | registry 来源 | 有边吗 |
+| --- | --- | --- |
+| 生产（加载 profile） | `load_registry(profile_dir, namespace)` ⇒ 带指令正文 | ✅ 有 |
+| 开发（无 profile 文件） | `default_registry()` ⇒ 指令正文为空 | ❌ 没有 |
+
+**这是有意的**：默认 registry 下硬抽属性名会得到垃圾边（「用户负责」这种），
+而垃圾边比没边更误导。
+
+**代价要知道**：边表建好却没有边，通常是「这个 namespace 没加载 profile」。
+这不是 bug，是「事实文本形状没被规定」的正确表现 —— 排查时看
+`_warn_inert_conflict_policies` 的同类告警（它报的是「声明了 overwrite 却
+算不出冲突键」，与「没有边」同源）。
+
 ## 代价
 
 - **多一张表、多一次写入**：每条带属性名的事实多一行边。
@@ -89,10 +109,39 @@ class MemoryEntityEdgeRecord(Base):
 - **ADR-0036（审计哈希链）**：边是派生数据，**不进**审计链（审计链记的是
   权威动作；重建边不是权威动作）。
 
-## 验收测试（待落地）
+## 验收测试（已落地）
 
 - 属性名为 `属性名：值` 格式的事实 ⇒ 落一条边；自由句 ⇒ 不落边。
-- 边的作用域与事实一致（跨作用域不连边）。
+  （`tests/unit/test_entity_edge_extraction.py`、
+  `tests/unit/test_entity_edge_service_wiring.py`）
+- 边的作用域与事实一致（跨作用域不连边、跨用户不连边）。
+  （`tests/unit/test_memory_entity_edge_repository.py`）
 - 事实被删除 ⇒ 边一起消失（不留悬空边）。
+  （`tests/unit/test_memory_entity_edge_repository.py`；
+  真实 PG：`scripts/verify_b7a_entity_edge_pg.py`）
 - 边写失败 **不阻断**事实写入（派生数据不参与权威判据）。
-- 图谱页能按实体名搜到相关事实（U4 面板接入第四类边）。
+  （`tests/unit/test_entity_edge_service_wiring.py`）
+- 幂等：重放写入不产生重复边（唯一约束承载）。
+  （`tests/unit/test_memory_entity_edge_schema.py`、
+  `tests/unit/test_memory_entity_edge_repository.py`）
+- 治理台能按实体名查事实（精确匹配），跨用户读留痕。
+  （`tests/unit/test_entity_edge_api.py`）
+
+## 落地物
+
+| 层 | 文件 |
+| --- | --- |
+| 表 | `ins_memory_entity_edge`（`src/thinkback/infra/database/models.py` + 迁移 `20261231_0038`） |
+| 抽取 | `src/thinkback/domain/entity_edges.py`（纯函数） |
+| 仓储 | `InMemoryMemoryRepository` / `SqlAlchemyMemoryRepository`：`add_entity_edges` / `list_entity_edges` / `delete_entity_edges_for_memories` |
+| 写入接线 | `MemoryService._attach_entity_edges`（挂在 `_index_l3_event_locked` 的索引写入之后） |
+| 擦除接线 | `SqlAlchemyMemoryRepository._delete_memory_rows` 在**同一事务**里先删边再删事实 |
+| API | `GET /admin/api/entity-edges`（跨用户读留痕） |
+
+**图谱页接入第四类边**（`attribute`）是 U 线的活：后端端点已就绪
+（`/admin/api/entity-edges`），前端在 `feat/console-visual-stage` 分支接入。
+
+## 真实 PG 验证（2027-01-01）
+
+`scripts/verify_b7a_entity_edge_pg.py`：临时库跑完整条迁移链 ⇒ 边表建出来；
+ORM 写的边能读回来；重写幂等；删事实连带删边（表里 0 行）。

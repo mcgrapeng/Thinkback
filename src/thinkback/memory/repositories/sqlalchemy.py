@@ -35,6 +35,7 @@ from thinkback.domain.entities import (
     AdminAuditChainEntry,
     AdminAuditEntry,
     JournalEntry,
+    MemoryEntityEdge,
     MemoryIndexEntry,
     RecallInputs,
     SummaryEntry,
@@ -61,6 +62,7 @@ from thinkback.infra.database.engine import SessionLocal
 from thinkback.infra.database.models import (
     AdminAuditRecord,
     CurrentSummaryRecord,
+    MemoryEntityEdgeRecord,
     MemoryRecord,
     MemoryTaskRecord,
     SummaryRoundJournalRecord,
@@ -1293,8 +1295,155 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         if not memory_ids:
             return 0
         async with self.session_factory() as session:
+            # **连带删掉实体边**（B7(a)）：边是派生数据，事实没了边必须跟着
+            # 没 —— 否则图上会留下指向已删事实的悬空边。
+            #
+            # 两条语句在**同一个事务**里：边删不掉而事实删掉了 ⇒ 悬空边；
+            # 反过来边没了事实还在 ⇒ 边可重建（派生数据），不算数据丢失。
+            # 所以先删边再删事实。
+            await session.execute(
+                delete(MemoryEntityEdgeRecord).where(
+                    MemoryEntityEdgeRecord.memory_id.in_(memory_ids)
+                )
+            )
             result = await session.execute(
                 delete(MemoryRecord).where(MemoryRecord.memory_id.in_(memory_ids))
+            )
+            await session.commit()
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    # ── 实体-事实边（B7(a) / ADR-0042）──────────────────────────────────
+
+    def add_entity_edges(
+        self,
+        *,
+        memory_id: str,
+        user_id: str,
+        memory_scope_id: str = "thinkback",
+        entity_names: tuple[str, ...] | list[str],
+        entity_kind: str = "attribute",
+    ) -> list[MemoryEntityEdge]:
+        """落这条事实的实体边（**幂等**：同一目标只留一条）。
+
+        幂等实现：先删同目标的旧边，再插新边（同一个事务里）。
+        不用 ``ON CONFLICT DO UPDATE`` 是因为边没有需要更新的字段 ——
+        只���「有没有」。
+        """
+        return self._run(
+            self._add_entity_edges(
+                memory_id=memory_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                entity_names=tuple(entity_names),
+                entity_kind=entity_kind,
+            )
+        )
+
+    async def _add_entity_edges(
+        self,
+        *,
+        memory_id: str,
+        user_id: str,
+        memory_scope_id: str,
+        entity_names: tuple[str, ...],
+        entity_kind: str,
+    ) -> list[MemoryEntityEdge]:
+        targets = sorted({name for name in entity_names if name})
+        if not targets:
+            return []
+        async with self.session_factory() as session:
+            await session.execute(
+                delete(MemoryEntityEdgeRecord).where(
+                    MemoryEntityEdgeRecord.memory_id == memory_id,
+                    MemoryEntityEdgeRecord.entity_name.in_(targets),
+                )
+            )
+            rows = [
+                MemoryEntityEdgeRecord(
+                    edge_id=f"edge-{uuid4().hex}",
+                    memory_id=memory_id,
+                    user_id=user_id,
+                    memory_scope_id=memory_scope_id,
+                    entity_name=name,
+                    entity_kind=entity_kind,
+                )
+                for name in targets
+            ]
+            session.add_all(rows)
+            await session.commit()
+            return [
+                MemoryEntityEdge(
+                    edge_id=row.edge_id,
+                    memory_id=row.memory_id,
+                    user_id=row.user_id,
+                    memory_scope_id=row.memory_scope_id,
+                    entity_name=row.entity_name,
+                    entity_kind=row.entity_kind,
+                    created_at=row.created_at,
+                )
+                for row in rows
+            ]
+
+    def list_entity_edges(
+        self,
+        *,
+        user_id: str | None,
+        memory_scope_id: str = "thinkback",
+        entity_name: str | None = None,
+    ) -> list[MemoryEntityEdge]:
+        """列作用域内的实体边（可按实体名过滤）。
+
+        ``user_id=None`` = **全部用户**（治理台跨用户视图）。
+        """
+        return self._run(
+            self._list_entity_edges(
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                entity_name=entity_name,
+            )
+        )
+
+    async def _list_entity_edges(
+        self,
+        *,
+        user_id: str | None,
+        memory_scope_id: str,
+        entity_name: str | None,
+    ) -> list[MemoryEntityEdge]:
+        statement = select(MemoryEntityEdgeRecord).where(
+            MemoryEntityEdgeRecord.memory_scope_id == memory_scope_id,
+        )
+        if user_id is not None:
+            statement = statement.where(MemoryEntityEdgeRecord.user_id == user_id)
+        if entity_name is not None:
+            statement = statement.where(MemoryEntityEdgeRecord.entity_name == entity_name)
+        async with self.session_factory() as session:
+            rows = list((await session.execute(statement)).scalars())
+            return [
+                MemoryEntityEdge(
+                    edge_id=row.edge_id,
+                    memory_id=row.memory_id,
+                    user_id=row.user_id,
+                    memory_scope_id=row.memory_scope_id,
+                    entity_name=row.entity_name,
+                    entity_kind=row.entity_kind,
+                    created_at=row.created_at,
+                )
+                for row in rows
+            ]
+
+    def delete_entity_edges_for_memories(self, memory_ids: list[str]) -> int:
+        """删掉这些事实的实体边（事实删除时调用；事实本身不在这里删）。"""
+        return self._run(self._delete_entity_edges_for_memories(memory_ids))
+
+    async def _delete_entity_edges_for_memories(self, memory_ids: list[str]) -> int:
+        if not memory_ids:
+            return 0
+        async with self.session_factory() as session:
+            result = await session.execute(
+                delete(MemoryEntityEdgeRecord).where(
+                    MemoryEntityEdgeRecord.memory_id.in_(memory_ids)
+                )
             )
             await session.commit()
             return int(getattr(result, "rowcount", 0) or 0)

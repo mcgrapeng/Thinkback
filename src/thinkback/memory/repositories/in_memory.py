@@ -31,6 +31,7 @@ from thinkback.domain.entities import (
     AdminAuditChainEntry,
     AdminAuditEntry,
     JournalEntry,
+    MemoryEntityEdge,
     MemoryIndexEntry,
     RecallInputs,
     SummaryEntry,
@@ -76,6 +77,9 @@ class InMemoryMemoryRepository(L1CacheMixin):
     journal_by_round: dict[str, JournalEntry] = field(default_factory=dict)
     summaries: dict[str, SummaryEntry] = field(default_factory=dict)
     memories: dict[str, MemoryIndexEntry] = field(default_factory=dict)
+    #: 实体-事实边（B7(a)）：memory_id → 该事实的边列表。
+    #: 派生数据，与 ``memories`` 平行存在；事实删除时一并清掉。
+    entity_edges: dict[str, list[MemoryEntityEdge]] = field(default_factory=dict)
     tasks: dict[str, TaskEntry] = field(default_factory=dict)
     admin_audit: list[AdminAuditChainEntry] = field(default_factory=list)
     # 与 SQL 版 updated_at 对应的墙钟时间戳，reclaim_stale_running_tasks 用
@@ -530,11 +534,82 @@ class InMemoryMemoryRepository(L1CacheMixin):
         return pending[:limit]
 
     def delete_memory_rows(self, memory_ids: list[str]) -> int:
-        """物理删除 L3 业务索引行（erase 语义）。"""
+        """物理删除 L3 业务索引行（erase 语义）。
+
+        **连带删掉实体边**（B7(a)）：边是派生数据，事实没了边必须跟着没 ——
+        否则图上会留下指向已删事实的悬空边。
+        """
         deleted = 0
         for memory_id in memory_ids:
             if self.memories.pop(memory_id, None) is not None:
                 deleted += 1
+            self.entity_edges.pop(memory_id, None)
+        return deleted
+
+    # ── 实体-事实边（B7(a) / ADR-0042）──────────────────────────────────
+
+    def add_entity_edges(
+        self,
+        *,
+        memory_id: str,
+        user_id: str,
+        memory_scope_id: str,
+        entity_names: tuple[str, ...] | list[str],
+        entity_kind: str = "attribute",
+    ) -> list[MemoryEntityEdge]:
+        """落这条事实的实体边（**幂等**：同一目标只留一条）。
+
+        幂等靠「先删同目标的旧边再写」实现 —— 重放写入不产生重复边。
+        """
+        bucket = self.entity_edges.setdefault(memory_id, [])
+        targets = {name for name in entity_names if name}
+        kept = [edge for edge in bucket if edge.entity_name not in targets]
+        created = [
+            MemoryEntityEdge(
+                edge_id=f"edge-{uuid4().hex}",
+                memory_id=memory_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                entity_name=name,
+                entity_kind=entity_kind,
+                created_at=datetime.now(UTC),
+            )
+            for name in sorted(targets)
+        ]
+        self.entity_edges[memory_id] = kept + created
+        return created
+
+    def list_entity_edges(
+        self,
+        *,
+        user_id: str | None,
+        memory_scope_id: str = "thinkback",
+        entity_name: str | None = None,
+    ) -> list[MemoryEntityEdge]:
+        """列作用域内的实体边（可按实体名过滤）。
+
+        ``user_id=None`` = **全部用户**（治理台跨用户视图）。空串不是「全部」
+        —— 那是「user_id 恰好是空串」，两者语义不同。
+        """
+        out: list[MemoryEntityEdge] = []
+        for bucket in self.entity_edges.values():
+            for edge in bucket:
+                if user_id is not None and edge.user_id != user_id:
+                    continue
+                if edge.memory_scope_id != memory_scope_id:
+                    continue
+                if entity_name is not None and edge.entity_name != entity_name:
+                    continue
+                out.append(edge)
+        return out
+
+    def delete_entity_edges_for_memories(self, memory_ids: list[str]) -> int:
+        """删掉这些事实的实体边（事实删除时调用；事实本身不在这里删）。"""
+        deleted = 0
+        for memory_id in memory_ids:
+            bucket = self.entity_edges.pop(memory_id, None)
+            if bucket:
+                deleted += len(bucket)
         return deleted
 
     def delete_rounds(

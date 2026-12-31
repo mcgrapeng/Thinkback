@@ -52,6 +52,7 @@ from thinkback.domain.entities import (
     memory_is_processing_stopped,
     memory_is_quarantined,
 )
+from thinkback.domain.entity_edges import ENTITY_KIND_ATTRIBUTE, extract_entity_names
 from thinkback.domain.erase import derive_erase_tier
 from thinkback.domain.errors import (
     L3WriteUnverifiedError,
@@ -5006,6 +5007,48 @@ L2 更新 (缓存失效)
             ],
         }
 
+    def entity_edges(
+        self,
+        *,
+        user_id: str | None,
+        memory_scope_id: str = "thinkback",
+        entity_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """治理台实体边：作用域内的实体及其关联事实（B7(a) / ADR-0042）。
+
+        实体边的**权威**是 ``ins_memory``（事实），边是派生投影。所以这里
+        **只返回指向现存事实的边** —— 已经物理删除的事实不出现（边的删除
+        与事实删除在同一事务里，但这里再过滤一次：派生数据不该让治理台
+        显示「这条事实还在」）。
+
+        按实体名过滤时用**精确匹配**，不做模糊 —— 模糊匹配会让「工艺」
+        命中「工艺节点」和「工艺良率」，而治理台要的是「这个实体」。
+
+        ``user_id=None`` = 全部用户（治理台跨用户视图）。
+        """
+        edges = self.repository.list_entity_edges(
+            user_id=user_id,
+            memory_scope_id=memory_scope_id,
+            entity_name=entity_name,
+        )
+        out: list[dict[str, Any]] = []
+        for edge in edges:
+            memory = self.repository.get_memory_index(edge.memory_id)
+            if memory is None:
+                continue
+            out.append(
+                {
+                    "edge_id": edge.edge_id,
+                    "memory_id": edge.memory_id,
+                    "entity_name": edge.entity_name,
+                    "entity_kind": edge.entity_kind,
+                    "memory_text": memory.memory_text,
+                    "memory_status": memory.memory_status.value,
+                    "memory_type": memory.memory_type,
+                }
+            )
+        return out
+
     def export_compliance_report(
         self,
         *,
@@ -7293,7 +7336,7 @@ L2 更新 (缓存失效)
                     memory_type=str(l3_metadata.get("memory_type") or "") or None,
                 )
                 pending_backend_writes.extend(supersede_pending)
-        self.repository.add_memory_index(
+        indexed = self.repository.add_memory_index(
             backend_memory_id=backend_id,
             user_id=user_id,
             memory_scope_id=memory_scope_id,
@@ -7307,6 +7350,13 @@ L2 更新 (缓存失效)
             valid_at=valid_at,
             expires_at=expires_at,
             recorded_at=recorded_at,
+        )
+        self._attach_entity_edges(
+            indexed,
+            user_id=user_id,
+            memory_scope_id=memory_scope_id,
+            memory_text=index_text,
+            memory_type=str(l3_metadata.get("memory_type") or "") or None,
         )
         # 回写后端只在 canonical 无损时进行：原文命中多个 P0 槽位时
         # canonical 是有损折叠（生日/宠物被丢掉），回写会永久截断事实。
@@ -7325,6 +7375,49 @@ L2 更新 (缓存失效)
             )
         index_log.bind(index_action="created").info("memory l3 event indexed")
         return pending_backend_writes
+
+    def _attach_entity_edges(
+        self,
+        indexed: Any,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        memory_text: str,
+        memory_type: str | None,
+    ) -> None:
+        """给刚落库的事实挂实体边（B7(a) / ADR-0042）。
+
+        **边写失败不阻断事实写入**：边是**派生数据**（从正文与类型推导，
+        可重建），事实才是权威。让派生数据的失败去阻断权威写入，等于让
+        一次可重建的派生错误变成**丢事实**。
+
+        失败只记日志 —— 运维看得见「边没落上」，事实照样可用；边可以由
+        重建补齐。
+        """
+        memory_id = getattr(indexed, "memory_id", None)
+        if not memory_id:
+            return
+        try:
+            entity_names = extract_entity_names(
+                memory_text,
+                uses_attribute_keys=self._type_uses_attribute_keys(memory_type, memory_scope_id),
+            )
+            if not entity_names:
+                return
+            self.repository.add_entity_edges(
+                memory_id=memory_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                entity_names=entity_names,
+                entity_kind=ENTITY_KIND_ATTRIBUTE,
+            )
+        except Exception as exc:  # noqa: BLE001 - 派生数据失败不阻断权威写入
+            logger.bind(
+                memory_id=memory_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                error_type=type(exc).__name__,
+            ).warning("memory entity edge attach failed: the fact is stored, the edge is not")
 
     def _run_backend_writes(self, pending_writes: list[Any], *, index_log: Any = None) -> None:
         """H-3: 在锁外执行 backend.update/delete 回调。失败仅记日志，不抛出。
