@@ -146,6 +146,33 @@ test-visual:
 		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
 	fi
 
+# 管理台视觉回归的**确定性**门禁（同一份代码两次渲染必须逐字节相同）。
+#
+# 与 test-visual 互补，两个问题：
+#   - test-visual：「渲染结果符合预期吗」（当前 vs 静态基线）
+#   - test-determinism：「渲染结果稳定吗」（这次 vs 上次）
+#
+# 为什么必须有后者：基线比对有一个 maxDiffPixelRatio 阈值，**抖动在阈值
+# 内是绿的**。实测（2026-12-31）总览页两次独立运行相差 108,601 px
+# （2.92%），阈值 2% —— 已经在边缘；不开 reduce 时更糟。
+#
+# 抖动的两个来源（都实测定位过）：
+#   1. 时间在走 —— 倒计时（RefreshCountdown）与「上次同步」（StaleIndicator）
+#      每秒变一次，截图的像素跟着变。
+#   2. CSS 入场级联带 animation-delay —— fill-mode: both ⇒ 延迟期间元素
+#      套 0% 关键帧（opacity: 0），截图落在延迟前还是延迟后是两幅画。
+#
+# 治法都在 spec 里：装钟并**在导航前**暂停（pauseAt 不能回拨）+ 注入
+# FREEZE_CSS（必须同时压 animation-delay）。
+#
+# 浏览器缺失时跳过而不是失败：理由同 test-behaviour。
+test-determinism:
+	@if [ -d "$$HOME/Library/Caches/ms-playwright" ] || [ -d "$$HOME/.cache/ms-playwright" ]; then \
+		cd web && npm run test-behaviour:determinism; \
+	else \
+		echo "跳过：未安装 Playwright 浏览器（npx playwright install chromium）"; \
+	fi
+
 # 管理台可访问性审计（渲染后的对比度 + 焦点指示器可见性）。
 #
 # 补的是哪块空白：仓库已有的对比度断言（web/src/typography-contrast.test.ts、

@@ -11,6 +11,7 @@
     "test-ui": "vitest run",
     "test-behaviour": "playwright test",
     "test-behaviour:visual": "playwright test tests/behaviour/visual-regression.spec.ts",
+    "test-behaviour:determinism": "playwright test tests/behaviour/visual-determinism.spec.ts",
     "test-behaviour:a11y": "PW_SUITE=a11y playwright test",
     "test-behaviour:ui": "playwright test --ui"
   },

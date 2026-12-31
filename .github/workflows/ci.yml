@@ -463,6 +463,20 @@ jobs:
         env:
           PW_PORT: "7099"
         run: npm run test-behaviour:visual
+      # 视觉回归的**确定性**门禁：同一份代码两次渲染必须逐字节相同。
+      #
+      # 与上一层互补：基线比对问「渲染结果符合预期吗」，这一层问「渲染
+      # 结果稳定吗」。基线比对有 maxDiffPixelRatio 阈值，**抖动在阈值内是
+      # 绿的** —— 实测总览页两次独立运行相差 108,601 px（2.92%），阈值
+      # 2%，已经在边缘。
+      #
+      # 单独一个 step 而不是并进上一层：失败原因要能一眼分开（"基线不匹配"
+      # vs "两次渲染不一致"），两者的排查路径完全不同。
+      - name: Frontend visual determinism (byte-identical re-render)
+        working-directory: web
+        env:
+          PW_PORT: "7099"
+        run: npm run test-behaviour:determinism
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

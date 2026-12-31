@@ -698,5 +698,32 @@ null）；且背景 `#root` 未被 `hideOthers` 遮蔽（实测 `rootAriaHidden=
 | `web/src/flip-motion.test.ts` | FLIP 只动 transform、走 token、尊重 reduced-motion；行上无入场动画 |
 | `web/src/semantics-consistency.test.ts` | 可访问名不吞正文、移动卡带 user_id、中文旁白、填充与描边同源 |
 | `web/src/lib/memory-graph.test.ts` | 图谱只画条目里已有的关系（归属 / 槽位 / 来源会话）；三维度前缀不撞名；不存在的边不编造 |
+| `web/src/visual-determinism.test.ts` | 视觉确定性的静态审计：全部页面都在确定性门禁的抽样集合里；用 canvas/shader 的文件与用 `Date.now()` 渲染的文件都在登记册里；门禁的 FREEZE_CSS 压 `animation-delay`；装钟与暂停在导航之前 |
 
 改完跑 `cd web && npx vitest run`。
+
+### 渲染层门禁的两层
+
+| 层 | 问的问题 | 命令 | 缺了会怎样 |
+|---|---|---|---|
+| **基线比对** | 渲染结果**符合预期**吗（当前 vs 静态 PNG） | `npm run test-behaviour:visual` | 样式悄悄跑偏（间距 3px→4px、暗色下硬编码浅色把对比度拉垮）无人发现 |
+| **确定性门禁** | 渲染结果**稳定**吗（这次 vs 上次，逐字节相同） | `npm run test-behaviour:determinism` | 抖动在 `maxDiffPixelRatio` 阈值内**是绿的**，潜伏到某天被新 GPU 动效顶出阈值 ⇒ 门禁间歇性变红 ⇒ 开发者习惯性重跑 ⇒ 门禁失效 |
+
+确定性门禁的三个前提（都在 `tests/behaviour/visual-determinism.spec.ts` 里，
+改动时三处必须同步）：
+
+1. **静止的时钟** —— `context.clock.install()` + `context.clock.pauseAt()`，
+   且**必须在 `page.goto` 之前**（`pauseAt` 不能回拨；导航后再暂停时页面
+   首屏已在走动的时钟下渲染，首拍必然与后续不同）。
+2. **`FREEZE_CSS` 同时压 `animation-delay`** —— 入场级联用
+   `fill-mode: both`，延迟期间元素套 0% 关键帧（`opacity: 0`），只压
+   `duration` 的话截图落在延迟前还是延迟后是两幅画。
+3. **`reducedMotion: "reduce"`** —— shader 的 `speed=0` ⇒ 只画第 0 帧。
+
+实测定位到的三个漂移来源（2026-12-31）：倒计时（`RefreshCountdown`，每秒
+变一次）、「上次同步」（`StaleIndicator`，每秒变一次）、入场级联的
+`animation-delay`。**极光 shader 本身不是漂移源** —— reduce 模式下它
+`currentFrame=0`、`speed=0`，是静止的。
+
+`make test-determinism` 与 `make test-visual` 分开跑，失败原因要能一眼分开
+（「基线不匹配」vs「两次渲染不一致」）。
