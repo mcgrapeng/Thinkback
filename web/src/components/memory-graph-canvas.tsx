@@ -29,7 +29,7 @@ import { STATUS_COLOR_TOKEN, type GraphNode, type MemoryGraph } from "@/lib/memo
 
 interface SimNode extends SimulationNodeDatum, GraphNode {}
 
-type SimEdge = SimulationLinkDatum<SimNode> & { kind: "owner" | "slot" | "source" };
+type SimEdge = SimulationLinkDatum<SimNode> & { kind: "owner" | "slot" | "source" | "attribute" };
 
 interface Palette {
   edge: string;
@@ -314,7 +314,7 @@ export function MemoryGraphCanvas({
           ctx.fill();
         } else {
           // hub 是空心环：它们只是骨架，不该抢走记忆节点的注意力。
-          ctx.strokeStyle = node.kind === "slot" ? palette.hub : palette.edgeStrong;
+          ctx.strokeStyle = node.kind === "slot" || node.kind === "entity" ? palette.hub : palette.edgeStrong;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);

@@ -30,6 +30,7 @@ const KIND_LABEL: Record<GraphNode["kind"], string> = {
   user: "用户",
   slot: "槽位",
   session: "来源会话",
+  entity: "实体",
 };
 
 /** 命中字段 → 「在哪匹配到的」的说法（结果列表里写明，不是只给个标签）。 */

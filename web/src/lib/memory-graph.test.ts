@@ -33,7 +33,7 @@ describe("buildMemoryGraph", () => {
     const graph = buildMemoryGraph([]);
     expect(graph.nodes).toEqual([]);
     expect(graph.edges).toEqual([]);
-    expect(graph.counts).toEqual({ memory: 0, user: 0, slot: 0, session: 0 });
+    expect(graph.counts).toEqual({ memory: 0, user: 0, slot: 0, session: 0, entity: 0 });
   });
 
   it("边只来自条目里已有的字段：归属 / 槽位 / 来源会话", () => {
@@ -154,5 +154,49 @@ describe("neighborsOf", () => {
   it("不存在的 id 只回到它自己（不炸）", () => {
     const set = neighborsOf(graph, "slot:nope");
     expect([...set]).toEqual(["slot:nope"]);
+  });
+});
+
+
+describe("实体边（B7(a) / ADR-0042）", () => {
+  const edge = (memoryId: string, entityName: string) => ({
+    edge_id: `e-${memoryId}-${entityName}`,
+    memory_id: memoryId,
+    entity_name: entityName,
+    entity_kind: "attribute",
+    memory_text: "居住城市：上海",
+    memory_status: "ACTIVE",
+    memory_type: "profile",
+  });
+
+  it("实体边连出第四类边（memory → entity）", () => {
+    const graph = buildMemoryGraph(
+      [memory({ memory_id: "m1", user_id: "u_1" })],
+      [edge("m1", "居住城市")],
+    );
+
+    const entityNode = graph.nodes.find((n) => n.id === "entity:居住城市");
+    expect(entityNode?.kind).toBe("entity");
+    expect(graph.edges.some((e) => e.kind === "attribute" && e.target === "entity:居住城市")).toBe(
+      true,
+    );
+    expect(graph.counts.entity).toBe(1);
+  });
+
+  it("边指向本页没有的记忆时不连（不造指向不存在节点的边）", () => {
+    const graph = buildMemoryGraph(
+      [memory({ memory_id: "m1", user_id: "u_1" })],
+      [edge("m-not-in-page", "居住城市")],
+    );
+
+    expect(graph.nodes.some((n) => n.kind === "entity")).toBe(false);
+    expect(graph.edges.some((e) => e.kind === "attribute")).toBe(false);
+  });
+
+  it("没有边数据时图与从前一致", () => {
+    const graph = buildMemoryGraph([memory({ memory_id: "m1", user_id: "u_1" })]);
+
+    expect(graph.edges.every((e) => e.kind !== "attribute")).toBe(true);
+    expect(graph.counts.entity).toBe(0);
   });
 });

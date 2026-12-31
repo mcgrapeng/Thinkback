@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Database } from "lucide-react";
-import { useMemoryGraph, GRAPH_SAMPLE_SIZE } from "@/api/queries";
+import { useEntityEdges, useMemoryGraph, GRAPH_SAMPLE_SIZE } from "@/api/queries";
 import type { AdminMemoryItem } from "@/api/client";
 import { PageHeader } from "@/components/page-header";
 import { MemoryGraphCanvas } from "@/components/memory-graph-canvas";
@@ -40,6 +40,7 @@ const KIND_LABEL: Record<GraphNode["kind"], string> = {
   user: "用户",
   slot: "槽位",
   session: "来源会话",
+  entity: "实体",
 };
 
 /** 图上节点的圆点色（列表行上的圆点与 canvas 同一套色）。 */
@@ -48,6 +49,7 @@ const KIND_DOT: Record<GraphNode["kind"], string> = {
   user: "bg-cat-1",
   slot: "bg-cat-5",
   session: "bg-cat-3",
+  entity: "bg-cat-4",
 };
 
 export function GraphPage() {
@@ -64,7 +66,14 @@ export function GraphPage() {
   const returnFocus = useReturnFocus();
 
   const memories = useMemo(() => data?.items ?? [], [data]);
-  const graph = useMemo(() => buildMemoryGraph(memories), [memories]);
+  // 实体边（B7(a) / ADR-0042）：第四类边（memory → entity）。独立端点 ——
+  // 实体关系是后端显式落库的事实，前端不推导。
+  const { data: entityEdgeData } = useEntityEdges(GRAPH_SAMPLE_SIZE);
+  const entityEdges = useMemo(() => entityEdgeData?.edges ?? [], [entityEdgeData]);
+  const graph = useMemo(
+    () => buildMemoryGraph(memories, entityEdges),
+    [memories, entityEdges],
+  );
 
   // 高亮优先级：悬停 > 选中。悬停只是描一下，不压暗其他节点（避免抖动）。
   const activeId = hoverId ?? selectedId;
@@ -159,6 +168,13 @@ export function GraphPage() {
               <p className="font-mono tabular-nums text-foreground-emphasis">
                 {t("{{count}} 个来源会话", { count: graph.counts.session })}
               </p>
+              {/* 实体维度（B7(a)）：**只在有边时显示** —— 没有实体边的部署
+                  （没加载 per-type 抽取指令）多一行「0 个实体」是噪音。 */}
+              {graph.counts.entity > 0 ? (
+                <p className="font-mono tabular-nums text-foreground-emphasis">
+                  {t("{{count}} 个实体", { count: graph.counts.entity })}
+                </p>
+              ) : null}
               {graph.unlinked > 0 ? (
                 <p className="font-mono tabular-nums text-foreground-muted">
                   {t("{{count}} 条无槽位、无来源引用", { count: graph.unlinked })}
@@ -190,6 +206,14 @@ export function GraphPage() {
                     <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-2 border-foreground-soft" />
                     <span className="min-w-0 break-words">{t("用户 / 槽位 / 来源会话")}</span>
                   </li>
+                  {/* 实体维度（B7(a)）：有实体边时才出现在图例里 —— 图例是
+                      「图上有什么」的说明，没有的维度不该占一行。 */}
+                  {graph.counts.entity > 0 ? (
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-2 border-cat-4" />
+                      <span className="min-w-0 break-words">{t("实体（这条事实讲什么）")}</span>
+                    </li>
+                  ) : null}
                 </ul>
               </div>
               <MemoryGraphCanvas

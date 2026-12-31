@@ -20,7 +20,7 @@
 
 import type { AdminMemoryItem } from "@/api/client";
 
-export type GraphNodeKind = "memory" | "user" | "slot" | "session";
+export type GraphNodeKind = "memory" | "user" | "slot" | "session" | "entity";
 
 export interface GraphNode {
   /** 带维度前缀的唯一 ID（d3-force 的 forceLink 按它建索引）。 */
@@ -43,7 +43,18 @@ export interface GraphNode {
 export interface GraphEdge {
   source: string;
   target: string;
-  kind: "owner" | "slot" | "source";
+  kind: "owner" | "slot" | "source" | "attribute";
+}
+
+/** 实体边（后端 `/admin/api/entity-edges` 返回，B7(a) / ADR-0042）。 */
+export interface EntityEdge {
+  edge_id: string;
+  memory_id: string;
+  entity_name: string;
+  entity_kind: string;
+  memory_text: string;
+  memory_status: string;
+  memory_type: string | null;
 }
 
 export interface MemoryGraph {
@@ -72,7 +83,10 @@ function memoryRadius(recallCount: number): number {
 /** hub 节点半径：固定小圆（它们是骨架，不该抢走记忆节点的注意力）。 */
 const HUB_RADIUS = 4;
 
-export function buildMemoryGraph(memories: readonly AdminMemoryItem[]): MemoryGraph {
+export function buildMemoryGraph(
+  memories: readonly AdminMemoryItem[],
+  entityEdges: readonly EntityEdge[] = [],
+): MemoryGraph {
   const nodes = new Map<string, GraphNode>();
   const edges: GraphEdge[] = [];
   const seenEdge = new Set<string>();
@@ -137,7 +151,29 @@ export function buildMemoryGraph(memories: readonly AdminMemoryItem[]): MemoryGr
     if (!linked) unlinked += 1;
   }
 
-  const counts: Record<GraphNodeKind, number> = { memory: 0, user: 0, slot: 0, session: 0 };
+  // 实体边（B7(a) / ADR-0042）：memory → entity（这条事实讲哪个实体）。
+  //
+  // 边来自**独立的后端端点**（`/admin/api/entity-edges`），不是从条目推导 ——
+  // 实体关系是后端**显式落库**的事实（`ins_memory_entity_edge`），前端不猜。
+  //
+  // 只连**本页有的记忆**：图谱的取样是一页（最多 200 条），边指向的��实
+  // 不在这一页时，连过去会造出指向不存在节点的边。
+  for (const edge of entityEdges) {
+    const memoryNode = nodes.get(`memory:${edge.memory_id}`);
+    if (!memoryNode) continue;
+    const entityNode = ensure(`entity:${edge.entity_name}`, "entity", shortLabel(edge.entity_name), {
+      fullLabel: edge.entity_name,
+    });
+    link(memoryNode, entityNode, "attribute");
+  }
+
+  const counts: Record<GraphNodeKind, number> = {
+    memory: 0,
+    user: 0,
+    slot: 0,
+    session: 0,
+    entity: 0,
+  };
   for (const node of nodes.values()) counts[node.kind] += 1;
 
   return { nodes: [...nodes.values()], edges, unlinked, counts };

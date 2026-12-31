@@ -206,6 +206,24 @@ const MEMORIES = {
   total: 8247, limit: 50, offset: 0,
 };
 
+/** 实体边（B7(a) / ADR-0042）：mock 数据。
+ *
+ * 边是**派生数据**（从事实正文与类型推导），所以 mock 的边必须指向
+ * MEMORIES 里真实存在的记忆 —— 指向不存在的记忆的边，后端不会返回。
+ */
+const ENTITY_EDGES = {
+  edges: MEMORIES.items.slice(0, 6).map((item, index) => ({
+    edge_id: `edge_mock${index}`,
+    memory_id: item.memory_id,
+    entity_name: ["居住城市", "工艺节点", "常用编辑器", "饮食偏好", "通勤方式", "包管理器"][index],
+    entity_kind: "attribute",
+    memory_text: item.memory_text,
+    memory_status: item.memory_status,
+    memory_type: item.memory_type,
+  })),
+  total: 6,
+};
+
 const MEMORY_SOURCE = {
   memory: MEMORIES.items[0],
   rounds: [{
@@ -300,6 +318,7 @@ function route(req: IncomingMessage, res: ServerResponse, next: () => void) {
   if (url.startsWith("/admin/api/tasks"))         return json(res, 200, makeTasks());
   if (url.includes("/source"))
     return json(res, 200, MEMORY_SOURCE);
+  if (url.startsWith("/admin/api/entity-edges"))  return json(res, 200, ENTITY_EDGES);
   if (url.startsWith("/admin/api/memories"))      return json(res, 200, MEMORIES);
   if (url.startsWith("/admin/api/audit"))         return json(res, 200, AUDIT);
   if (url.startsWith("/admin/api/config"))        return json(res, 200, CONFIG);

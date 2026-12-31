@@ -696,7 +696,12 @@ const en: Record<string, string> = {
   "记忆": "Memory",
   "槽位": "Slot",
   "来源会话": "Source session",
+  // 实体边（B7(a) / ADR-0042）：图谱的第四类节点 —— 这条事实讲哪个实体。
+  "实体": "Entity",
   "用户 / 槽位 / 来源会话": "User / Slot / Source session",
+  // 实体维度（B7(a) / ADR-0042）：这条事实讲哪个实体。
+  "{{count}} 个实体": "{{count}} entities",
+  "实体（这条事实讲什么）": "Entity (what this fact is about)",
   "无法加载记忆图谱": "Cannot load the memory graph",
   "还没有可画的记忆": "No memories to draw yet",
   "本页没有取到记忆条目。先去接入协议页写入一轮对话，再回来看结构。":

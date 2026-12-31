@@ -248,6 +248,22 @@ export interface MemorySourceResponse {
   }>;
 }
 
+/** 实体边（B7(a) / ADR-0042）：一条事实讲哪个实体。 */
+export interface EntityEdge {
+  edge_id: string;
+  memory_id: string;
+  entity_name: string;
+  entity_kind: string;
+  memory_text: string;
+  memory_status: string;
+  memory_type: string | null;
+}
+
+export interface EntityEdgeListResponse {
+  edges: EntityEdge[];
+  total: number;
+}
+
 export interface AuditItem {
   audit_id: string;
   created_at: string;
@@ -354,6 +370,13 @@ function guardMemorySource(raw: unknown): MemorySourceResponse {
   return data as unknown as MemorySourceResponse;
 }
 
+function guardEntityEdges(raw: unknown): EntityEdgeListResponse {
+  const data = expectObject(raw, "entity-edges");
+  expectNestedArray(data, "edges", "entity-edges");
+  expectKeys(data, ["total"], "entity-edges");
+  return data as unknown as EntityEdgeListResponse;
+}
+
 function guardAudit(raw: unknown): AuditItem[] {
   const rows = expectArray(raw, "audit");
   rows.forEach((row, index) => {
@@ -407,6 +430,13 @@ export const api = {
         undefined,
         signal,
       ),
+    ),
+  entityEdges: async (
+    params: { user_id?: string; memory_scope_id?: string; entity_name?: string; limit?: number },
+    signal?: AbortSignal,
+  ) =>
+    guardEntityEdges(
+      await request<unknown>(`/admin/api/entity-edges${queryOf(params)}`, undefined, signal),
     ),
   audit: async (params: { action?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
     guardAudit(await request<unknown>(`/admin/api/audit${queryOf(params)}`, undefined, signal)),

@@ -115,6 +115,15 @@ export function useMemories(filters: MemoryFilters) {
  * 最大页，页面自己把「这是取样」写出来（不许让人以为是全量）。 */
 export const GRAPH_SAMPLE_SIZE = 200;
 
+export function useEntityEdges(limit = 200) {
+  return useQuery({
+    queryKey: ["admin", "entity-edges", limit],
+    queryFn: ({ signal }) => api.entityEdges({ limit }, signal),
+    refetchInterval: () => pollInterval(30_000),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useMemoryGraph() {
   return useQuery({
     queryKey: ["admin", "memories", "graph"],
