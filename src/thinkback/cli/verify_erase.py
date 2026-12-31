@@ -12,8 +12,9 @@ history/messages、可选 Milvus），输出自己的扫描结论。
         --database-url postgresql+asyncpg://... \
         --history-db .mem0/history.db
 
-    # 可选 Milvus 向量库核对
-    thinkback-verify-erase --proof proof.json --milvus-url http://localhost:19540
+    # 可选向量库核对（后端无关；--milvus-url 是旧名，仍可用）
+    thinkback-verify-erase --proof proof.json \
+        --vector-store-provider milvus --vector-store-url http://localhost:19540
 
 退出码：0 = 独立扫描结论与证明一致且服务可控面干净；1 = 发现了残留 /
 与证明不一致；2 = 外部存储不可达或证明不可读（无法核验，非成功）。
@@ -30,9 +31,48 @@ from typing import Any
 
 from thinkback.domain.erase import CONTROLLABLE_LOCATIONS, derive_erase_tier
 from thinkback.domain.proof import ScanOutcome, ScanRecord, digest_matches
+from thinkback.domain.vector_store_admin import VectorStoreAdmin
 from thinkback.memory.erase_scanner import scan_history_sqlite, scan_local_index_repository
 
 VERIFIER_VERSION = "1"
+
+
+def build_vector_store_admin(
+    *,
+    provider: str,
+    url: str,
+    token: str = "",
+    database: str = "default",
+    collection: str = "thinkback",
+    mirror_collection: str = "",
+    analyzer: str = "chinese",
+) -> VectorStoreAdmin | None:
+    """按后端构造向量库的运维端口（ADR-0019 §1）。
+
+    **未知后端返回 ``None``** —— 调用方据此报 ``not_scannable``，而不是
+    悄悄用默认后端去扫一个不同的库（那会得到「查了没有」这种**看起来像
+    干净**的假象，而实际上是「根本没看过」）。
+
+    核验器**不 import 引擎适配器**：它要能在「没有服务进程」的地方跑。
+    它只认向量库后端，而向量库后端是**基础设施**（不是引擎）——
+    这正是 ADR-0019 把运维动作抽成端口的理由。
+    """
+
+    if not url:
+        return None
+    normalized = provider.strip().lower()
+    if normalized in ("", "milvus"):
+        from thinkback.infra.milvus_admin import MilvusVectorStoreAdmin
+
+        return MilvusVectorStoreAdmin(
+            url=url,
+            database=database,
+            collection=collection,
+            token=token,
+            mirror_collection=mirror_collection,
+            analyzer=analyzer,
+        )
+    return None
 
 
 def _load_proof(path: Path) -> dict[str, Any]:
@@ -56,53 +96,55 @@ def _build_repository(database_url: str) -> Any:
 
 def _scan_vector_store(
     *,
-    milvus_url: str,
-    milvus_token: str,
-    milvus_database: str,
-    collection: str,
+    admin: VectorStoreAdmin | None,
+    provider: str,
     user_id: str,
     namespace: str,
     memory_ids: list[str],
 ) -> ScanRecord:
-    """可选向量库扫描：按 ID 点查（不依赖服务进程）。"""
+    """向量库扫描：按 ID 点查（不依赖服务进程）。
 
-    try:
-        from pymilvus import MilvusClient
-    except Exception as exc:  # noqa: BLE001
+    **走 ``VectorStoreAdmin`` 端口**（ADR-0019 §1）：换后端时核验能力跟着
+    后端走，不会因为「这个核验器只认 Milvus」而变成永久的
+    ``not_scannable`` —— 那等于治理台宣称「可独立核验」而实际上换个引擎
+    就核不了。
+
+    **扫不了就是扫不了**：端口不存在（后端未知 / 没给地址）、端口抛异常、
+    依赖缺失 —— 三种都报 ``not_scannable``，绝不报 ``not_found``。
+    """
+
+    if admin is None:
         return ScanRecord(
             location="vector_store",
             outcome=ScanOutcome.NOT_SCANNABLE,
-            detail=f"pymilvus unavailable: {exc}",
-        )
-    try:
-        client = MilvusClient(uri=milvus_url, token=milvus_token or "", db_name=milvus_database)
-        residual = 0
-        for memory_id in dict.fromkeys(memory_ids):
-            if not memory_id:
-                continue
-            rows = client.get(collection_name=collection, ids=[memory_id])
-            residual += len(rows or [])
-        if residual:
-            return ScanRecord(
-                location="vector_store",
-                outcome=ScanOutcome.FOUND,
-                residual_count=residual,
-                detail=f"{residual} vector row(s) still present",
-            )
-        return ScanRecord(
-            location="vector_store",
-            outcome=ScanOutcome.NOT_FOUND,
             detail=(
-                f"point lookup checked ids={len(memory_ids)} in collection {collection} "
-                f"for {user_id}/{namespace}"
+                f"no vector store admin for provider {provider!r} "
+                "(unknown backend or no address provided); not scanned"
             ),
         )
-    except Exception as exc:  # noqa: BLE001
+    try:
+        present = admin.present_ids(memory_ids=[m for m in dict.fromkeys(memory_ids) if m])
+    except Exception as exc:  # noqa: BLE001 - 查不了与查了没有必须能区分
         return ScanRecord(
             location="vector_store",
             outcome=ScanOutcome.NOT_SCANNABLE,
-            detail=f"milvus scan failed: {exc}",
+            detail=f"vector store scan failed: {type(exc).__name__}: {exc}",
         )
+    if present:
+        return ScanRecord(
+            location="vector_store",
+            outcome=ScanOutcome.FOUND,
+            residual_count=len(present),
+            detail=f"{len(present)} vector row(s) still present",
+        )
+    return ScanRecord(
+        location="vector_store",
+        outcome=ScanOutcome.NOT_FOUND,
+        detail=(
+            f"point lookup checked ids={len(memory_ids)} in {admin.provider} "
+            f"for {user_id}/{namespace}"
+        ),
+    )
 
 
 def _scan_engine_history(
@@ -187,10 +229,8 @@ def _scan_all(
     *,
     repository: Any | None,
     history_db: str | None,
-    milvus_url: str | None,
-    milvus_token: str,
-    milvus_database: str,
-    collection: str,
+    vector_store_admin: VectorStoreAdmin | None,
+    vector_store_provider: str,
     contents: list[str],
 ) -> list[ScanRecord]:
     scans: list[ScanRecord] = []
@@ -235,26 +275,15 @@ def _scan_all(
         )
     )
 
-    if milvus_url:
-        scans.append(
-            _scan_vector_store(
-                milvus_url=milvus_url,
-                milvus_token=milvus_token,
-                milvus_database=milvus_database,
-                collection=collection,
-                user_id=user_id,
-                namespace=namespace,
-                memory_ids=memory_ids,
-            )
+    scans.append(
+        _scan_vector_store(
+            admin=vector_store_admin,
+            provider=vector_store_provider,
+            user_id=user_id,
+            namespace=namespace,
+            memory_ids=memory_ids,
         )
-    else:
-        scans.append(
-            ScanRecord(
-                location="vector_store",
-                outcome=ScanOutcome.NOT_SCANNABLE,
-                detail="milvus-url not provided; independent vector scan skipped",
-            )
-        )
+    )
 
     scans.append(
         ScanRecord(
@@ -305,22 +334,37 @@ def build_verification_report(
     *,
     repository: Any | None,
     history_db: str | None,
+    vector_store_admin: VectorStoreAdmin | None = None,
+    vector_store_provider: str = "milvus",
+    contents: list[str] | None = None,
     milvus_url: str | None = None,
     milvus_token: str = "",
     milvus_database: str = "default",
     collection: str = "thinkback",
-    contents: list[str] | None = None,
 ) -> dict[str, Any]:
-    """独立扫描并对照证明，返回可离线校验的报告。"""
+    """独立扫描并对照证明，返回可离线校验的报告。
+
+    ``milvus_url`` / ``milvus_token`` / ``milvus_database`` / ``collection``
+    是**兼容入口**（旧调用方用它们给向量库地址）。它们只用于**构造端口**，
+    扫描本身一律走 ``vector_store_admin`` —— 这样「怎么查这个后端」由
+    后端自己决定，核验器不认 Milvus 的 API。
+    """
+
+    if vector_store_admin is None and milvus_url:
+        vector_store_admin = build_vector_store_admin(
+            provider=vector_store_provider,
+            url=milvus_url,
+            token=milvus_token,
+            database=milvus_database,
+            collection=collection,
+        )
 
     scans = _scan_all(
         proof,
         repository=repository,
         history_db=history_db,
-        milvus_url=milvus_url,
-        milvus_token=milvus_token,
-        milvus_database=milvus_database,
-        collection=collection,
+        vector_store_admin=vector_store_admin,
+        vector_store_provider=vector_store_provider,
         contents=list(contents or []),
     )
     proof_scans = {
@@ -414,13 +458,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--proof", required=True, help="erase_proof JSON 文件路径")
     parser.add_argument("--database-url", default="", help="PG async DSN（校验本地索引/L1/L2）")
     parser.add_argument("--history-db", default="", help="mem0 history.db SQLite 路径")
-    parser.add_argument("--milvus-url", default="", help="可选：Milvus 地址（校验向量库）")
-    parser.add_argument("--milvus-token", default="")
-    parser.add_argument("--milvus-database", default="default")
+    parser.add_argument(
+        "--vector-store-url",
+        "--milvus-url",
+        dest="vector_store_url",
+        default="",
+        help="可选：向量库地址（校验向量库残留）。--milvus-url 是旧名，保留兼容",
+    )
+    parser.add_argument(
+        "--vector-store-provider",
+        default="milvus",
+        help="向量库后端（默认 milvus）。未知后端会明确报「扫不了」，不会退回默认后端",
+    )
+    parser.add_argument(
+        "--vector-store-token", "--milvus-token", dest="vector_store_token", default=""
+    )
+    parser.add_argument(
+        "--vector-store-database",
+        "--milvus-database",
+        dest="vector_store_database",
+        default="default",
+    )
     parser.add_argument(
         "--collection",
         default="thinkback",
-        help="Milvus collection 名（默认与服务默认集合同名）",
+        help="集合名（默认与服务默认集合同名）",
     )
     parser.add_argument(
         "--content",
@@ -441,14 +503,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.database_url:
             repository = _build_repository(args.database_url)
+        vector_store_admin = build_vector_store_admin(
+            provider=args.vector_store_provider,
+            url=args.vector_store_url,
+            token=args.vector_store_token,
+            database=args.vector_store_database,
+            collection=args.collection,
+        )
         report = build_verification_report(
             proof,
             repository=repository,
             history_db=args.history_db or None,
-            milvus_url=args.milvus_url or None,
-            milvus_token=args.milvus_token,
-            milvus_database=args.milvus_database,
-            collection=args.collection,
+            vector_store_admin=vector_store_admin,
+            vector_store_provider=args.vector_store_provider,
             contents=args.content,
         )
     except Exception as exc:  # noqa: BLE001

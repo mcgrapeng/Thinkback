@@ -39,6 +39,7 @@ from thinkback.infra.milvus_collection import (
     mirror_rows,
 )
 from thinkback.infra.net_env import build_internal_http_client
+from thinkback.memory.backends.mem0_scope import mem0_session_scope
 
 #: 单条 DELETE 的占位符上限。SQLite 对一条语句的变量数有上限（老版本 999），
 #: ALL 范围要一次清几千个 memory_id，必须分块。
@@ -110,6 +111,7 @@ def build_mem0_library_config(
     embedding_model_dims: int,
     http_client_proxies: str | None = None,
     llm_max_tokens: int | None = None,
+    vector_store_provider: str = "milvus",
 ) -> dict[str, Any]:
     """Build the Mem0 Library config used by thinkback's L3 backend.
 
@@ -121,6 +123,13 @@ def build_mem0_library_config(
     ``LLMConfig`` 都认）。默认 ``None`` = 直连（``trust_env=False``），即
     内部端点不该被机器上的 HTTP/SOCKS 代理劫持。只有「直连内网 IP 被网络
     策略拦掉、必须经跳板机」的部署场景才需要显式给出口。
+
+    ``vector_store_provider`` 是**向量库后端名**（B4，ADR-0019 §1）。
+    默认 ``"milvus"`` —— 行为零变化。它从**端口**来而不是写死在这里，
+    是为了让「向量库」这件事有可替换的边界（核验器、镜像、就绪探针都走
+    ``VectorStoreAdmin`` 端口）。注意 mem0 2.2.1 认的后端名是它自己那套
+    （``milvus`` / ``qdrant`` / ``pgvector`` …），改这个值等于换 mem0 的
+    客户端后端 —— **不是**换 Thinkback 的运维端口实现。
 
     ``llm_max_tokens`` 是抽取 LLM 的**输出**上限。mem0 默认 2000，抽取
     输出是全量 JSON，被截断时 ``json.loads`` 失败 → mem0 **静默返回空
@@ -154,7 +163,7 @@ def build_mem0_library_config(
         llm_config["http_client_proxies"] = http_client_proxies
     return {
         "vector_store": {
-            "provider": "milvus",
+            "provider": vector_store_provider,
             "config": milvus_config,
         },
         "llm": {
@@ -1337,21 +1346,13 @@ class Mem0LibraryMemoryBackend:
 
     @staticmethod
     def _mem0_session_scope(user_id: str, agent_id: str) -> str:
-        """复刻 mem0 的 session scope 拼法（``mem0.memory.main._build_session_scope``）。
+        """mem0 的 session scope 键。
 
-        键按字母序：agent_id → run_id → user_id（我们不传 run_id）。
+        权威定义在 :mod:`thinkback.memory.backends.mem0_scope` —— 独立核验器
+        （``cli/verify_erase.py``）扫 SQLite 时用的是**同一个函数**，不是复刻。
+        两处各写一份时，改一处忘一处会让核验结论随实现漂移（ADR-0024）。
         """
-        values = {"agent_id": agent_id, "user_id": user_id}
-
-        def escape(value: str) -> str:
-            return value.replace("%", "%25").replace("&", "%26").replace("=", "%3D")
-
-        parts = [
-            f"{key}={escape(str(values[key]))}"
-            for key in ("agent_id", "run_id", "user_id")
-            if values.get(key)
-        ]
-        return "&".join(parts)
+        return mem0_session_scope(user_id, agent_id)
 
     def health_check(self) -> dict[str, str]:
         """只读探活：查询向量库，不写入任何数据。

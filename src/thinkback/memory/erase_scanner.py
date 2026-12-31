@@ -15,29 +15,17 @@ from pathlib import Path
 from typing import Any
 
 from thinkback.domain.proof import ScanOutcome, ScanRecord
+from thinkback.memory.backends.mem0_scope import mem0_session_scope
 
 #: SQLite 单条 IN 查询的占位符分块上限。
 SQLITE_MAX_VARIABLES = 500
 
-
-def mem0_session_scope(user_id: str, namespace: str) -> str:
-    """复刻 mem0 的 session_scope 拼法（与 mem0 2.2.1 对齐）。
-
-    键按字母序：agent_id → run_id → user_id（不传 run_id）。与
-    ``Mem0LibraryMemoryBackend._mem0_session_scope`` 同一口径，独立扫描器
-    不依赖服务进程也能算出同一个 scope 键。
-    """
-    values = {"agent_id": namespace, "user_id": user_id}
-
-    def escape(value: str) -> str:
-        return value.replace("%", "%25").replace("&", "%26").replace("=", "%3D")
-
-    parts = [
-        f"{key}={escape(str(values[key]))}"
-        for key in ("agent_id", "run_id", "user_id")
-        if values.get(key)
-    ]
-    return "&".join(parts)
+__all__ = [
+    "SQLITE_MAX_VARIABLES",
+    "mem0_session_scope",
+    "scan_history_sqlite",
+    "scan_local_index_repository",
+]
 
 
 def scan_history_sqlite(

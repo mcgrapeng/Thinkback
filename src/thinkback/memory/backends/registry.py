@@ -85,10 +85,23 @@ def resolve_engine_factory(name: str) -> EngineFactory:
 
 
 def _build_mem0_backend(config: Settings) -> Any:
+    from thinkback.infra.milvus_admin import MilvusVectorStoreAdmin
     from thinkback.infra.milvus_collection import MilvusMirror
     from thinkback.memory.backends.mem0_library import (
         Mem0LibraryMemoryBackend,
         build_mem0_library_config,
+    )
+
+    # 向量库后端名与运维端口**同一个来源**（B4，ADR-0019 §1）：硬编码
+    # ``"provider": "milvus"`` 散在两处时，改后端会漏一处 —— 而漏的那处
+    # 会让 mem0 用默认后端、运维端口用另一个后端，两边指向不同的库。
+    vector_store_admin = MilvusVectorStoreAdmin(
+        url=config.milvus_url,
+        database=config.milvus_database,
+        collection=config.memory_milvus_collection,
+        token=config.milvus_password or "",
+        mirror_collection=config.memory_milvus_mirror_collection,
+        analyzer=config.memory_milvus_analyzer,
     )
 
     mem0_config = build_mem0_library_config(
@@ -106,6 +119,7 @@ def _build_mem0_backend(config: Settings) -> Any:
         history_db_path=config.mem0_history_db_path,
         http_client_proxies=config.internal_endpoint_proxy or None,
         llm_max_tokens=config.memory_llm_max_tokens,
+        vector_store_provider=vector_store_admin.provider,
     )
     mirror = None
     if config.memory_milvus_mirror_collection:
