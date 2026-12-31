@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from thinkback.cli import verify_erase
@@ -228,9 +231,6 @@ class TestVectorStoreScanOutcomes:
         docstring 里「不再写死 ``from pymilvus import …``」这句**解释**本身
         判成违规（本条初稿就栽在这上面）。
         """
-
-        import ast
-from pathlib import Path
 
         assert verify_erase.__file__
         tree = ast.parse(Path(verify_erase.__file__).read_text(encoding="utf-8"))
