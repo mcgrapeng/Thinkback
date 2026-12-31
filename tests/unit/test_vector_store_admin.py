@@ -222,14 +222,28 @@ class TestVectorStoreScanOutcomes:
         assert admin.seen_ids == ["m1", "m2"]
 
     def test_the_verifier_does_not_import_pymilvus_at_module_level(self) -> None:
-        """核验器模块本身**不 import pymilvus** —— 依赖缺失时它仍能跑其它检查。"""
+        """核验器模块本身**不 import pymilvus** —— 依赖缺失时它仍能跑其它检查。
 
-        source = verify_erase.__file__ or ""
-        assert source
-        with open(source, encoding="utf-8") as handle:
-            text = handle.read()
-        # import 只能出现在函数内部（延迟到真正要用时）。
-        assert "from pymilvus import MilvusClient" not in text
+        用 AST 找真实的 import 语句，**不按字符串搜** —— 字符串搜会把
+        docstring 里「不再写死 ``from pymilvus import …``」这句**解释**本身
+        判成违规（本条初稿就栽在这上面）。
+        """
+
+        import ast
+
+        assert verify_erase.__file__
+        tree = ast.parse(
+            open(verify_erase.__file__, encoding="utf-8").read()
+        )
+        offenders: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("pymilvus"):
+                offenders.append(f"from {node.module} import ...")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("pymilvus"):
+                        offenders.append(f"import {alias.name}")
+        assert not offenders, f"核验器里不应出现 pymilvus 的 import：{offenders}"
 
 
 class TestMem0ScopeSingleDefinition:
