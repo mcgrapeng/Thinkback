@@ -230,9 +230,10 @@ class TestVectorStoreScanOutcomes:
         """
 
         import ast
+from pathlib import Path
 
         assert verify_erase.__file__
-        tree = ast.parse(open(verify_erase.__file__, encoding="utf-8").read())
+        tree = ast.parse(Path(verify_erase.__file__).read_text(encoding="utf-8"))
         offenders: list[str] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("pymilvus"):
