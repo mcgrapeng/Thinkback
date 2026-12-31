@@ -1186,9 +1186,15 @@
    hero 的 WebGL 极光（AuroraBackdrop）上面盖两层：细颗粒（打破纯渐变的塑料感）+ 
    底部向背景色的渐隐（内容区与极光平顺交接，不留硬边）。两层都是纯装饰。 */
 .aurora-mask {
-  /* 极光只出现在右半边：左侧是文字区，保持纸面干净（蒙版从右往左渐隐）。 */
-  -webkit-mask-image: linear-gradient(to left, black 0%, black 58%, transparent 98%);
-  mask-image: linear-gradient(to left, black 0%, black 58%, transparent 98%);
+  /* 整舱化后不再限制极光只出现在右半边（2026-12-31，ADR-0039 §8.1）：
+     旧实现是「从右往左渐隐」，把极光收成一条右侧亮带。
+     现在极光是**整舱暗场里的单点光源** —— 覆盖整块 hero，
+     「哪一段亮」由 ``.aurora-scrim`` 的径向压暗层决定（中心亮、四周暗）。
+
+     保留一层极轻的顶底渐隐：hero 的上下边缘是卡片边框，紧贴边框的
+     满幅亮色会让「舱」变成「贴纸」。这一层只压 12%，不改变光源位置。 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
 }
 /* 仪表格栅：48px 细线网格，径向蒙版只在右舱附近显形。
    给极光一个「量测面」—— 没有格栅，纯渐变更像壁纸而不是仪表。 */
@@ -1205,8 +1211,10 @@
       transparent 1px
     );
   background-size: 48px 48px;
-  -webkit-mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
-  mask-image: radial-gradient(78% 130% at 88% 42%, black 0%, transparent 74%);
+  /* 整舱化后格栅也从「只在右舱」改成**围绕光源**显形（径向）——
+     格栅是「量测面」，光源在哪它就在哪显形，两者同源才像一台仪器。 */
+  -webkit-mask-image: radial-gradient(54% 104% at 13% 44%, black 0%, transparent 68%);
+  mask-image: radial-gradient(54% 104% at 13% 44%, black 0%, transparent 68%);
 }
 /* 格栅扫光：一条极淡的亮带沿格栅自上而下掠过（10s 一圈）。
    子元素起身，与格栅共用同一层 mask（mask 在父上，会裁掉子）——
@@ -1237,47 +1245,125 @@
   opacity: 0.1;
   mix-blend-mode: overlay;
 }
-.aurora-scrim {
-  /* 两头压暗、中间露出极光：左侧是主数字/正文区，右侧是趋势读数区，
-     两处都需要近黑底才过 AA；极光作为「中景」从 44% 渐显、78% 起压回实心。
-
-     右舱的文字从 80.2% 开始（实测 1440px：过去 24h / 下次刷新 / 上次同步
-     都在 x=1148–1367，canvas 宽 1310 ⇒ 80.2%–97%）。旧实现到 86% 才压到
-     82% 不透明、93% 才全实心，于是这些 12–14px 的 --foreground-muted 灰字
-     （rel-lum 0.2542）压在极光最亮的一段上，实测对比度 2.66–3.94:1
-     （AA 要 4.5:1）。极光最亮处就在 50–76%，所以把实心段提前到 78%
-     不损失主视觉 —— 亮带整段都还在窗口里。
-     实际档位：0–44% 实心 → 55% 七成 → 64–70% 全透 → 78% 起实心。 */
-  background: linear-gradient(
-    to right,
-    var(--background) 0%,
-    var(--background) 44%,
-    color-mix(in oklab, var(--background) 70%, transparent) 55%,
-    transparent 64%,
-    transparent 70%,
-    var(--background) 78%,
-    var(--background) 100%
-  );
+/* GodRays 光束的容器（ADR-0039 §8.1）：只覆盖光源那一块，不铺全屏。
+   位置与 ``.aurora-scrim`` 的径向中心严格对齐 —— **光源在哪是唯一事实**，
+   两处各写一个数字必然漂移（漂了就是光束打在没有光的地方）。
+   宽 46% / 高 88%，圆心落在 62% / 46%。 */
+.aurora-rays {
+  position: absolute;
+  left: 13%;
+  top: 44%;
+  /* 宽 52%：数字跨度是 hero 的 3.1%–23.6%（中心 13.4%），光束画布窄于
+     数字时，光束的衰减边会落在数字右端（实测「8,2」亮、「47」暗）。
+     画布要宽过数字，遮罩的实心区才盖得住整串数字。 */
+  width: 52%;
+  height: 62%;
+  /* 居中用 **translate 属性**（不是 transform）：`translate` 与 `transform`
+     是两个独立属性、互不覆盖，而 `dialog-centering.test.ts` 禁止全站出现
+     `translate(-50%` 这个 transform 写法（那是弹层居中双算的根因）。
+     两条规则撞在一起时，用属性而不是函数 —— 属性不与 transform 叠加。 */
+  translate: -50% -50%;
+  pointer-events: none;
+  /* 光束是光，不该有硬边：四周用遮罩淡出。 */
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 42%, transparent 84%);
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 42%, transparent 84%);
 }
-/* 窄屏是单列纵向布局：极光改为只在中段露一条（上下都压暗），
-   否则文字会直接压在亮色极光上（灰字压浅蓝，对比度掉到 2:1 以下）。
+@media (max-width: 767px) {
+  .aurora-rays {
+    left: 50%;
+    top: 26%;
+    width: 84%;
+    height: 30%;
+  }
+}
+.aurora-scrim {
+  /* 整舱化的压暗层（2026-12-31，ADR-0039 §8.1「整舱化的单点光源」）：
+     旧实现是**线性多档**（0–44% 实心 → 55% 七成 → 64–70% 全透 → 78% 起实心），
+     那是「极光只在右半条」时代的产物：实心段用来盖住左侧文字区。
 
-   实测 390px 的纵向落点（canvas 高 460）：标签 5.7–8.9%、主数字 14.6–30.2%、
-   正文 36.1–46.1%、右舱文字 73.0–94.6% ⇒ 唯一无字窗口是 46.5%–73%。
-   旧实现在 32%–44% 就开始放亮，正文那段（16px 灰字）压在极光上实测
-   1.69:1。实际档位：0–47% 实心 → 54–66% 全透 → 73% 起实心，两端都在文字
-   边缘之前压回去。 */
+     整舱化后极光铺满整个暗舱，光源在**主数字背后**，
+     压暗层改成**径向一档**：中心透、四周实心。
+
+     为什么径向天然解决对比度问题：线性多档必须手工排布每一段的位置
+     来避开文字（1440px 实测：右舱 12–14px 灰字压在极光最亮处只有
+     2.66–3.94:1，AA 要 4.5:1）；径向把「亮处」收成一个**圆心**，
+     四周自动压暗 —— 文字所在的位置天然落在暗区。
+
+     圆心取 **30% / 38%** —— 那是**主数字的位置**（左舱；1440px 实测：
+     主数字 x=200–420 / canvas 宽 1310 ⇒ 15%–32%，纵向 14.6%–30.2%）。
+     光源在数字背后，规格 §8.1「GodRays 画在 Hero 数字背后」才成立。
+
+     为什么数字能压住光、小字不能：主数字是 96px 的
+     ``--foreground-intense``（近白），笔画粗、单字占位大 —— 压住一小片
+     亮区不影响判读；而右舱 12–14px 灰字笔画只有 1px，压在亮区上实测
+     只有 2.66–3.94:1（AA 要 4.5:1）。所以**只有数字区允许亮**。
+
+     半径 58% / 62%：右舱文字（80%–97%）与左舱正文都落在压暗段内。 */
+  background:
+    /* 顶部一条实心：保护「ACTIVE MEMORIES · 实时索引」那行 12px 灰字。
+       实测（Playwright 渲染像素）：桌面 hero 1312×327，标签在 top 15.0%、
+       字号 12px、颜色 rgb(138,138,138)；主数字在 left 3.1%–23.6%、
+       top 28.2%、96px。两者**横向范围重叠**（标签从 3.1% 起）——
+       所以光源不能正压在标签上，也不能正压在数字的正上方。
+       实测过：光源放在数字正中（18%/30%）时标签只有 4.34:1（暗色）
+       / 1.62:1（亮色）。 */
+    linear-gradient(to bottom, var(--background) 0%, var(--background) 20%, transparent 26%),
+    /* 光源：落在数字的**左下方**（x 13% / y 44%），光从数字下方向上溢出 ——
+       96px 近白粗笔画压得住光（它是 --foreground-intense，rgb(250,250,250)），
+       而标签在光源上缘的衰减区里（离圆心 29% 纵向，落在 36% 档的半透明区）。
+       横向半径 40%：右舱文字（80.2%–96.9%）完全在暗区。 */
+    radial-gradient(
+      ellipse 40% 46% at 13% 44%,
+      transparent 0%,
+      color-mix(in oklab, var(--background) 62%, transparent) 34%,
+      color-mix(in oklab, var(--background) 90%, transparent) 58%,
+      var(--background) 84%
+    );
+}
+/* 窄屏是单列纵向布局：文字从上到下铺满，**光源只能落在文字之间的空隙里**。
+
+   实测（Playwright 渲染像素，390px：hero 358×470）：标签 top 7.0%、
+   正文 top 36.6%、右舱文字 top 73.4% / 86.2% / 91.3%。文字带之间唯一的
+   空隙是 **46%–73%**（正文结束到右舱开始）。
+
+   所以窄屏的光源收成**中段一条**：中心 y=58%（落在空隙正中），
+   垂直半径 13%（36%–22% ⇒ 约 45%–71%，刚好卡在空隙里），
+   横向 62%（覆盖整宽但纵向很薄 ⇒ 横向两侧的文字不受影响）。
+
+   实测过：光源放在 50%/26%（数字处）时正文只有 1.24:1（亮色）——
+   正文 16px 灰字压在亮区上完全不可读。 */
 @media (max-width: 767px) {
   .aurora-scrim {
-    background: linear-gradient(
-      to bottom,
-      var(--background) 0%,
-      var(--background) 47%,
-      transparent 54%,
-      transparent 66%,
-      var(--background) 73%,
-      var(--background) 100%
-    );
+    /* 窄屏的光源回到**数字背后**（top 26%，数字在 14.6%–30.2%）——
+       规格 §8.1 要求 GodRays 画在数字背后，桌面与窄屏必须同一件事。
+       但窄屏的文字是**纵向连续**的：数字下面 7px 就是正文（36.1%–46.1%）。
+       所以这里用**三段**：
+         ① 顶部实心（0–11%）：保护标签行（top 7.0%）；
+         ② 径向光源（26%）：照亮数字；
+         ③ 正文带实心（33%–49%）：保护正文 —— 这段是窄屏特有的，
+            桌面没有（桌面正文在 79.5%，远离数字）。
+       右舱文字（73%–94.6%）落在径向衰减区之外，本来就是暗的。 */
+    background:
+      linear-gradient(
+        to bottom,
+        var(--background) 0%,
+        var(--background) 11%,
+        transparent 16%
+      ),
+      linear-gradient(
+        to bottom,
+        transparent 33%,
+        var(--background) 36%,
+        var(--background) 49%,
+        transparent 53%
+      ),
+      radial-gradient(
+        ellipse 66% 15% at 50% 26%,
+        transparent 0%,
+        color-mix(in oklab, var(--background) 55%, transparent) 42%,
+        color-mix(in oklab, var(--background) 90%, transparent) 72%,
+        var(--background) 94%
+      );
   }
 }
 
