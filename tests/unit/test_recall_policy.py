@@ -445,7 +445,5 @@ def test_l3_a_zero_rerank_score_still_outranks_having_no_rerank_score() -> None:
         memory_id="m-absent",
         score=0.99,
     )
-    result = dedupe_and_clip(
-        [no_rerank_high_score, has_rerank_zero], token_budget=1200, now=now
-    )
+    result = dedupe_and_clip([no_rerank_high_score, has_rerank_zero], token_budget=1200, now=now)
     assert [item.memory_id for item in result] == ["m-zero", "m-absent"]
