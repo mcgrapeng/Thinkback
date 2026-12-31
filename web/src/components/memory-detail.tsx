@@ -25,6 +25,7 @@ import {
 import { StatusBadge } from "@/components/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { EvidenceChain } from "@/components/evidence-chain";
 import { findHighlightSegments } from "@/lib/highlight";
 import { cn, formatTime } from "@/lib/utils";
 import { AppLink } from "@/components/app-link";
@@ -219,7 +220,11 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
                 {t("无 journal 原文反链（可能来自本地槽位回填或历史数据）")}
               </p>
             ) : (
-              source.data.rounds.map((round) => (
+              <>
+                {/* 证据链光路（ADR-0039 §8.3）：方向是信息（结论指向依据），
+                    所以静止态也保留箭头。 */}
+                <EvidenceChain sourceCount={source.data.rounds.length} />
+                {source.data.rounds.map((round) => (
                 <Card key={round.round_id} className="border-border-muted">
                   <CardContent className="space-y-2 p-3">
                     <p className="flex flex-wrap items-center gap-2 text-xs text-foreground-muted">
@@ -257,7 +262,8 @@ export function MemoryDetail({ memory }: { memory: AdminMemoryItem }) {
                     ))}
                   </CardContent>
                 </Card>
-              ))
+                ))}
+              </>
             )}
           </TabsContent>
 

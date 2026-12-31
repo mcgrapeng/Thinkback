@@ -471,6 +471,53 @@
   }
 }
 
+/* ── 证据链光路（ADR-0039 §8.3）────────────────────────────────
+   L3 事实 → L1 来源原文的有向链路。装饰层：垂直渐变光带 + 流动光点 +
+   末端方向箭头。
+
+   为什么方向箭头**不走动画**：方向是信息（结论指向依据），不能只靠流动
+   传达 —— reduce 终态下光点静止，但箭头必须在。 */
+.evidence-beam {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in oklab, var(--brand) 55%, transparent) 35%,
+    color-mix(in oklab, var(--brand) 55%, transparent) 65%,
+    transparent 100%
+  );
+}
+@keyframes evidence-beam-flow {
+  from {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  to {
+    transform: translateY(2.25rem);
+    opacity: 0;
+  }
+}
+.evidence-beam-dot {
+  background: var(--brand);
+  animation: evidence-beam-flow 2.4s linear infinite;
+  will-change: transform, opacity;
+}
+/* reduce 终态：光点**静止在光带中段**（可见），而不是停在起点（看不见）。
+   全局兜底把 animation-duration 压到 0.01ms、iteration-count 压到 1 ——
+   所以这里显式给出终态位置。方向箭头不受影响（它没有动画）。 */
+@media (prefers-reduced-motion: reduce) {
+  .evidence-beam-dot {
+    animation: none !important;
+    transform: translateY(1rem);
+    opacity: 1;
+  }
+}
+
 @layer utilities {
   /* ── 抽屉 / 对话框入场与出场 ──────────────────────────────────
      旧实现用 tailwindcss-animate 的 `animate-in` / `slide-in-from-right` 等类名，但

@@ -110,6 +110,9 @@ describe("index.css 里每个弹层动画类都有 [data-state=...] 选择器（
     "bar-grow",
     "editorial-fade-up",
     "fetch-bar",
+    // 证据链光路（ADR-0039 §8.3）：常驻环境动效 —— 光点沿光带流动，
+    // 表达「光从事实流回原文」。方向另有静态箭头承载，不依赖这个动效。
+    "evidence-beam-dot",
   ]);
   const custom = customAnimationClasses(CSS).filter((cls) => !AMBIENT_ANIMATIONS.has(cls));
 

@@ -176,3 +176,66 @@ test.describe("视觉回归确定性", () => {
 		}
 	}
 });
+
+
+test.describe("证据链光路的确定性（U5 / ADR-0039 §8.3）", () => {
+  // 不暂停页面时钟（pauseAt 会停掉 rAF，Playwright 截图稳定性检查会卡死）；
+  // 本元素（evidence-chain）内没有时钟文本，reduce + FREEZE_CSS 已足够确定。
+  // 打开来源反链抽屉并冻结动效。光点的流动在冻结后停在一个固定位置，
+  // 两次独立渲染应逐字节相同；方向箭头不依赖动效，两种动效偏好下都必须在。
+  async function openSourceChain(page: Page): Promise<void> {
+    await page.goto("/graph");
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => document.fonts.ready);
+    // 用搜索面板选中一个记忆节点（不依赖 d3 力导收敛，暂停时钟下也稳定），
+    // 再点「查看详情」打开抽屉。
+    await page.getByRole("searchbox", { name: /在图谱里搜索|Search in the graph/ }).fill("用户");
+    const firstMatch = page.getByTestId("graph-search-results").locator("button").first();
+    await expect(firstMatch).toBeVisible();
+    await firstMatch.click();
+    await page.getByRole("button", { name: /查看详情|View details|Details/ }).first().click();
+    await page.getByRole("tab", { name: /来源反链|^Source$/ }).click();
+    await expect(page.getByTestId("evidence-chain")).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.addStyleTag({ content: FREEZE_CSS });
+  }
+
+  test("两次渲染光路截图逐字节相同（reduce 态）", async ({ browser }) => {
+    const renderOnce = async () => {
+      const context = await browser.newContext({
+        reducedMotion: "reduce",
+        viewport: { width: 1440, height: 900 },
+      });
+      await context.addInitScript(() => {
+        window.localStorage.setItem("thinkback-onboarding-done", "1");
+      });
+      const page = await context.newPage();
+      await openSourceChain(page);
+      const buf = await page.getByTestId("evidence-chain").screenshot({
+        animations: "disabled",
+      });
+      await context.close();
+      return buf;
+    };
+    expect((await renderOnce()).equals(await renderOnce())).toBe(true);
+  });
+
+  test("方向箭头在 reduce 终态仍可见（不依赖动效传达方向）", async ({ browser }) => {
+    for (const reduced of ["reduce", "no-preference"] as const) {
+      const context = await browser.newContext({ reducedMotion: reduced });
+      await context.addInitScript(() => {
+        window.localStorage.setItem("thinkback-onboarding-done", "1");
+      });
+      const page = await context.newPage();
+      await openSourceChain(page);
+      const arrow = page.getByTestId("evidence-chain").locator("svg");
+      await expect(arrow).toBeVisible();
+      const dotOpacity = await page
+        .getByTestId("evidence-chain")
+        .locator(".evidence-beam-dot")
+        .evaluate((el) => getComputedStyle(el).opacity);
+      expect(Number(dotOpacity)).toBeGreaterThan(0);
+      await context.close();
+    }
+  });
+});

@@ -724,6 +724,13 @@ const en: Record<string, string> = {
   "把当前选中设为路径起点": "Use the current selection as the path start",
   "取消路径": "Clear path",
   "取消路径起点": "Clear path start",
+  // 证据链光路（ADR-0039 §8.3）
+  "这条记忆的来源链：{{count}} 个来源回合": "Evidence chain for this memory: {{count}} source rounds",
+  "记忆来源链": "Memory evidence chain",
+  "这条记忆（抽取出的事实）": "This memory (the extracted fact)",
+  "来源回合（journal 原文）": "Source round (journal original)",
+  "L2 摘要是会话级聚合，不按单条记忆反链 —— 它不在这条链上，而是在同一会话的上下文里。":
+    "L2 summaries are session-level aggregates and are not back-linked per memory — they live in the same session's context instead.",
   "这两个节点在图里没有连起来的路径（图只覆盖一页记忆，不连通不代表没有关系）。":
     "These two nodes have no connecting path in the graph (the graph covers one page of memories — no path does not mean no relation).",
   "正文匹配": "text match",
