@@ -36,6 +36,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from loguru import logger
+
 #: 持久策略表里准入这一行的主键。
 ADMISSION_POLICY_KEY = "admission"
 
@@ -235,6 +237,11 @@ def resolve_admission_decision(
 
     ``stored_row`` 供调用方已经查好库时传入（避免重复连接），``None`` 且
     ``explicit_enabled is None`` 时用 ``database_url`` 现查一次。
+
+    **读不到库不算失败**：查库异常（连不上、表还不存在）一律按「未设置」处理，
+    回落默认并记一条 warning。理由：数据库不可达不是这个开关该管的事 ——
+    仓储初始化会自己失败或成功；而在这里抛异常会让「装配服务」变成
+    「必须能连上库」，把一个配置读取变成新的启动阻塞点。
     """
 
     if explicit_enabled is not None:
@@ -247,18 +254,30 @@ def resolve_admission_decision(
 
     row = stored_row
     if row is None and database_url:
-        row = read_policy_row_sync(database_url)
+        try:
+            row = read_policy_row_sync(database_url)
+        except Exception as exc:  # noqa: BLE001 - 读不到不等于拒绝服务
+            logger.bind(error_type=type(exc).__name__).warning(
+                "admission policy unreadable; falling back to the default switch"
+            )
+            row = None
 
-    enabled = row[0] if row is not None else True
+    if row is None:
+        # 库里**还没有**策略行（迁移还没跑，或查不到库）。这是「全新库」的
+        # 未迁移状态 —— 迁移跑完会写 bootstrap/True，那时才会强制可信头。
+        # 此处**不强制**：硬失败必须是「有信息」的失败（读到了明确的策略），
+        # 而不是「环境还没准备好」。降级终态由迁移后的下一次启动兜住。
+        return AdmissionDecision(enabled=True, source="default")
+
     assert_trusted_identity_configured(
-        enabled=enabled,
+        enabled=row[0],
         trusted_requester_header=trusted_requester_header,
         trusted_groups_header=trusted_groups_header,
     )
     return AdmissionDecision(
-        enabled=enabled,
-        source="policy" if row is not None else "default",
-        policy_origin=row[1] if row is not None else None,
+        enabled=row[0],
+        source="policy",
+        policy_origin=row[1],
     )
 
 

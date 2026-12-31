@@ -22,7 +22,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from thinkback.cli import admin as admin_cli
 from thinkback.infra import admission_policy as ap
 from thinkback.infra.config import Settings
-from thinkback.infra.database import migration as migration_module
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_0037_PATH = REPO_ROOT / "alembic" / "versions" / "20261231_0037_admission_runtime_policy.py"
@@ -78,14 +77,19 @@ class TestResolveAdmissionDecision:
                 trusted_groups_header="",
             )
 
-    def test_missing_row_defaults_to_enabled(self) -> None:
-        """库里没策略行时回落 True（fail-safe 方向）：缺头 ⇒ 失败。"""
-        with pytest.raises(ValueError, match="TRUSTED_REQUESTER_HEADER"):
-            ap.resolve_admission_decision(
-                explicit_enabled=None,
-                stored_row=None,
-                database_url="",
-            )
+    def test_missing_row_defaults_to_enabled_without_hard_failure(self) -> None:
+        """库里没策略行（迁移还没跑 / 查不到库）⇒ 回落 True，但**不**硬失败。
+
+        硬失败必须是「有信息」的失败（读到了明确的策略）。环境还没准备好时
+        抛异常会把「装配服务」变成「必须能连上库」，那是新的启动阻塞点。
+        """
+        d = ap.resolve_admission_decision(
+            explicit_enabled=None,
+            stored_row=None,
+            database_url="",
+        )
+        assert d.enabled is True
+        assert d.source == "default"
 
     def test_missing_row_defaults_to_enabled_with_headers(self) -> None:
         d = ap.resolve_admission_decision(
@@ -143,7 +147,8 @@ class TestMigration0037AndEntrypoint:
 
         assert tables_created == ["ins_runtime_policy"]
         assert len(calls) == 1
-        assert "'admission', true, 'bootstrap'" in calls[0]
+        assert "'admission', true" in calls[0]
+        assert ":source" in calls[0]
         assert "ON CONFLICT (policy_key) DO NOTHING" in calls[0]
 
     def test_migration_0037_is_idempotent_when_table_exists(
@@ -162,6 +167,8 @@ class TestMigration0037AndEntrypoint:
             def execute(self, _stmt: Any) -> None:
                 pass
 
+        monkeypatch.setattr(module, "_has_existing_data", lambda _b: False)
+
         monkeypatch.setattr(
             module.sa,
             "inspect",
@@ -171,66 +178,92 @@ class TestMigration0037AndEntrypoint:
         module.upgrade()
         assert created == []
 
-    def test_preexisting_version_table_marks_upgrade_and_preserves_cli_override(
-        self, tmp_path: Path
+    def test_the_migration_writes_bootstrap_for_an_empty_database(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """端到端走 SQLite：有旧版本 ⇒ upgrade + enabled=False；CLI 改过 ⇒ 不被冲掉。"""
+        """空库（业务表无数据）⇒ 新部署 ⇒ enabled=True, source='bootstrap'。"""
 
-        async def _scenario() -> None:
-            url = f"sqlite+aiosqlite:///{tmp_path / 'policy.db'}"
-            engine = create_async_engine(url)
-            try:
-                async with engine.begin() as conn:
-                    await conn.exec_driver_sql(
-                        "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
-                    )
-                    await conn.exec_driver_sql(
-                        "INSERT INTO alembic_version (version_num) VALUES ('20261231_0036')"
-                    )
-                async with engine.connect() as conn:
-                    assert await migration_module.database_already_migrated(conn) is True
+        module = _load_0037()
+        statements: list[str] = []
 
-                async with engine.begin() as conn:
-                    from datetime import UTC, datetime
+        class _Op:
+            def get_bind(self) -> object:
+                return object()
 
-                    await conn.run_sync(lambda sc: ap.RuntimePolicyTable.create(sc, checkfirst=True))
-                    # 模拟迁移 0037 刚写入 bootstrap=True
-                    await ap.upsert_policy_row(
-                        conn, enabled=True, source="bootstrap", now=datetime.now(UTC)
-                    )
-                async with engine.begin() as conn:
-                    await migration_module.apply_upgrade_policy_for_existing_db(conn)
-                async with engine.connect() as conn:
-                    row = await ap.fetch_admission_policy(conn)
-                assert row == (False, "upgrade")
+            def create_table(self, *_a: object, **_k: object) -> None:
+                pass
 
-                # 运维 CLI 打开后（source='cli'），再次跑「升级保护」不得把它关回去。
-                async with engine.begin() as conn:
-                    from datetime import UTC, datetime
+            def execute(self, stmt: Any) -> None:
+                statements.append(str(stmt))
 
-                    await ap.upsert_policy_row(
-                        conn, enabled=True, source="cli", now=datetime.now(UTC)
-                    )
-                async with engine.begin() as conn:
-                    await migration_module.apply_upgrade_policy_for_existing_db(conn)
-                async with engine.connect() as conn:
-                    row = await ap.fetch_admission_policy(conn)
-                assert row == (True, "cli")
-            finally:
-                await engine.dispose()
+        monkeypatch.setattr(
+            module.sa, "inspect", lambda _b: SimpleNamespace(has_table=lambda _t: True)
+        )
+        monkeypatch.setattr(module, "op", _Op())
+        monkeypatch.setattr(module, "_has_existing_data", lambda _b: False)
+        module.upgrade()
 
-        asyncio.run(_scenario())
+        assert "'admission', true" in statements[0]
+        assert ":source" in statements[0]
 
-    def test_fresh_database_is_not_classified_as_upgrade(self, tmp_path: Path) -> None:
-        async def _check() -> None:
-            engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'fresh.db'}")
-            try:
-                async with engine.connect() as conn:
-                    assert await migration_module.database_already_migrated(conn) is False
-            finally:
-                await engine.dispose()
+    def test_the_migration_writes_upgrade_false_when_data_exists(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """业务表有数据 ⇒ 存量升级 ⇒ enabled=False, source='upgrade'。
 
-        asyncio.run(_check())
+        存量库被误判成新库 ⇒ 准入翻开 ⇒ 没带标签的存量记忆全部不可见
+        （fail-closed，用户看到「记忆全丢了」）。这是本条最危险的失败模式。
+        """
+
+        module = _load_0037()
+        statements: list[str] = []
+
+        class _Op:
+            def get_bind(self) -> object:
+                return object()
+
+            def create_table(self, *_a: object, **_k: object) -> None:
+                pass
+
+            def execute(self, stmt: Any) -> None:
+                statements.append(str(stmt))
+
+        monkeypatch.setattr(
+            module.sa, "inspect", lambda _b: SimpleNamespace(has_table=lambda _t: True)
+        )
+        monkeypatch.setattr(module, "op", _Op())
+        monkeypatch.setattr(module, "_has_existing_data", lambda _b: True)
+        module.upgrade()
+
+        assert "'admission', false" in statements[0]
+        assert ":source" in statements[0]
+
+    def test_existing_data_detection_checks_the_business_tables(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """判据是「业务表里有没有行」，不是「表在不在」—— 新库跑到本迁移时表已建好。"""
+
+        module = _load_0037()
+
+        class _Bind:
+            def __init__(self, rows: dict[str, bool]) -> None:
+                self._rows = rows
+
+            def execute(self, stmt: Any) -> Any:
+                table = str(stmt)
+                for name, has_row in self._rows.items():
+                    if name in table:
+                        return SimpleNamespace(first=lambda: object() if has_row else None)
+                return SimpleNamespace(first=lambda: None)
+
+        present = {"ins_memory", "ins_admin_audit", "ins_current_summary"}
+        monkeypatch.setattr(
+            module.sa,
+            "inspect",
+            lambda _b: SimpleNamespace(has_table=lambda t: t in present),
+        )
+        assert module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": True})) is True
+        assert module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": False})) is False
 
 
 class _FakeRepository:

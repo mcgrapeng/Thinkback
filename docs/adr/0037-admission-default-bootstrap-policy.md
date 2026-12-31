@@ -56,28 +56,39 @@ ADR-0033 定了两件事：
 缺可信头就启动失败 —— 这是**要求人做决定**；按「关」处理则是**默默把隔离关掉**。
 前者安全，后者不安全。
 
-### 2. 新库 / 存量库的判据：`alembic_version`
+### 2. 新库 / 存量库的判据：**业务表里有没有数据**
 
-**在跑 Alembic 之前**读一次 `alembic_version` 表：
+迁移 `20261231_0037` 执行时查业务表：
 
-- 表不存在或为空 ⇒ **全新库** ⇒ 迁移后写入 `enabled=True, source='bootstrap'`；
-- 表存在且非空 ⇒ **存量库** ⇒ 迁移后写入 `enabled=False, source='upgrade'`。
+- 业务表**没有数据** ⇒ **全新库** ⇒ 写 `enabled=True, source='bootstrap'`；
+- 业务表**有数据** ⇒ **存量库** ⇒ 写 `enabled=False, source='upgrade'`。
 
-判据落在**唯一迁移入口** `infra/database/migration.py::run_migrations_with_advisory_lock()`
-里 —— `lifespan` 与 `k8s/job-migrate.yaml` 都走这一条路径，所以两个部署形态都正确。
+**为什么不能用 `alembic_version`**：Alembic 是**逐个迁移推进 `alembic_version`** 的 ——
+等本条迁移执行时，它早已被前面的迁移写成旧 head 了，「全新库跑完整条链」与
+「存量库只差最后一步」在那一刻看起来一模一样。这正是 ADR-0033 §2 当年写下
+「判定不了存量 vs 新部署」的原因。判据必须落在链外才能拿到，而链外判据需要
+额外的连接与时序协调 —— 也会把迁移入口变成「两个契约」（持锁连接的调用序列有
+`test_database_migration_contracts.py` 钉着）。
+
+**为什么不能用「业务表在不在」**：全新库跑到本条迁移时，`ins_memory` 已经被更早的
+建表迁移建好了 —— 两种情况都是「在」。
+
+**为什么「有没有数据」是对的**：它在任意时刻都成立，语义也更准 —— **这个库有没有
+历史**。两种情况的处置都不会造成数据丢失：
+
+- **有数据 ⇒ 存量 ⇒ 保持准入关闭**。若误判成新库而翻开准入，那些没带受众标签的
+  存量记忆会全部不可见（fail-closed）—— 用户看到的是「记忆全丢了」。
+  **这是本条最危险的失败模式**，所以判据必须偏向「有数据 ⇒ 存量」。
+- **无数据 ⇒ 新库 ⇒ 开启准入**。此时库里没有任何记忆会被挡住，所以
+  「要求配可信头否则起不来」不造成任何数据损失。
 
 **为什么不能只靠环境变量默认值**：`True` 会让存量库升级后（环境变量里没写
 `MEMORY_ADMISSION_ENABLED`）撞上「开准入必须有可信头」直接起不来，违背「存量行为不变」；
 `False` 又会让新库默认无准入。**两个方向都不可接受，所以必须有一层持久状态。**
 
-**为什么不在迁移脚本里判**：Alembic 是**逐个迁移推进 `alembic_version`** 的 ——
-等本条迁移执行时，`alembic_version` 早已被前面的迁移写成旧 head 了，
-「全新库跑全部迁移」与「存量库只差最后一步」在那一刻看起来一模一样。
-判据必须在**跑 Alembic 之前**取。
-
 ### 3. 只改 `source == 'bootstrap'` 的行
 
-存量修正**只改迁移刚写的那一行**（`source='bootstrap'`）。运维用 CLI 打开后
+`INSERT ... ON CONFLICT DO NOTHING` 只写第一行。运维用 CLI 打开后
 （`source='cli'`），后续重启、迁移 Job 重跑**绝不能**把它关回去。
 
 ### 4. 可信头约束跟随有效值
@@ -128,14 +139,15 @@ ADR-0033 §1 的约束对**两个来源一视同仁**：
 - 库里没有行 ⇒ 回落 `True`（缺头则失败）。→ 同上
 - 空字符串环境变量（ConfigMap 常见写法）⇒ 视为未设置。→ 同上
 - 迁移 `20261231_0037` 建表并写 `bootstrap=True` 行；表已存在时不重复建。→ 同上
-- 存量库（`alembic_version` 非空）⇒ 修正为 `enabled=False, source='upgrade'`；
-  已被 CLI 改成 `source='cli'` 的行**不被冲掉**。→ 同上
+- 业务表**有数据** ⇒ 迁移写 `enabled=False, source='upgrade'`；**无数据** ⇒
+  写 `enabled=True, source='bootstrap'`。→ 同上
+- 已被 CLI 改成 `source='cli'` 的行**不被冲掉**。→ 同上
 - CLI：缺可信头 ⇒ 退出码 2；DB 侧未回填 ⇒ 退出码 1 且拒绝执行；引擎侧全失败 ⇒ 退出码 2；
   不加 `--yes` 只报告不写库；`--yes` 落库并写审计。→ 同上
 - 显式 `true` 且缺可信头 ⇒ `Settings` 构造失败（既有行为不退化）。
   → `test_admission_default_policy.py`
-- **真实 PostgreSQL 上的三条路径**（全新库 ⇒ `bootstrap/True`；存量库 ⇒
-  `upgrade/False`；CLI 打开后重跑迁移 ⇒ `cli/True` 不被冲掉）
+- **真实 PostgreSQL 上的三条路径**（全新库 ⇒ `bootstrap/True`；存量库（插了真实
+  记忆行）⇒ `upgrade/False`；CLI 打开后重跑迁移 ⇒ `cli/True` 不被冲掉）
   → `scripts/verify_b2_admission_policy_pg.py`（在临时库上跑，跑完即删）
 
 ## 与其它 ADR 的关系

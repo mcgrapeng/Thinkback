@@ -41,12 +41,14 @@ async def _reset_db(db: str) -> None:
         await admin.dispose()
 
 
-async def _seed_legacy_version(db: str, revision: str) -> None:
-    """把库造成「升级前」的样子：业务表齐全，但 ``alembic_version`` 停在旧 revision。
+async def _seed_existing_data(db: str, revision: str) -> None:
+    """把库造成「存量库」的样子：真实的老 schema + **已有业务数据**。
 
-    真实存量库必然有那些业务表。这里用 ``alembic upgrade <旧 revision>`` 建出
-    **真实的老 schema**（而不是手工 stamp —— stamp 会让后续 0036 的 add_column
-    撞上「列已存在」），这样「升级」路径跑的是真实的迁移链。
+    存量部署必然写过记忆/审计。判据是「业务表里有没有数据」，所以这里必须
+    真的插一行 —— 空表不算存量（那是全新库）。
+
+    用 ``alembic upgrade <旧 revision>`` 建出**真实的老 schema**（而不是手工
+    stamp —— stamp 会让后续 0036 的 add_column 撞上「列已存在」）。
     """
 
     import thinkback.infra.config as config_module
@@ -77,6 +79,24 @@ async def _seed_legacy_version(db: str, revision: str) -> None:
     thread.join()
     if errors:
         raise errors[0]
+
+    # 插一条记忆 ⇒ 这个库「有历史」⇒ 判据应为存量。
+    engine = create_async_engine(f"{PG_BASE}/{db}", poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO ins_memory (memory_id, backend_memory_id, user_id, "
+                    "memory_scope_id, source_refs, source_type, memory_status, "
+                    "data_classification, memory_text, backend_categories, metadata, "
+                    "created_at, updated_at, recall_count) "
+                    "VALUES ('m-seed', 'bm-seed', 'u-seed', 's-seed', '[]'::json, "
+                    "'IMPORT', 'ACTIVE', 'INTERNAL', '存量记忆', '[]'::json, '{}'::json, "
+                    "now(), now(), 0)"
+                )
+            )
+    finally:
+        await engine.dispose()
 
 
 async def _policy_row(db: str) -> tuple[bool, str] | None:
@@ -141,7 +161,7 @@ async def main() -> int:
         failures.append(f"fresh: expected (True, 'bootstrap'), got {row}")
 
     # ── 路径二：存量库（升级前 alembic_version 非空）────────────────────
-    await _seed_legacy_version(upgrade_db, "20261217_0018")
+    await _seed_existing_data(upgrade_db, "20261217_0018")
     _run_migrations_for(upgrade_db)
     row = await _policy_row(upgrade_db)
     if row != (False, "upgrade"):

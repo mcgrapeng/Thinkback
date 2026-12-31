@@ -86,51 +86,6 @@ def sa_inspect_has_table(sync_conn: object, table_name: str) -> bool:
     return bool(inspect(sync_conn).has_table(table_name))
 
 
-async def database_already_migrated(conn: object) -> bool:
-    """跑 Alembic **之前**判断：库里是否已经有旧迁移记录（= 存量库）。"""
-
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import AsyncConnection
-
-    assert isinstance(conn, AsyncConnection)
-    exists = await conn.run_sync(lambda sc: sa_inspect_has_table(sc, "alembic_version"))
-    if not exists:
-        return False
-    result = await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
-    return result.first() is not None
-
-
-async def apply_upgrade_policy_for_existing_db(conn: object) -> None:
-    """存量升级：把迁移刚写的 ``bootstrap`` 首值改成 ``False / upgrade``。
-
-    **只改 ``source == 'bootstrap'`` 的行**：如果运维已经用 CLI 把准入打开
-    （``source == 'cli'``），后续重启/Job 重跑迁移绝不能把它关回去。
-    """
-
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import AsyncConnection
-
-    from thinkback.infra.admission_policy import (
-        ADMISSION_POLICY_KEY,
-        RUNTIME_POLICY_TABLE,
-        upsert_policy_row,
-    )
-
-    assert isinstance(conn, AsyncConnection)
-    if not await conn.run_sync(lambda sc: sa_inspect_has_table(sc, RUNTIME_POLICY_TABLE)):
-        return
-    row = (
-        await conn.execute(
-            text(f"SELECT enabled, source FROM {RUNTIME_POLICY_TABLE} WHERE policy_key = :k"),
-            {"k": ADMISSION_POLICY_KEY},
-        )
-    ).first()
-    if row is not None and row[1] == "bootstrap":
-        from datetime import UTC, datetime
-
-        await upsert_policy_row(conn, enabled=False, source="upgrade", now=datetime.now(UTC))
-
-
 def run_migrations_with_advisory_lock() -> None:
     """拿 advisory lock 再跑迁移（同步版本，供 lifespan 与迁移 Job 使用）。
 
@@ -146,32 +101,33 @@ def run_migrations_with_advisory_lock() -> None:
     # 独立引擎（NullPool）：锁连接与业务池彻底隔离，且事件循环归属干净 ——
     # 本函数跑在自己的 asyncio.run() 里，业务池的连接绑在别的循环上。
     lock_engine = create_async_engine(settings.database_url, poolclass=NullPool)
-    is_postgres = lock_engine.dialect.name == "postgresql"
 
     async def _with_lock() -> None:
         try:
             async with lock_engine.connect() as conn:
-                if is_postgres:
-                    logger.info("acquiring migration advisory lock")
+                lock_held = False
+                try:
                     await conn.execute(
                         text("SELECT pg_advisory_lock(:lock_id)"),
                         {"lock_id": _MIGRATION_LOCK_ID},
                     )
+                    lock_held = True
+                except Exception as exc:  # noqa: BLE001 - 非 PG 后端没有该函数
+                    # SQLite 等后端没有 advisory lock —— 那类后端没有多进程并发
+                    # 迁移的问题（单文件、单写者），不做锁也不该让迁移失败。
+                    logger.bind(error_type=type(exc).__name__).info(
+                        "advisory lock unavailable on this backend; migrating without it"
+                    )
                 try:
-                    is_upgrade = await database_already_migrated(conn)
                     logger.info("migration advisory lock acquired")
                     # 迁移在 worker 线程里跑（alembic 的 env.py 自己 asyncio.run）。
                     await asyncio.to_thread(run_migrations)
-                    if is_upgrade:
-                        await apply_upgrade_policy_for_existing_db(conn)
-                        await conn.commit()
                 finally:
-                    if is_postgres:
+                    if lock_held:
                         await conn.execute(
                             text("SELECT pg_advisory_unlock(:lock_id)"),
                             {"lock_id": _MIGRATION_LOCK_ID},
                         )
-                        await conn.commit()
         finally:
             await lock_engine.dispose()
 
