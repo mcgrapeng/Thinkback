@@ -397,9 +397,7 @@ def test_l3_ordering_prefers_the_engine_rerank_score_when_present() -> None:
         score=0.20,
         rerank_score=0.90,
     )
-    result = dedupe_and_clip(
-        [semantically_strong, reranked_first], token_budget=1200, now=now
-    )
+    result = dedupe_and_clip([semantically_strong, reranked_first], token_budget=1200, now=now)
     assert [item.memory_id for item in result] == ["m-rerank", "m-semantic"]
 
 

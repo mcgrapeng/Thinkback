@@ -86,7 +86,9 @@ class _RerankEngine:
         return ()
 
 
-def _service(*, rerank_enabled: bool, with_rerank_scores: bool) -> tuple[MemoryService, InMemoryMemoryRepository]:
+def _service(
+    *, rerank_enabled: bool, with_rerank_scores: bool
+) -> tuple[MemoryService, InMemoryMemoryRepository]:
     repository = InMemoryMemoryRepository()
     engine = _RerankEngine(with_rerank_scores=with_rerank_scores)
     service = MemoryService(
