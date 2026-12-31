@@ -191,7 +191,7 @@ mutation-audit-ui:
 eval:
 	uv run --group dev python tests/script/run_self_contained_evaluation.py
 	uv run --group dev python tests/script/eval/check_baseline.py
-	uv run --group dev python tests/script/run_semiconductor_evaluation.py
+	uv run --group dev python tests/script/eval/run_semiconductor_evaluation.py
 	uv run --group dev python tests/script/eval/check_baseline.py \
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
