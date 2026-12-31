@@ -2,9 +2,11 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import {
+  NON_TEXT_THRESHOLD,
   contrastRatio,
   parseCssRgb,
   readPixels,
+  relativeLuminance,
   textContrastThreshold,
   toRgbPixels,
 } from "./_contrast-lib";
@@ -309,5 +311,69 @@ test.describe("渲染后的文本对比度（WCAG 1.4.3）", () => {
         ).toBeLessThanOrEqual(Math.max(3, Math.floor(nodes.length * 0.25)));
       });
     }
+  }
+});
+
+/**
+ * 证据链光路的方向箭头对比度（U5 / ADR-0039 §8.3）。
+ *
+ * 为什么单独测：箭头**不是文本**，WCAG 1.4.11 对非文本图形的要求是 3:1
+ * （不是文本的 4.5:1）。它是纯 SVG 填充，`rendered-contrast.spec.ts` 里
+ * 那套「按文本节点扫可见文字」的通用扫描**抓不到它** —— 通用扫描扫的是
+ * 文本节点的对比度，箭头里没有文本。
+ *
+ * 曾经真的踩了：箭头最初用 `text-border-emphasis`，实测暗色主题下对卡面
+ * 只有 2.21:1（不达标）。现在用 `foreground-soft`，两态都 >4.5:1。
+ *
+ * 测法：**取真实像素**（不是读 CSS 值）—— 箭头是 8px 的小三角，
+ * 抗锯齿边缘会混色，取不到像素就说明它没画出来。
+ */
+test.describe("证据链光路的方向箭头", () => {
+  for (const theme of ["light", "dark"] as const) {
+    test(`${theme} 方向箭头对卡面 ≥3:1（非文本图形）`, async ({ page }) => {
+      await page.addInitScript(
+        ([t]) => {
+          window.localStorage.setItem("thinkback-onboarding-done", "1");
+          window.localStorage.setItem("thinkback-admin-theme", t);
+        },
+        [theme],
+      );
+      await page.goto("/graph");
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      await page
+        .getByRole("searchbox", { name: /在图谱里搜索|Search in the graph/ })
+        .fill("用户");
+      await page.getByTestId("graph-search-results").locator("button").first().click();
+      await page.getByRole("button", { name: /查看详情|View details|Details/ }).first().click();
+      await page.getByRole("tab", { name: /来源反链|^Source$/ }).click();
+
+      const arrow = page.getByTestId("evidence-chain").locator("svg");
+      await expect(arrow).toBeVisible();
+      const rect = (await arrow.boundingBox())!;
+      // 截**整屏**再按箭头在屏幕上的位置取样：readPixels 的坐标是相对传入
+      // 那张 PNG 的，clip 截图会让坐标系对不上（取到 null）。
+      const png = await page.screenshot();
+      const data = await readPixels(page, png, {
+        x: rect.x - 1,
+        y: rect.y - 1,
+        w: rect.width + 2,
+        h: rect.height + 2,
+      });
+      expect(data, "取不到箭头像素 —— 箭头可能没画出来").not.toBeNull();
+      const pixels = toRgbPixels(data!);
+      // 按亮度排序：最暗的一批是卡面背景，最亮的一批是箭头实体填充。
+      const sorted = [...pixels].sort(
+        (a, b) => relativeLuminance(a) - relativeLuminance(b),
+      );
+      const bg = sorted[0]!;
+      const fg = sorted[sorted.length - 1]!;
+      const ratio = contrastRatio(fg, bg);
+      expect(
+        ratio,
+        `${theme} 主题下方向箭头对卡面只有 ${ratio.toFixed(2)}:1 —— `
+          + `低于 WCAG 1.4.11 对非文本图形要求的 3:1`,
+      ).toBeGreaterThanOrEqual(NON_TEXT_THRESHOLD);
+    });
   }
 });

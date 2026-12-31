@@ -75,9 +75,13 @@ export function EvidenceChain({
           <span className="evidence-beam relative block h-10 w-px overflow-hidden">
             <span className="evidence-beam-dot absolute left-1/2 top-0 h-1.5 w-1.5 -translate-x-1/2 rounded-full" />
           </span>
-          {/* 方向箭头：静止态也在（方向是信息，不是装饰）。 */}
+          {/* 方向箭头：静止态也在（方向是信息，不是装饰）。
+              颜色用 foreground-soft 而不是 border-emphasis：实测暗色下
+              border-emphasis 对卡面只有 2.21:1（低于 WCAG 1.4.11 的 3:1），
+              foreground-soft 两态都 >4.6:1。 */}
+
           <svg
-            className="absolute bottom-0 left-[calc(0.875rem-0.25rem)] size-2 text-border-emphasis"
+            className="absolute bottom-0 left-[calc(0.875rem-0.25rem)] size-2 text-foreground-soft"
             viewBox="0 0 10 10"
             fill="none"
           >
