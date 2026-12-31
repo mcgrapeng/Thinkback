@@ -24,7 +24,9 @@ from thinkback.infra import admission_policy as ap
 from thinkback.infra.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MIGRATION_0037_PATH = REPO_ROOT / "alembic" / "versions" / "20261231_0037_admission_runtime_policy.py"
+MIGRATION_0037_PATH = (
+    REPO_ROOT / "alembic" / "versions" / "20261231_0037_admission_runtime_policy.py"
+)
 
 
 def _load_0037() -> Any:
@@ -253,7 +255,7 @@ class TestMigration0037AndEntrypoint:
                 table = str(stmt)
                 for name, has_row in self._rows.items():
                     if name in table:
-                        return SimpleNamespace(first=lambda: object() if has_row else None)
+                        return SimpleNamespace(first=lambda hr=has_row: object() if hr else None)
                 return SimpleNamespace(first=lambda: None)
 
         present = {"ins_memory", "ins_admin_audit", "ins_current_summary"}
@@ -262,14 +264,21 @@ class TestMigration0037AndEntrypoint:
             "inspect",
             lambda _b: SimpleNamespace(has_table=lambda t: t in present),
         )
-        assert module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": True})) is True
-        assert module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": False})) is False
+        assert (
+            module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": True})) is True
+        )
+        assert (
+            module._has_existing_data(_Bind({"ins_memory": False, "ins_admin_audit": False}))
+            is False
+        )
 
 
 class _FakeRepository:
     def __init__(self, unfilled_ids: list[str]) -> None:
         self._unfilled = [
-            SimpleNamespace(memory_id=mid, backend_memory_id=f"bm-{mid}", user_id="u1", memory_scope_id="s1")
+            SimpleNamespace(
+                memory_id=mid, backend_memory_id=f"bm-{mid}", user_id="u1", memory_scope_id="s1"
+            )
             for mid in unfilled_ids
         ]
 
@@ -298,11 +307,16 @@ class TestMigrateAdmissionCli:
             yes=True,
         )
         rc = admin_cli._migrate_admission(
-            args, self._settings(), repository=_FakeRepository([]), engine_scanner=lambda _i: (0, 0, 0, [])
+            args,
+            self._settings(),
+            repository=_FakeRepository([]),
+            engine_scanner=lambda _i: (0, 0, 0, []),
         )
         assert rc == admin_cli.EXIT_UNVERIFIABLE
 
-    def test_db_backfill_mismatch_rejects_execution(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_db_backfill_mismatch_rejects_execution(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """DB 侧仍有未打标行 ⇒ 与 Alembic 结果不一致 ⇒ 拒绝执行（退出码 1）。"""
         args = argparse.Namespace(
             disable=False,
@@ -389,9 +403,7 @@ class TestMigrateAdmissionCli:
         asyncio.run(_create_table())
 
         audits: list[Any] = []
-        monkeypatch.setattr(
-            admin_cli, "_audit_admin_change", lambda _u, a, d: audits.append((a, d))
-        )
+        monkeypatch.setattr(admin_cli, "_audit_admin_change", lambda a, d: audits.append((a, d)))
         s = Settings(_env_file=None, raw_database_url=db_url)  # type: ignore[arg-type]
         # Settings.database_url 对 sqlite+aiosqlite 走原样返回（检查属性行为）：
         if not s.database_url.startswith("sqlite"):
@@ -414,6 +426,9 @@ class TestMigrateAdmissionCli:
         out = json.loads(capsys.readouterr().out)
         assert rc == admin_cli.EXIT_OK
         assert out["status"] == "applied"
+        # 审计写失败在 CLI 里只记 warning（不改已落库的策略）。断言**没有** warning，
+        # 否则审计链路断了测试还是绿的 —— 那是最容易被漏掉的失败模式。
+        assert "audit_warning" not in out, f"审计写入失败：{out.get('audit_warning')}"
         assert audits and audits[0][0] == "admin.migrate_admission"
 
         assert ap.read_policy_row_sync(db_url) == (True, "cli")

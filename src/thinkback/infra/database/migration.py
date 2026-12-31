@@ -82,7 +82,9 @@ def sa_inspect_has_table(sync_conn: object, table_name: str) -> bool:
     """在同步连接上判断表是否存在（``run_sync`` 的回调）。"""
 
     from sqlalchemy import inspect
+    from sqlalchemy.engine import Connection
 
+    assert isinstance(sync_conn, Connection)
     return bool(inspect(sync_conn).has_table(table_name))
 
 

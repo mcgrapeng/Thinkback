@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from collections.abc import Callable
@@ -114,7 +115,7 @@ def _check_db_backfill_consistency(repository: object) -> tuple[int, list[str]]:
     return len(entries), samples
 
 
-def _audit_admin_change(database_url: str, action: str, detail: dict[str, object]) -> None:
+def _audit_admin_change(action: str, detail: dict[str, object]) -> None:
     """把策略切换写进只追加审计链（与仓库其它治理动作同一账本）。"""
 
     from thinkback.memory.repositories.sqlalchemy import SqlAlchemyMemoryRepository
@@ -140,7 +141,6 @@ def _audit_admin_change(database_url: str, action: str, detail: dict[str, object
 
 
 def _run_engine_side_check(
-    repository: object,
     settings: Settings,
     namespace: str | None,
     limit: int,
@@ -152,9 +152,7 @@ def _run_engine_side_check(
     DB 侧未打标的行，而 DB 迁移成功后它是空的，拿它去查引擎会永远扫到 0 条）。
     """
 
-    active_entries = _sample_index_entries(
-        namespace, limit, database_url=settings.database_url
-    )
+    active_entries = _sample_index_entries(namespace, limit, database_url=settings.database_url)
     scanner = engine_scanner or default_engine_scanner()
     scanned, untagged, failed, samples = scanner(active_entries)
 
@@ -236,9 +234,7 @@ def _migrate_admission(
         return EXIT_FAILED
 
     # ③ 引擎侧报告。
-    engine_report = _run_engine_side_check(
-        repository, settings, args.namespace, args.limit, engine_scanner
-    )
+    engine_report = _run_engine_side_check(settings, args.namespace, args.limit, engine_scanner)
     report = {
         "target_admission_enabled": target_enabled,
         "trusted_headers": {"requester": req_header or None, "groups": grp_header or None},
@@ -261,8 +257,6 @@ def _migrate_admission(
         return EXIT_OK
 
     # ④ --yes ⇒ 持久化策略行 + 审计留痕。
-    import asyncio
-
     async def _persist() -> None:
         from sqlalchemy.ext.asyncio import create_async_engine
         from sqlalchemy.pool import NullPool
@@ -292,7 +286,6 @@ def _migrate_admission(
     asyncio.run(_persist())
     try:
         _audit_admin_change(
-            settings.database_url,
             "admin.migrate_admission",
             {"admission_enabled": target_enabled, "unfilled_db_rows": unfilled},
         )

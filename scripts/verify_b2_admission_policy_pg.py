@@ -171,9 +171,7 @@ async def main() -> int:
     engine = create_async_engine(f"{PG_BASE}/{upgrade_db}", poolclass=NullPool)
     try:
         async with engine.begin() as conn:
-            await ap.upsert_policy_row(
-                conn, enabled=True, source="cli", now=datetime.now(UTC)
-            )
+            await ap.upsert_policy_row(conn, enabled=True, source="cli", now=datetime.now(UTC))
     finally:
         await engine.dispose()
     _run_migrations_for(upgrade_db)

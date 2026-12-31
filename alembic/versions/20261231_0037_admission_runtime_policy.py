@@ -65,7 +65,6 @@ def _has_existing_data(bind: object) -> bool:
     return False
 
 
-
 def upgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)

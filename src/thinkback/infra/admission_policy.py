@@ -31,12 +31,16 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from loguru import logger
+if TYPE_CHECKING:
+    import sqlalchemy as sa
+
 
 #: 持久策略表里准入这一行的主键。
 ADMISSION_POLICY_KEY = "admission"
@@ -133,7 +137,10 @@ async def fetch_admission_policy(conn: AsyncConnection) -> tuple[bool, str] | No
     from sqlalchemy import inspect
 
     def _table_exists(sync_conn: object) -> bool:
-        return inspect(sync_conn).has_table(RUNTIME_POLICY_TABLE)  # type: ignore[arg-type]
+        from sqlalchemy.engine import Connection
+
+        assert isinstance(sync_conn, Connection)
+        return bool(inspect(sync_conn).has_table(RUNTIME_POLICY_TABLE))
 
     exists = await conn.run_sync(_table_exists)
     if not exists:
@@ -146,35 +153,6 @@ async def fetch_admission_policy(conn: AsyncConnection) -> tuple[bool, str] | No
     if row is None:
         return None
     return bool(row[0]), str(row[1])
-
-
-async def initialize_policy_row(
-    conn: AsyncConnection, *, enabled: bool, source: str, now: datetime
-) -> bool:
-    """首次写入策略行（``INSERT ... ON CONFLICT DO NOTHING``）。已存在时不动它。
-
-    返回是否由本次调用真正插入。
-    """
-
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
-    dialect = conn.dialect.name
-    values = {
-        "policy_key": ADMISSION_POLICY_KEY,
-        "enabled": enabled,
-        "source": source,
-        "updated_at": now,
-    }
-    if dialect == "postgresql":
-        stmt = pg_insert(RuntimePolicyTable).values(**values)
-    elif dialect == "sqlite":
-        stmt = sqlite_insert(RuntimePolicyTable).values(**values)
-    else:  # pragma: no cover - 仓库只跑 PG / SQLite
-        raise RuntimeError(f"Unsupported dialect for policy init: {dialect}")
-    stmt = stmt.on_conflict_do_nothing(index_elements=[RuntimePolicyTable.c.policy_key])
-    result = await conn.execute(stmt)
-    return (result.rowcount or 0) > 0
 
 
 async def upsert_policy_row(
@@ -192,6 +170,7 @@ async def upsert_policy_row(
         "source": source,
         "updated_at": now,
     }
+    stmt: Any
     if dialect == "postgresql":
         stmt = pg_insert(RuntimePolicyTable).values(**values)
     elif dialect == "sqlite":
@@ -205,7 +184,7 @@ async def upsert_policy_row(
     await conn.execute(stmt)
 
 
-def _build_table():
+def _build_table() -> sa.Table:
     import sqlalchemy as sa
 
     return sa.Table(
@@ -288,7 +267,6 @@ __all__ = [
     "RuntimePolicyTable",
     "assert_trusted_identity_configured",
     "fetch_admission_policy",
-    "initialize_policy_row",
     "read_policy_row_sync",
     "resolve_admission_decision",
     "upsert_policy_row",
