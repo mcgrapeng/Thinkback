@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：41 份 ADR（0001–0041）加 README 索引；`implemented` 31 条，`partially implemented` 5 条（0018/0019/0026/0031/0038），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 0 条，`superseded` 0 条。
+**索引计数**：41 份 ADR（0001–0041）加 README 索引；`implemented` 32 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -115,7 +115,7 @@
 | 0035 | implemented | `tests/unit/test_governance_benchmark_reproducibility.py` |
 | 0036 | accepted | `tests/unit/test_audit_chain.py`、`tests/unit/test_repository_contract.py` |
 | 0037 | implemented | `tests/unit/test_admission_policy_bootstrap.py`、`tests/unit/test_admission_default_policy.py`、`scripts/verify_b2_admission_policy_pg.py` |
-| 0038 | partially implemented | `tests/unit/test_rerank_wiring.py`、`tests/unit/test_recall_policy.py`、`tests/unit/test_extraction_regression.py`、`tests/script/eval/check_extraction_floor.py` |
+| 0038 | implemented | `tests/unit/test_rerank_wiring.py`、`tests/unit/test_recall_policy.py`、`tests/unit/test_extraction_regression.py`、`tests/unit/test_own_extraction_wiring.py`、`tests/unit/test_api_dependency_wiring.py`、`tests/script/eval/check_extraction_floor.py`、`tests/script/eval_extraction_mode_ab.py` |
 | 0039 | accepted | `web/src/design-constitution.test.ts`、`web/src/visual-determinism.test.ts` |
 | 0040 | accepted | `tests/unit/test_hindsight_admission_tags.py`、`tests/unit/test_hindsight_adapter.py` |
 | 0041 | accepted | `tests/unit/test_vector_store_admin.py`、`tests/unit/test_verify_erase_cli.py` |
@@ -135,5 +135,5 @@
 - 0039 已定「专业骨架 + 震撼舞台」并改完宪法（`DESIGN.md` §1/§2/§4/§6/§7/§8 + 装饰 token + 契约测试）。**未完成**：三处 Signature Moment 的实现（总览 Hero 整舱化、记忆图谱搜索与问答、溯源光路）是 U3/U4/U5 三批独立工作，故为 `accepted`。
 - 0040 已定「hindsight 接入准入过滤」并实现（tags 映射、`tag_groups` 过滤、能力位打开、测试覆盖）。**未完成**：存量 hindsight 数据的引擎侧 tags 回填未落地（端口仍缺「只改 tags」入口，ADR-0033 §3.1 未决），故为 `accepted`。
 - 0041 已定「向量库运维端口 + 核验器按后端分派」并实现（`VectorStoreAdmin` 端口、Milvus 实现、能力声明含中文全文检索、核验器不再写死 pymilvus、mem0 scope 收成一份定义）。**未完成**：端口实现目前只有 Milvus、运维动作尚未接进服务启动路径、默认后端未换（沿用既有实测评估的「现在不是切换时机」），故为 `accepted`。
-- 0038 已定「抽取权收回为默认路径」。**第 1 步（引擎重排分进 L3 排序键，开关默认关）与第 2 步（确定性抽取回归集 + 硬地板，接进 `make eval`）已落地**（B5）。**未完成**：第 3 步（own 抽取切默认，保留 `MEMORY_ENGINE=mem0` 一键回退）是 B6，故为 `partially implemented`。
+- 0038「抽取权收回为默认路径」**三步全部落地**（B5 落第 1、2 步；B6 落第 3 步）：第 1 步引擎重排分进 L3 排序键（开关默认关）；第 2 步确定性抽取回归集 + 硬地板（接进 `make eval`）；第 3 步 own 抽取切默认（`MEMORY_EXTRACTION_MODE`，默认 own，一键回退 = 改环境变量）。真实栈 A/B（16 条半导体语料）own 与 mem0 的覆盖率 / 空抽率 / 中文合规打平，own 更快（29.7s vs 38.4s）。
 - 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

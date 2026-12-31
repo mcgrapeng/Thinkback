@@ -136,3 +136,101 @@ def test_admission_layer_is_absent_by_default(monkeypatch: pytest.MonkeyPatch) -
     service = _build_service_with_admission(monkeypatch, enabled=False)
 
     assert service.kwargs["admission_layer"] is None
+
+
+# ── 抽取权归属的生产接线（ADR-0038 第 3 步）────────────────────────────
+#
+# 切默认的落点是**装配层**：``Settings.memory_extraction_mode`` 默认 own，
+# 装配时把 ``extraction_mode`` 与 ``own_extractor`` 一起交给服务层。
+#
+# 这里钉两件事：
+# 1. own 模式下 ``own_extractor`` **必须**被装上 —— 服务层构造期会拒绝
+#    「声明了 own 却没给抽取器」，但那只是最后一道防线；装配层漏装的话，
+#    生产启动就会炸（而不是悄悄回退）。
+# 2. mem0 模式下**不装**抽取器 —— 引擎自己抽，多装一个只是浪费。
+
+
+def _build_service_with_extraction(monkeypatch: pytest.MonkeyPatch, mode: str) -> object:
+    monkeypatch.setattr(dependencies, "_memory_service", None, raising=False)
+    monkeypatch.setattr(dependencies, "SqlAlchemyMemoryRepository", lambda **_: object())
+    monkeypatch.setattr(dependencies, "get_memory_backend", lambda _s: object())
+    monkeypatch.setattr(dependencies, "get_memory_engine", lambda _backend, _s: object())
+    monkeypatch.setattr(dependencies, "build_registry_provider", lambda _s: None)
+    monkeypatch.setattr(dependencies, "get_l2_summary_composer", lambda _s: None)
+    monkeypatch.setattr(dependencies, "build_decay_sweeper", lambda *_a, **_k: None)
+    monkeypatch.setattr(dependencies, "MemoryService", _RecordingMemoryService)
+    monkeypatch.setattr(
+        dependencies,
+        "settings",
+        _settings(memory_extraction_mode=mode, memory_admission_enabled=False),
+    )
+    return dependencies.get_memory_service()
+
+
+def test_own_extraction_is_wired_with_its_extractor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """own 模式 ⇒ 装配层同时给上 ``extraction_mode="own"`` 与抽取器。"""
+    service = _build_service_with_extraction(monkeypatch, mode="own")
+
+    assert service.kwargs["extraction_mode"] == "own"
+    assert service.kwargs["own_extractor"] is not None
+
+
+def test_the_rollback_path_wires_the_engine_extraction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """一键回退：``mem0`` 模式下不装抽取器，引擎自己抽。"""
+    service = _build_service_with_extraction(monkeypatch, mode="mem0")
+
+    assert service.kwargs["extraction_mode"] == "mem0"
+    assert service.kwargs["own_extractor"] is None
+
+
+def test_the_own_extractor_is_not_built_in_mem0_mode() -> None:
+    """mem0 模式下工厂直接返回 None —— 不构造 LLM 客户端（没有用的外部依赖）。"""
+    assert dependencies.get_own_extractor(_settings(memory_extraction_mode="mem0")) is None
+
+
+def test_the_own_extractor_is_built_in_own_mode() -> None:
+    """own 模式下工厂给出可调用的抽取入口。"""
+    extractor = dependencies.get_own_extractor(_settings(memory_extraction_mode="own"))
+
+    assert extractor is not None
+    assert callable(extractor)
+
+
+def test_the_own_extractor_parses_a_real_shaped_llm_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产工厂造出的抽取器能把 LLM 输出解析成事实（端到端，不打网络）。
+
+    前面几条只钉「装没装上」，这条钉「**装上的是不是能用的**」——
+    抽取器存在但解析不出东西，等于 own 模式下**每轮都抽不出事实**
+    （静默的零抽取比报错更糟）。
+
+    LLM 客户端用替身（不联网）：桩输出用回归集里同一套 JSON 形状。
+    """
+    captured: dict[str, str] = {}
+
+    class _StubClient:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def complete(self, system: str, user: str) -> str:
+            captured["system"] = system
+            captured["user"] = user
+            return '{"memory": [{"id": "1", "text": "用户的工艺节点是 28nm"}]}'
+
+    monkeypatch.setattr(dependencies, "OpenAICompatibleLLMClient", _StubClient)
+    extractor = dependencies.get_own_extractor(_settings(memory_extraction_mode="own"))
+    assert extractor is not None
+
+    result = extractor(
+        [{"role": "user", "content": "我负责 28nm 工艺"}],
+        "抽取事实",
+    )
+
+    assert result.candidates == ("用户的工艺节点是 28nm",)
+    assert result.payload_parsed is True
+    # LLM 调用确实带上��抽取指令与本轮内容。
+    assert "抽取事实" in captured["user"]
+    assert "我负责 28nm 工艺" in captured["user"]

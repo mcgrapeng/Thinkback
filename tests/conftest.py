@@ -95,6 +95,13 @@ def isolate_runtime_settings(monkeypatch) -> None:  # type: ignore[no-untyped-de
     # （被 ``test_offline_determinism_guard.py`` 抓到）。
     # 需要 L2 LLM 路径的用例自己开（用 fake composer），不让默认开着。
     monkeypatch.setattr(config_module.settings, "memory_l2_llm_enabled", False)
+    # 自建抽取（ADR-0038 第 3 步）**默认关**：代码默认是 own，开了之后
+    # ``get_own_extractor`` 会构造真实的 ``OpenAICompatibleLLMClient``，
+    # L3 写入路径会真的向公网 LLM 端点发请求（被
+    # ``test_offline_determinism_guard.py`` 抓到）。
+    # 与 L2 LLM 完全同构：单测不依赖真实 LLM，需要 own 路径的用例自己开
+    # （用 fake extractor 或 monkeypatch 配置）。
+    monkeypatch.setattr(config_module.settings, "memory_extraction_mode", "mem0")
     # disable embedded gRPC server in all HTTP tests to avoid port binding
     monkeypatch.setattr(config_module.settings, "grpc_enabled", False)
     monkeypatch.setattr(app_module, "settings", config_module.settings)

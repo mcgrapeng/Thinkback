@@ -1,10 +1,10 @@
 # 抽取权收回为默认路径：own 抽取默认、mem0 降为嵌入与检索
 
-**Status:** partially implemented
-**验收测试:** `tests/unit/test_rerank_wiring.py`; `tests/unit/test_recall_policy.py`; `tests/unit/test_extraction_regression.py`; `tests/script/eval/check_extraction_floor.py`
+**Status:** implemented
+**验收测试:** `tests/unit/test_rerank_wiring.py`; `tests/unit/test_recall_policy.py`; `tests/unit/test_extraction_regression.py`; `tests/unit/test_own_extraction_wiring.py`; `tests/unit/test_api_dependency_wiring.py`; `tests/script/eval/check_extraction_floor.py`; `tests/script/eval_extraction_mode_ab.py`
 
-本条是执行规格 §2.3 的落定。**第 1、2 步已实现（B5），第 3 步（切 own 为默认）
-未实现（B6）** —— 所以状态是 `partially implemented`。
+本条是执行规格 §2.3 的落定。**三步全部实现**（第 1、2 步在 B5，第 3 步在 B6）
+—— 所以状态是 `implemented`。
 
 **进度**
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 1 · 补 rerank | ✅ 已落地 | 引擎重排分进 L3 排序键（`domain/recall_policy.py` + `memory/schemas.py` 的 `rerank_score`）；开关 `MEMORY_RERANK_ENABLED`（**默认关**） |
 | 2 · 确定性回归集与硬地板 | ✅ 已落地 | `tests/eval/extraction_cases.json`（10 个用例）+ `tests/eval/extraction_floor.json`（地板）+ `tests/script/eval/check_extraction_floor.py`（接进 `make eval`） |
-| 3 · own 抽取切默认 | ⏳ 未实现 | B6 |
+| 3 · own 抽取切默认 | ✅ 已落地 | 配置项 `MEMORY_EXTRACTION_MODE`（默认 `own`）；装配层注入抽取器；一键回退 `MEMORY_EXTRACTION_MODE=mem0` |
 
 **顺序的修正**：规格原写「1 → 2 → 3」，实际依赖是 **2 → 1 → 3** ——
 第 1 步的门槛（「rerank 后排序质量不得低于当前排序」）**需要第 2 步的测量**才能判。
@@ -24,6 +24,39 @@
 `MemoryItem.rerank_score`（引擎自己的重排分）作为 L3 排序的**第一键**，
 没有它时保持原口径（引擎综合分），缺失重排分排在**最后**（「没有这个判断」
 不等于「判断为零」）。
+
+## 第 3 步的落地（B6）
+
+**切默认的位置在装配层，不在库层**：
+
+| 层 | 值 | 为什么 |
+| --- | --- | --- |
+| `Settings.memory_extraction_mode` | **`own`**（默认） | 生产装配按配置走 —— 切默认落在这一层，回退 = 改一个环境变量 |
+| `MemoryService(extraction_mode=...)` 参数默认 | `mem0` | 库级默认不动，避免所有调用方（含测试替身）行为突变 |
+
+回退旋钮是 `MEMORY_EXTRACTION_MODE=mem0`（**不是** `MEMORY_ENGINE=mem0`）：
+前者换的是「谁抽」，后者换的是「哪个引擎做存储」。own 模式下引擎仍然是
+mem0（退化为纯向量存储，`caller_extracted=True`）。这条区分写在
+`.env.example` 的注释里 —— 两个旋钮名字相近，混用会回退错东西。
+
+**真实栈 A/B（16 条半导体语料，2027-01-01）**：
+
+| 模式 | 覆盖率 | 空抽率 | 中文合规 | 耗时 |
+| --- | --- | --- | --- | --- |
+| mem0 | 1.00（20/20） | 0.00 | 1.00 | 38.4s |
+| own | 1.00（20/20） | 0.00 | 1.00 | 29.7s |
+
+own 不低于 mem0（覆盖率打平、空抽率相同、中文合规相同），且**更快**
+（少一次 mem0 内部 LLM 往返的叠加）。判据是「可归因」而不是「更强」——
+这里两者都没变强，但 own 让归属校验直接作用于**抽出来的原文**。
+
+**行为不变性**：切默认只换「谁抽」，不改「抽出来的东西怎么落」。
+`tests/unit/test_own_extraction_wiring.py` 钉住两种模式下本地索引的
+状态机 / 来源类型 / 敏感等级 / 来源引用**逐项相同**。
+
+**单测不出网**：own 模式必须调 LLM，所以 `tests/conftest.py` 里
+`memory_extraction_mode` 默认置 `mem0` —— 与 L2 LLM 完全同构的处理
+（默认关，需要的用例自己开）。
 
 ## 背景
 

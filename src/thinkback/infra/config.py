@@ -166,10 +166,14 @@ class Settings(BaseSettings):
     # 挂在一个目录、镜像内置的在另一个目录，企业新增记忆类型不必重建镜像。
     # 所有目录都没有对应文件时回落到内置默认注册表。
     memory_type_profile_dir: str = "profiles"
-    # mem0.add() 是否走 LLM 事实抽取（要 chat/completions endpoint）。
+    # mem0 模式下 mem0.add() 是否走 LLM 事实抽取（要 chat/completions endpoint）。
     # 设为 False 时退化为纯向量存储：raw message 落地为一条记忆，
     # thinkback 的 P0 槽位逻辑负责结构化抽取。
     # 适用场景：embedding-only endpoint、LLM 暂不可用、生产灰度观察。
+    #
+    # **只影响 ``extraction_mode="mem0"`` 分支**。own 模式下引擎一律
+    # ``caller_extracted=True``（引擎不抽），这个旋钮不参与 ——
+    # 谁来抽取由 ``memory_extraction_mode`` 单独决定（ADR-0038）。
     memory_infer_facts: bool = True
     # 候选池内重排（B5 第 1 步）。**默认关**。
     #
@@ -181,6 +185,30 @@ class Settings(BaseSettings):
     # 重排分量（它的 rerank 替换排序但不给分），此时保持引擎原序 ——
     # 服务层不自己编相关性判断。
     memory_rerank_enabled: bool = False
+
+    # 谁来做 L3 事实抽取（ADR-0038 第 3 步）。
+    #
+    # - ``own``（默认）：Thinkback 自己调 LLM 抽取，引擎退化为纯向量存储
+    #   （``caller_extracted=True`` ⇒ 引擎不再抽一遍）。拿回抽取权才能
+    #   对**抽出来的原文**做归属校验与精确的 degraded 归因 —— 判据是
+    #   「可归因」，不是「分数更高」（ADR-0038 §1）。
+    # - ``mem0``：引擎自己抽（``infer=True``），现网旧行为。**一键回退**
+    #   路径：切默认是一次行为变更，必须留退路。
+    #
+    # 为什么默认是 own 而不是 mem0：B5 的确定性抽取回归集 + 硬地板已绿
+    # （``tests/eval/extraction_floor.json``），own 的抽取链路在可控口径下
+    # 已被钉住；切默认前后的行为差异由 ADR-0038 的三步顺序保证可归因。
+    #
+    # 回退方式：``MEMORY_EXTRACTION_MODE=mem0``，不需要改代码、不需要
+    # 重启以外的运维动作。
+    memory_extraction_mode: Literal["own", "mem0"] = "own"
+    # 自建抽取自己的 LLM 超时与 token 上限（**与 L2 摘要分开**）。
+    #
+    # 为什么分开：L2 摘要失败可以降级成拼接（丢精度、不丢功能），而自建
+    # 抽取失败会让**这一轮没有事实落库**（丢事实）。两者的失败代价不同，
+    # 超时也不该共用一个旋钮。
+    memory_extraction_llm_timeout_seconds: float = 120.0
+    memory_extraction_llm_max_tokens: int = 2000
 
     # ── 召回准入（ADR-0022）────────────────────────────────────────────
     #

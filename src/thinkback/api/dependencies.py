@@ -37,8 +37,9 @@ from thinkback.memory.backends import MemoryBackend
 from thinkback.memory.backends.registry import resolve_engine_factory
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.l2_refresh import build_default_composer_with
+from thinkback.memory.own_extraction import OwnExtractionResult, extract_with_own_llm
 from thinkback.memory.repositories import SqlAlchemyMemoryRepository
-from thinkback.memory.service import MemoryService
+from thinkback.memory.service import MemoryService, OwnExtractor
 
 _memory_service: MemoryService | None = None
 _memory_service_lock = threading.Lock()
@@ -102,6 +103,39 @@ def get_l2_summary_composer(config: Settings | None = None) -> SummaryComposer |
         max_tokens=current_settings.memory_l2_llm_max_tokens,
     )
     return build_default_composer_with(client.complete)
+
+
+def get_own_extractor(config: Settings | None = None) -> OwnExtractor | None:
+    """按配置构造自建抽取入口（ADR-0038 第 3 步）。
+
+    ``memory_extraction_mode="mem0"`` 时返回 None —— 引擎自己抽，不需要
+    自建抽取器。**不返回 None 冒充成功**：调用方在 ``mem0`` 模式下根本不会
+    调它。
+
+    ``min_candidates=0`` 的理由：寒暄本来就抽不出事实，把「没抽到」判成失败
+    会让整轮写入失败、**丢事实**。「该抽却没抽」是质量信号，不是失败 ——
+    它由 ``payload_parsed`` 与 ``dropped`` 落进结构化日志，可观测但不阻断。
+    """
+    current_settings = config or settings
+    if current_settings.memory_extraction_mode == "mem0":
+        return None
+    client = OpenAICompatibleLLMClient(
+        base_url=current_settings.memory_llm_base_url,
+        api_key=current_settings.llm_api_key or "not-required",
+        model=current_settings.memory_llm_model,
+        timeout_seconds=current_settings.memory_extraction_llm_timeout_seconds,
+        max_tokens=current_settings.memory_extraction_llm_max_tokens,
+    )
+
+    def _extract(messages: list[dict[str, str]], instructions: str) -> OwnExtractionResult:
+        return extract_with_own_llm(
+            messages,
+            instructions=instructions,
+            complete=client.complete,
+            min_candidates=0,
+        )
+
+    return _extract
 
 
 def get_memory_backend(config: Settings | None = None) -> MemoryBackend:
@@ -274,6 +308,13 @@ def get_memory_service() -> MemoryService:
                     engine=get_memory_engine(backend, settings),
                     mem0_infer_facts=settings.memory_infer_facts,
                     rerank_enabled=settings.memory_rerank_enabled,
+                    # 谁来做 L3 事实抽取（ADR-0038 第 3 步）。
+                    #
+                    # own 模式下 own_extractor 必填 —— 服务层构造期就会拦住
+                    # 「声明了 own 却没给抽取器」，不允许静默回退到 mem0
+                    # （那会把「自建抽取没接上」伪装成「mem0 抽取正常」）。
+                    extraction_mode=settings.memory_extraction_mode,
+                    own_extractor=get_own_extractor(settings),
                     registry_provider=build_registry_provider(settings),
                     l3_write_mode=settings.memory_l3_write_mode,
                     l3_executor_workers=settings.memory_l3_executor_workers,

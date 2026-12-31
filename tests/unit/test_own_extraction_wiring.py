@@ -76,15 +76,41 @@ def _extractor_raising(reason: str):
 # ---------------------------------------------------------------------------
 
 
-def test_default_extraction_mode_is_mem0() -> None:
-    """默认 mem0 —— 抽取质量需真实栈 A/B 评测背书才切。"""
+def test_the_service_level_default_stays_mem0() -> None:
+    """服务层的**参数默认**仍是 mem0（ADR-0038 第 3 步）。
+
+    分层口径：
+    - **服务层默认**（``MemoryService(extraction_mode=...)``）保持 mem0 ——
+      库级默认不动，避免所有调用方（含测试替身）行为突变。
+    - **配置层默认**（``Settings.memory_extraction_mode``）是 ``own`` ——
+      生产装配按配置走，切默认发生在**装配层**，不是库层。
+
+    切默认的位置决定了回退成本：配置层回退 = 改一个环境变量；
+    库层回退 = 改代码 + 发版。
+    """
     service = MemoryService(repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend())
 
     assert service.extraction_mode == "mem0"
 
 
+def test_the_production_default_is_own_extraction() -> None:
+    """**配置层**默认是 own —— 这才是「切默认」的实际落点（ADR-0038 第 3 步）。"""
+    from thinkback.infra.config import Settings
+
+    assert Settings().memory_extraction_mode == "own"
+
+
+def test_the_extraction_mode_can_be_rolled_back_by_config() -> None:
+    """一键回退：``MEMORY_EXTRACTION_MODE=mem0`` 即回到旧行为，不需要改代码。"""
+    from thinkback.infra.config import Settings
+
+    rolled_back = Settings(memory_extraction_mode="mem0")
+
+    assert rolled_back.memory_extraction_mode == "mem0"
+
+
 def test_default_mode_delegates_extraction_to_the_engine() -> None:
-    """默认模式下引擎自己做抽取（infer=True）。"""
+    """服务层默认（mem0）下引擎自己做抽取（infer=True）。"""
     backend = _RecordingBackend()
     service = MemoryService(repository=InMemoryMemoryRepository(), backend=backend)
 
@@ -249,3 +275,71 @@ def test_own_mode_is_rejected_when_engine_lacks_caller_extraction() -> None:
         service.append(_request())
 
     assert backend.added_contents == [], "引擎不支持调用方抽取却照样写了"
+
+
+# ---------------------------------------------------------------------------
+# 切默认的行为不变性（ADR-0038 第 3 步）
+# ---------------------------------------------------------------------------
+
+
+def _entries_for(mode: str) -> list[tuple[str, ...]]:
+    """跑一轮写入，返回本地索引里每条记忆的关键元数据（**不含正文**）。
+
+    不含正文是故意的：切默认换的正是「抽出来的正文」（mem0 模式下测试替身
+    不做 LLM 抽取，原样存原始消息；own 模式下是抽取后的事实）。正文不同
+    正是切换的**目的**，比它就没意义了。
+    """
+    backend = _RecordingBackend()
+    repository = InMemoryMemoryRepository()
+    kwargs: dict[str, Any] = {}
+    if mode == "own":
+        kwargs = {
+            "extraction_mode": "own",
+            "own_extractor": _extractor_returning("用户的工艺节点是 28nm。"),
+        }
+    service = MemoryService(
+        repository=repository,
+        backend=backend,
+        verify_l3_write_retry_delays=(0.0, 0.0, 0.0),
+        **kwargs,
+    )
+    service.append(_request())
+    return [
+        (
+            entry.memory_status.value,
+            entry.source_type,
+            entry.data_classification,
+            tuple(sorted((ref.get("round_id") or "") for ref in entry.source_refs)),
+        )
+        for entry in repository.list_memories("user-1", "thinkback")
+    ]
+
+
+def test_switching_the_extraction_mode_keeps_the_index_metadata_identical() -> None:
+    """**切默认不能改行为** —— 改的只有「谁抽」，不改「抽出来的东西怎么落」。
+
+    这条钉的是 ADR-0038 第 3 步的「四态语义、准入、擦除证明、溯源链路不受
+    影响」在**可观察的那一层**（本地索引的元数据）：状态机、来源类型、
+    敏感等级、来源引用。
+
+    为什么按「落库后的元数据」比而不是「调用参数」比：调用参数一样但
+    落库结果不同（状态被改、来源引用丢了）才是真的行为回归 ——
+    而那正是切默认最容易出事的地方。
+
+    **不比正文**：切换换的正是抽出来的正文（mem0 模式下测试替身不做
+    LLM 抽取，原样存原始消息；own 模式下是抽取后的事实）。正文不同是
+    切换的**目的**，不是回归。
+    """
+    own_entries = _entries_for("own")
+    mem0_entries = _entries_for("mem0")
+
+    assert own_entries, "own 模式没有落库"
+    assert mem0_entries, "mem0 模式没有落库"
+    assert own_entries == mem0_entries
+
+
+def test_own_mode_still_records_the_source_round_for_tracing() -> None:
+    """溯源链路不受影响：own 抽出来的事实仍带着 round_id（来源反链要它）。"""
+    own_entries = _entries_for("own")
+
+    assert own_entries[0][3] == ("round-own",)
