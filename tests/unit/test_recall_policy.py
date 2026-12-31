@@ -447,3 +447,80 @@ def test_l3_a_zero_rerank_score_still_outranks_having_no_rerank_score() -> None:
     )
     result = dedupe_and_clip([no_rerank_high_score, has_rerank_zero], token_budget=1200, now=now)
     assert [item.memory_id for item in result] == ["m-zero", "m-absent"]
+
+
+def test_l3_ordering_puts_trusted_facts_before_untrusted_ones() -> None:
+    """**信任等级参与 L3 排序**（B7(b)）：可信来源排在不可信来源之前。
+
+    为什么这条排序键存在：导入来源的记忆**没经过本系统的准入校验**
+    （没有受众标签、没有归属校验）。把它排在可信来源之前，等于让未经
+    治理的数据优先进入上下文 —— 那正是「记忆被投毒」的路径。
+
+    注意：分数**不被改写**（引擎分只在同一次查询内可比，ADR-0003）——
+    信任是**排序层面的分组**，不是降权。
+    """
+    now = _now()
+    untrusted = MemoryItem(
+        layer="L3",
+        content="fact from import",
+        memory_id="m-untrusted",
+        score=0.95,
+        metadata={"trust_level": "untrusted"},
+    )
+    trusted = MemoryItem(
+        layer="L3",
+        content="fact from chat",
+        memory_id="m-trusted",
+        score=0.60,
+        metadata={"trust_level": "trusted"},
+    )
+    result = dedupe_and_clip([untrusted, trusted], token_budget=1200, now=now)
+    assert [item.memory_id for item in result] == ["m-trusted", "m-untrusted"]
+
+
+def test_l3_ordering_keeps_the_relevance_order_inside_a_trust_group() -> None:
+    """同一信任组内，**相关性顺序不变**。
+
+    信任是分组，不是降权 —— 组内仍按重排分/综合分排。
+    """
+    now = _now()
+    high = MemoryItem(
+        layer="L3",
+        content="fact A",
+        memory_id="m-high",
+        score=0.90,
+        metadata={"trust_level": "trusted"},
+    )
+    low = MemoryItem(
+        layer="L3",
+        content="fact B",
+        memory_id="m-low",
+        score=0.30,
+        metadata={"trust_level": "trusted"},
+    )
+    result = dedupe_and_clip([low, high], token_budget=1200, now=now)
+    assert [item.memory_id for item in result] == ["m-high", "m-low"]
+
+
+def test_l3_ordering_treats_a_missing_trust_level_as_trusted() -> None:
+    """**缺等级 = 可信**（存量数据不该在切默认后整体靠后）。
+
+    没有 trust_level 的记忆来自旧的写入路径 —— 把它们一律降级是**行为
+    突变**，不是治理。
+    """
+    now = _now()
+    without_level = MemoryItem(
+        layer="L3",
+        content="fact without level",
+        memory_id="m-none",
+        score=0.40,
+    )
+    untrusted = MemoryItem(
+        layer="L3",
+        content="fact from import",
+        memory_id="m-untrusted",
+        score=0.99,
+        metadata={"trust_level": "untrusted"},
+    )
+    result = dedupe_and_clip([untrusted, without_level], token_budget=1200, now=now)
+    assert [item.memory_id for item in result] == ["m-none", "m-untrusted"]

@@ -102,6 +102,7 @@ from thinkback.domain.slots import (
     source_cursor_from_refs,
 )
 from thinkback.domain.summarization import SummaryComposer
+from thinkback.domain.trust import TRUST_SYSTEM, TRUST_TRUSTED, TRUST_UNTRUSTED
 from thinkback.infra.structured_logging import LOGGER_MEMORY
 from thinkback.memory.backends.legacy_bridge import LegacyBackendEngine
 from thinkback.memory.decay import MemoryDecaySweeper
@@ -2477,6 +2478,14 @@ L2 更新 (缓存失效)
             # 过期事实不进上下文：后端会隐藏它，本地索引也必须挡住它。
             if memory_is_expired(indexed_memory):
                 continue
+            # **隔离态不进召回**（B7(b)）：隔离是「暂不使用」，不是「低优先级」。
+            # 混进召回结果会让用户以为系统给了它答案 —— 而隔离的原因正是
+            # 「这条不可信到不能参与回答」。
+            #
+            # 注意与「不可信」的区别：不可信（untrusted）**仍可召回**，只是
+            # 排在可信来源之后（排序键）；隔离（quarantined）是**不召回**。
+            if memory_is_quarantined(indexed_memory):
+                continue
             # P2#6 双时态兜底：失效时刻已定的记忆不再进入召回
             # （状态过滤之外的第二道闸，覆盖多副本竞争/遗留行）。
             if getattr(indexed_memory, "invalid_at", None) is not None:
@@ -2490,6 +2499,12 @@ L2 更新 (缓存失效)
             ):
                 continue
             l3_metadata = self._recall_l3_metadata(item.metadata)
+            # **信任等级从本地索引取**（B7(b)）：引擎侧的 metadata 里没有它 ——
+            # 信任等级是 Thinkback 写入时落的（服务端按来源类型推导），引擎
+            # 不参与。调用方需要它来区分「这条来自不可信来源」。
+            indexed_trust = str(indexed_memory.metadata.get("trust_level") or "").strip()
+            if indexed_trust:
+                l3_metadata["trust_level"] = indexed_trust
             if redact:
                 # 标记透传给调用方：它据此写高层摘要而不是明细。
                 l3_metadata["acl_redacted"] = "true"
@@ -7761,13 +7776,16 @@ L2 更新 (缓存失效)
         }
         # 信任等级由服务端按来源类型推导，不接受调用方自定义 metadata 覆盖。
         # 导入数据默认不可信；系统迁移为系统级；对话/重建/人工修正为受信。
+        #
+        # 等级词表在 ``domain.trust``（B7(b)）—— 排序键、召回标注、治理台
+        # 读的是同一份定义，避免两处各写一套字符串。
         source_type = str(metadata["source_type"])
         if source_type == SourceType.IMPORT.value:
-            metadata["trust_level"] = "untrusted"
+            metadata["trust_level"] = TRUST_UNTRUSTED
         elif source_type == SourceType.SYSTEM_MIGRATION.value:
-            metadata["trust_level"] = "system"
+            metadata["trust_level"] = TRUST_SYSTEM
         else:
-            metadata["trust_level"] = "trusted"
+            metadata["trust_level"] = TRUST_TRUSTED
         backend_categories = self._list_metadata_value(request_metadata.get("backend_categories"))
         if backend_categories:
             metadata["backend_categories"] = backend_categories

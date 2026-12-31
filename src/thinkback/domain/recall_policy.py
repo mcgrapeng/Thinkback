@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 from thinkback.domain.content_quality import intrinsic_quality
 from thinkback.domain.dedup import content_dedup_key, slot_dedup_key
+from thinkback.domain.trust import TRUST_QUARANTINED, TRUST_UNTRUSTED
 
 if TYPE_CHECKING:
     from thinkback.memory.schemas import MemoryItem
@@ -207,6 +208,25 @@ def dedupe_and_clip(
     return _clip_by_layer(ordered, token_budget, type_caps=type_caps)
 
 
+def _trust_rank(item: MemoryItem) -> int:
+    """这条召回项的信任分组（**越小越优先**，B7(b)）。
+
+    信任等级从 ``metadata`` 读 —— 写入路径把 ``trust_level`` 落在记忆的
+    metadata 里（B7(b)），召回时透传给排序键。
+
+    **缺失信任等级 = 可信**（rank 0）：没标等级的记忆来自**旧的**写入路径
+    或**没有 trust_level 字段的来源**，把它们一律降级会让存量数据在切
+    默认后整体靠后 —— 那是**行为突变**，不是治理。缺失就该按原口径走。
+    """
+    metadata = item.metadata if isinstance(item.metadata, dict) else {}
+    level = str(metadata.get("trust_level") or "").strip().lower()
+    if level == TRUST_UNTRUSTED:
+        return 1
+    if level == TRUST_QUARANTINED:
+        return 2
+    return 0
+
+
 def _order_items(items: list[MemoryItem], now: datetime | None = None) -> list[MemoryItem]:
     """层内排序：L3 用引擎相关度（score）主导，摘要与对话保持传入顺序。
 
@@ -220,12 +240,31 @@ def _order_items(items: list[MemoryItem], now: datetime | None = None) -> list[M
     # + entity」的融合分，而重排分是「这个候选与**本次查询**更相关」的判断 ——
     # 后者更具体。
     #
-    # 第一键是「有没有重排分」的标志位（0 = 有，1 = 没有）—— 「没有这个判断」
-    # 不等于「判断为零」，所以缺失的排在最后；有了这个标志位，第二键的
+    # L3 排序键：**信任等级分组 → 引擎重排分 → 引擎综合分 → 质量 → 强度**。
+    #
+    # 信任等级是**第一键**（B7(b)）：可信来源的事实排在不可信来源之前。
+    #
+    # 为什么是「分组」而不是「乘性降权」：降权会**改变分数的语义** ——
+    # 引擎分只在同一次查询内可比（ADR-0003），把「0.8 × 相关度」当相关性
+    # 报给调用方是在编分数。分组是**排序层面的过滤**：分数原样透传，
+    # 不可信来源整体靠后。
+    #
+    # 为什么信任排在相关性**前面**：不可信来源（外部导入）**没经过本系统
+    # 的准入校验**（没有受众标签、没有归属校验）。把它排在可信来源之前，
+    # 等于让未经治理的数据优先进入上下文 —— 那正是「记忆被投毒」的路径。
+    #
+    # 为什么不把相关性放在前面（保相关性的诱惑）：那样不可信来源的高相关
+    # 结果会挤掉可信来源的相关结果 —— 用可用性换治理。治理的**主防线**
+    # 不是排序，是「不可信来源不进二次抽取、不进槽位回填」（B7(b) 的其余
+    # 两条）；排序只是最后一道可见的过滤。
+    #
+    # 第二键是「有没有重排分」的标志位（0 = 有，1 = 没有）—— 「没有这个判断」
+    # 不等于「判断为零」，所以缺失的排在最后；有了这个标志位，第三键的
     # ``rerank_score`` 不需要 ``-inf`` 哨兵，直接取数值即可。
     l3 = sorted(
         (item for item in items if item.layer == "L3"),
         key=lambda item: (
+            _trust_rank(item),
             0 if item.rerank_score is not None else 1,
             -(item.rerank_score or 0.0),
             -(item.score or 0.0),
