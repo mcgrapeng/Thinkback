@@ -387,10 +387,12 @@
     "thinkback.domain.audit_chain.x_verify_chain__mutmut_55": "覆盖缺口（文案）：prev_mismatch 的 detail 里 previous_hash 预览截取 16→17 位。",
     "thinkback.domain.audit_chain.x_verify_chain__mutmut_77": "覆盖缺口（文案）：chain_head_mismatch 的 detail 里链头预览截取 16→17 位。",
     "thinkback.domain.audit_chain.x_verify_chain__mutmut_78": "覆盖缺口（文案）：chain_head_mismatch 的 detail 里锚定链头预览截取 16→17 位。",
-    "thinkback.domain.audit_chain.x_verify_chain__mutmut_108": "覆盖缺口（文案）：anchor_mismatch 的 detail 文案加前后缀，kind/audit_id/判定均不变。"
+    "thinkback.domain.audit_chain.x_verify_chain__mutmut_108": "覆盖缺口（文案）：anchor_mismatch 的 detail 文案加前后缀，kind/audit_id/判定均不变。",
+    "thinkback.domain.recall_policy.x__order_items__mutmut_14": "等价变异：排序键第一元是「有无重排分」的标志位（有=0，无=非0）。把缺失支的 1 改成 2 不改变任何相对顺序：有重排分的一组（0）仍排在所有缺失项之前，缺失组内部仍由后面的键 （-rerank_score → score → quality → strength）排序。",
+    "thinkback.domain.recall_policy.x__order_items__mutmut_17": "等价变异：第二元 -(item.rerank_score or 0.0) 里的 0.0 改成 1.0。只有在第一键相同（同组）时第二键才被比较：有重排分的一组 rerank_score 不为 None，or 分支不触发；无重排分的一组全部触发该分支、统一取同一个值（0 或 1 都一样，互为抵消），组内相对顺序不变。"
   },
   "accepted_no_tests": {},
   "accepted_timeouts": {},
   "accepted_other": {},
-  "count": 372
+  "count": 388
 }

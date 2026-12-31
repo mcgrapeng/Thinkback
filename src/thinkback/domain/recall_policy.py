@@ -216,22 +216,27 @@ def _order_items(items: list[MemoryItem], now: datetime | None = None) -> list[M
     """
     # L3 排序键：**引擎重排分优先**（ADR-0038），没有则退回引擎综合分。
     #
-    # 为什么重排分必须是第一键而不是附加项：引擎给的 ``score`` 是「语义 + BM25
+    # 为什么重排分必须主导而不是附加项：引擎给的 ``score`` 是「语义 + BM25
     # + entity」的融合分，而重排分是「这个候选与**本次查询**更相关」的判断 ——
-    # 后者更具体。有它时用它主导，没有它时保持原口径（引擎综合分）。
-    # 缺失的重排分排在**最后**（``-inf``）：「没有这个判断」不等于「判断为零」。
+    # 后者更具体。
+    #
+    # 第一键是「有没有重排分」的标志位（0 = 有，1 = 没有）—— 「没有这个判断」
+    # 不等于「判断为零」，所以缺失的排在最后；有了这个标志位，第二键的
+    # ``rerank_score`` 不需要 ``-inf`` 哨兵，直接取数值即可。
     l3 = sorted(
         (item for item in items if item.layer == "L3"),
         key=lambda item: (
-            -(item.rerank_score if item.rerank_score is not None else float("-inf")),
+            0 if item.rerank_score is not None else 1,
+            -(item.rerank_score or 0.0),
             -(item.score or 0.0),
             -_quality(item),
             -_strength(item, now),
         ),
     )
+    # 只分桶 L2 / L1：L3 已经单独排好，非这三层的层不会进入输出（既有契约）。
     by_layer: dict[str, list[MemoryItem]] = {}
     for item in items:
-        if item.layer != "L3":
+        if item.layer in ("L2", "L1"):
             by_layer.setdefault(item.layer, []).append(item)
     ordered = list(l3)
     for layer in ("L2", "L1"):

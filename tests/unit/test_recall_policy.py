@@ -419,3 +419,33 @@ def test_l3_items_without_a_rerank_score_rank_after_those_with_one() -> None:
     )
     result = dedupe_and_clip([without, with_low], token_budget=1200, now=now)
     assert [item.memory_id for item in result] == ["m-low", "m-none"]
+
+
+def test_l3_a_zero_rerank_score_still_outranks_having_no_rerank_score() -> None:
+    """**重排给 0 分 ≠ 没做重排**（ADR-0038）。
+
+    这条区分两个相近但不同的语义：
+    - 引擎**给了一条记忆重排分**（哪怕很低）：它参与过重排器判断；
+    - 这条记忆**没有重排分**：它没进重排候选。
+
+    前者必须排在后者前面 —— 否则「重排分都偏低」时会误判成「没做重排」，
+    退回按综合分排，把重排器的整体判断丢掉。
+    """
+    now = _now()
+    has_rerank_zero = MemoryItem(
+        layer="L3",
+        content="fact with zero rerank score",
+        memory_id="m-zero",
+        score=0.10,
+        rerank_score=0.0,
+    )
+    no_rerank_high_score = MemoryItem(
+        layer="L3",
+        content="fact without rerank score",
+        memory_id="m-absent",
+        score=0.99,
+    )
+    result = dedupe_and_clip(
+        [no_rerank_high_score, has_rerank_zero], token_budget=1200, now=now
+    )
+    assert [item.memory_id for item in result] == ["m-zero", "m-absent"]
