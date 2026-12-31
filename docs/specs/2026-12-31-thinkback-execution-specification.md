@@ -179,7 +179,7 @@
 | B2 | 准入默认开 + 显式切换流程（§3） | 新部署默认开且缺可信头启动失败；存量显式切换；DB 侧计数不一致则拒绝执行 |
 | B3 | hindsight tags 准入对齐 + 打开 `RETRIEVE_FILTERS_BEFORE_TOPK`（A2） | ✅ 已落地（ADR-0040，`c94adb0`）：`acl_audience` → item-level `tags`，`recall` 用 `tag_groups`（`any_strict` + `resolve=exact`），多组包单个 `or` 节点（上游顶层是 AND）；上游源码实证过生成的 SQL。两个引擎治理强度首次可比 |
 | B4 | `VectorStoreAdmin` 端口 + 核验器解耦（A3/A4/A5） | ✅ 已落地（ADR-0041，`3b3be5b`）：端口 + Milvus 实现（能力声明含中文全文检索）、核验器按后端分派不再写死 pymilvus、mem0 scope 收成一份定义；**默认后端未换**（沿用既有评估的「现在不是切换时机」） |
-| B5 | rerank 接入 + 确定性回归集 + 硬地板（§5） | 地板进 `make check`，低于地板测试变红 |
+| B5 | rerank 接入 + 确定性回归集 + 硬地板（§5） | ✅ 已落地（后端分支 `9089e75` 起：`be0c6ee` 排序键 + 变异修复、`acaf60d` 评测脚本路径）：地板进 `make eval`，低于地板即红；**验收**：pytest 4294 passed、变异审计「无新增未被杀死的变异体，基线一致」、通用评测 20/20、半导体 42/42、抽取地板 PASS；**顺序修正为 2→1→3**（第 1 步的门槛要靠第 2 步测量才能判） |
 | B6 | own 抽取切默认（保留 mem0 可退回）（§2.3） | 回归集上 own 不低于 mem0；`MEMORY_ENGINE=mem0` 可回退 |
 | B7 | 实体-事实边 + 信任传播 + L3 后台巩固（§4，按 a→b→c） | 中文垂类属性冲突键能解决；`quarantined` 可写；巩固层落地 |
 | B8 | Graphiti 可行性验证 + 重开 ADR-0015（A6） | 验证结论成文；若图结构无法在现有端口下无损表达，降级为「只借鉴图算法，不接为适配器」 |
