@@ -63,9 +63,11 @@ export function NavLink({
         // 共享 layoutId：切页时指示条从旧导航项滑到新导航项，而不是瞬间消失再出现。
         //
         // 过渡走 CSS 令牌（--duration-base / --ease-out），**不用弹簧**：
-        // DESIGN.md §1/§6 明令「不用弹簧物理」，而旧的 spring（stiffness 520 /
-        // damping 38 / mass 0.7）是实现侧偷偷加的。改成令牌过渡后：时长与缓动
-        // 全站统一，reduced-motion 的全局兜底也能压到终态。
+        // DESIGN.md §6（2026-12-31 修订）把弹簧解禁到「指针跟随 / 拖拽 /
+        // 展开回弹 / 图谱节点交互」四类**直接操作**反馈，**状态类动效一律不用** ——
+        // 导航指示条表达的是「当前在哪」（系统状态），用弹簧会把它渲染成「还在动」。
+        // 而旧的 spring（stiffness 520 / damping 38 / mass 0.7）是实现侧偷偷加的。
+        // 改成令牌过渡后：时长与缓动全站统一，reduced-motion 的全局兜底也能压到终态。
         <motion.span
           layoutId={`${scope}-nav-indicator`}
           aria-hidden="true"
