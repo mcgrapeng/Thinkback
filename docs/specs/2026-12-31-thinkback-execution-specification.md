@@ -177,7 +177,7 @@
 | --- | --- | --- |
 | B1 | 审计账本加哈希链（§5） | 链可验；`verify` 模式 + CLI 子命令可用 |
 | B2 | 准入默认开 + 显式切换流程（§3） | 新部署默认开且缺可信头启动失败；存量显式切换；DB 侧计数不一致则拒绝执行 |
-| B3 | hindsight tags 准入对齐 + 打开 `RETRIEVE_FILTERS_BEFORE_TOPK`（A2） | 两个引擎治理强度首次可比；`degradation_reasons` 的降级路径有实际使用者 |
+| B3 | hindsight tags 准入对齐 + 打开 `RETRIEVE_FILTERS_BEFORE_TOPK`（A2） | ✅ 已落地（ADR-0040，`c94adb0`）：`acl_audience` → item-level `tags`，`recall` 用 `tag_groups`（`any_strict` + `resolve=exact`），多组包单个 `or` 节点（上游顶层是 AND）；上游源码实证过生成的 SQL。两个引擎治理强度首次可比 |
 | B4 | `VectorStoreAdmin` 端口 + 核验器解耦（A3/A4/A5） | 换引擎后 `vector_store` 不再永远 `not_scannable` |
 | B5 | rerank 接入 + 确定性回归集 + 硬地板（§5） | 地板进 `make check`，低于地板测试变红 |
 | B6 | own 抽取切默认（保留 mem0 可退回）（§2.3） | 回归集上 own 不低于 mem0；`MEMORY_ENGINE=mem0` 可回退 |
@@ -190,7 +190,7 @@
 | --- | --- | --- |
 | **U1** | **视觉回归「确定性审计 + 抽样双跑」门禁** —— **UI 线的前置，不先做它，后面每个 GPU 动效都在赌运气** | 新门禁能红；`make check` 全程包含 |
 | U2 | `DESIGN.md` 宪法重写 + 断言改造（§6.1） | 被焊死的断言（`overlay-motion.test.ts` 的 `AMBIENT_ANIMATIONS` 白名单等）同步改造并通过 |
-| U3 | 总览 Hero 整舱化（扩 shaders 30+ 组件，0 新依赖） | 对比度**重做实测**过 AA；reduce 终态确定 |
+| U3 | 总览 Hero 整舱化（扩 shaders 30+ 组件，0 新依赖） | ✅ 已落地（ADR-0039 §8.1，`a4de024`）：径向单点光源 + `GodRays` 画在主数字背后；光源位置按逐字形像素实测校准，对比度实测 32/32 通过；reduce 终态静止（双跑门禁 32/32） |
 | U4 | 记忆图谱：保留 `d3-force` 固定种子，增强渲染层 + 加搜索/问答面板 | 不引入 LLM；问答为结构化查询 + 路径高亮 |
 | U5 | 记忆溯源链路光路（Signature Moment 3） | CSS/SVG 实现；reduce 终态确定 |
 | U6 | 全站纸纹与装饰 token 落地 | 新增 2 个装饰 token 落地且用途受限 |
