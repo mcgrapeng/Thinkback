@@ -157,6 +157,7 @@ No authentication; reachable from the internal network only.
 | `GET` | `/admin/api/memories` | Memory list |
 | `GET` | `/admin/api/memories/{memory_id}/source` | Source back-link of a memory |
 | `GET` | `/admin/api/audit` | Audit log |
+| `GET` | `/admin/api/audit/verify` | Verify the audit hash chain (ADR-0036) |
 | `POST` | `/admin/api/delete` | Governance action: delete |
 | `POST` | `/admin/api/update` | Governance action: update |
 | `POST` | `/admin/api/rebuild` | Governance action: rebuild |

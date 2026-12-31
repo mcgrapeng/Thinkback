@@ -278,6 +278,19 @@ class Settings(BaseSettings):
     # ── 管理后台（治理台 M1）────────────────────────────────────────
     # 治理台 SPA 的 CORS 白名单（逗号分隔 origin，空 = 不启用 CORS 中间件）。
     admin_cors_allow_origins: str = ""
+    # 审计链的库外锚文件路径（ADR-0036）。空 = **不锚定**。
+    #
+    # 锚文件必须在**数据库之外** —— 锚在同一个库里，攻击者改库时顺手把锚
+    # 也改了，锚就什么也挡不住。放在共享卷、对象存储或另一台机器上。
+    #
+    # 不配锚的后果：哈希链仍然能查出「哪一条被改过」，但**挡不住「整条链
+    # 被重算」**。核验器会明确报 ``unverifiable`` 而不是「通过」。
+    memory_audit_anchor_file: str = ""
+    # 锚定用的 HMAC 密钥。**不进仓库、不进数据库**。
+    #
+    # 建议至少 32 字节随机值，存在与锚文件**不同的**位置。轮换时保留旧
+    # 密钥一段时间，否则旧锚会全部验不过。
+    memory_audit_anchor_secret: str = ""
     grpc_host: str = "0.0.0.0"
     grpc_port: int = 50051
     grpc_max_workers: int = 8

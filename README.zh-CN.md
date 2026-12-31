@@ -207,7 +207,7 @@ PostgreSQL、Milvus 与默认 L3 适配器（Mem0）全部开源，L3 引擎通�
 | **记忆模型** | 三层结构（L1 / L2 / L3）与双时态有效性（`valid_at` / `invalid_at`）。取代一条事实时保留历史，而不是覆盖 |
 | **生命周期** | 索引状态机 `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`，与后端存储状态解耦 |
 | **可靠性** | 任务状态机、乐观锁（`row_version`）、5 次重试预算、死信队列，冷启动时回收孤儿任务 |
-| **治理** | 作用域删除（`MEMORY` / `SESSION` / `ALL`）配合墓碑标记，外加只追加的管理审计（应用层行为；写入是 best-effort 且计数，无哈希链/签名） |
+| **治理** | 作用域删除（`MEMORY` / `SESSION` / `ALL`）配合墓碑标记，外加只追加的管理审计：每条审计记上一条的哈希（哈希链），链头可用 HMAC 签名锚定在库外，整条链被重算时能被发现（ADR-0036） |
 | **类型 profile** | `profiles/` 按**记忆类型**定义来源角色、冲突策略、保留期、敏感级与带版本的抽取指令 —— 还能在运行时通过 `GET /v2/memory/types` 读到每个类型的策略 |
 | **接入** | HTTP、gRPC、MCP server（6 个工具）。按调用方限流（600 请求/分钟、突发 50）并有 IP 天花板兜底，`Idempotency-Key` 带 24 小时重放缓存 |
 | **运维** | K8s 清单、Alembic 迁移、Prometheus 指标、确定性测试套件 |
@@ -463,7 +463,7 @@ curl -X POST http://localhost:7002/v2/memory/recall \
 
 **审计日志**
 
-时间轴视图，按动作筛选，可展开看详情 JSON。UI 只读；表在应用层只追加，无哈希链/签名。
+时间轴视图，按动作筛选，可展开看详情 JSON。UI 只读；每条审计记上一条的哈希（ADR-0036），可用 `GET /admin/api/audit/verify` 或 `thinkback-verify-audit` 独立核验。
 
 </td>
 <td width="50%" valign="top">

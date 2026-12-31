@@ -60,6 +60,7 @@ dev = [
 [project.scripts]
 thinkback-mcp = "thinkback.mcp.__main__:main"
 thinkback-verify-erase = "thinkback.cli.verify_erase:main"
+thinkback-verify-audit = "thinkback.cli.verify_audit:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -303,6 +304,11 @@ only_mutate = [
     # 此前它**一个变异体都没有**，所以「mutation-audit 无新增存活」
     # 对它是空的：那不是覆盖证据。
     "src/thinkback/domain/admission.py",
+    # 第十四轮：审计链的散列与校验（ADR-0036）—— 「审计记录有没有被改过」的
+    # 唯一判定口径。prev_hash 的比较方向反了、首条判成非空、链头不匹配当成
+    # 自洽 —— 每一条都是「审计被改过却验不出来」。纯函数 + 判定分支，符合
+    # 收窄标准。
+    "src/thinkback/domain/audit_chain.py",
 ]
 # 词表是**数据**不是逻辑：单独一个模块，逐条改字面量产出的是「等价变异」
 # （大小写 / XX 包裹），不是缺陷信号。抽出来之后用 golden 用例逐条钉死
@@ -444,6 +450,10 @@ pytest_add_cli_args_test_selection = [
     # decay 不碰受保护记忆（entities 两个谓词在清扫循环与候选判定两处的
     # 调用点）。不选它，decay 里那几条变异体会存活。
     "tests/unit/test_decay_trust_state_contract.py",
+    # 审计链的散列与校验（domain/audit_chain，ADR-0036）：
+    # prev_hash 的比较方向、首条判定、链头与锚的比对 —— 不选它，
+    # audit_chain 的判定分支变异体会因为「选择集里没有能杀它的用例」而存活。
+    "tests/unit/test_audit_chain.py",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]

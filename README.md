@@ -239,7 +239,7 @@ Kubernetes-native, with liveness and readiness probes plus Prometheus metrics.
 | **Memory model** | Three layers (L1 / L2 / L3) with bi-temporal validity (`valid_at` / `invalid_at`). Superseding a fact keeps its history |
 | **Lifecycle** | Index state machine `ACTIVE` / `DELETED` / `SUPERSEDED` / `SUPPRESSED`, decoupled from backend storage state |
 | **Reliability** | Task state machine, optimistic locking (`row_version`), 5-attempt retry budget, dead-letter queue, orphan task reclamation on cold start |
-| **Governance** | Scoped delete (`MEMORY` / `SESSION` / `ALL`) with tombstones, plus an append-only admin audit trail (application-level; writes are best-effort and counted, no hash chain or signature) |
+| **Governance** | Scoped delete (`MEMORY` / `SESSION` / `ALL`) with tombstones, plus an append-only admin audit trail on a **hash chain** (ADR-0036): each entry carries the previous entry's hash, and the chain head can be anchored outside the database with an HMAC signature so a rewritten chain is detectable |
 | **Type profiles** | `profiles/` defines source roles, conflict policy, retention, classification and a versioned extraction prompt *per memory type* — and reports each type's policy at runtime over `GET /v2/memory/types` |
 | **Integration** | HTTP, gRPC and an MCP server (6 tools). Rate limiting per caller (600 req/min, burst 50) with an IP ceiling behind it, `Idempotency-Key` with a 24h replay cache |
 | **Operations** | K8s manifests, Alembic migrations, Prometheus metrics, deterministic test suite |
@@ -529,7 +529,7 @@ Delete, update and rebuild. A global delete requires retyping the `user_id` to c
 
 **Audit**
 
-A timeline view, filterable by action, expandable to the detail JSON. Read-only in the UI; the table is append-only at the application layer, with no hash chain or signature.
+A timeline view, filterable by action, expandable to the detail JSON. Read-only in the UI. Each entry links to the previous one by hash (ADR-0036); verify the chain with `GET /admin/api/audit/verify` or `thinkback-verify-audit`.
 
 </td>
 <td width="50%" valign="top">

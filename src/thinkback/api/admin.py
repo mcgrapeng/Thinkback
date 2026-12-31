@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -428,6 +429,36 @@ async def admin_list_audit(
         }
         for entry in entries
     ]
+
+
+@router.get("/audit/verify", operation_id="admin_verify_audit")
+async def admin_verify_audit(
+    service: MemoryService = Depends(get_memory_service),
+) -> dict[str, Any]:
+    """校验治理审计链（ADR-0036）。
+
+    **只读**：重算每一条的散列、检查前后衔接、并与库外锚对照。
+
+    结论分三段，**分开报**（与 ``thinkback-verify-audit`` 同一口径）：
+
+    - ``chain_self_consistent`` —— 链身自洽（不需要锚）。
+    - ``anchored`` —— 链头与库外锚一致、签名对得上（需要锚与密钥）。
+    - ``status`` —— ``verified`` / ``tampered`` / ``unverifiable``。
+
+    **无锚时 status 是 ``unverifiable`` 而不是 ``verified``**：一条自身自洽
+    的链挡不住「改库后整链重算」。核不了 ≠ 核过了。
+    """
+    from thinkback.cli.verify_audit import build_audit_report
+
+    anchor_path = getattr(service.repository, "audit_anchor_path", "")
+    anchor_secret = getattr(service.repository, "audit_anchor_secret", b"")
+    report = await asyncio.to_thread(
+        build_audit_report,
+        service.repository,
+        anchor_file=Path(anchor_path) if anchor_path else None,
+        anchor_secret=anchor_secret or None,
+    )
+    return report
 
 
 @router.post("/maintenance/reclaim-orphan-tasks", operation_id="admin_reclaim_orphan_tasks")

@@ -258,3 +258,26 @@ class AdminAuditEntry:
     action: str
     target: str
     detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AdminAuditChainEntry:
+    """审计条目在哈希链上的形态（ADR-0036）。
+
+    与 :class:`AdminAuditEntry` 的差别：**多了链的两环**（``prev_hash`` /
+    ``entry_hash``），且 ``created_at`` 是**字符串**而不是 ``datetime``。
+
+    时间戳用字符串是有意的：散列的输入必须**唯一**，而 ``datetime`` 在
+    数据库往返后可能与写入时的对象不完全相同（时区归一、精度差异）。
+    字符串（ISO 8601，UTC）没有这个歧义 —— 两边用同一个格式化函数
+    （``audit_chain.format_timestamp``）生成它。
+    """
+
+    audit_id: str
+    created_at: str
+    operator: str
+    action: str
+    target: str
+    detail: dict[str, Any]
+    prev_hash: str
+    entry_hash: str

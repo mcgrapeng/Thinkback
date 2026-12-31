@@ -19,6 +19,7 @@ from typing import Any
 from loguru import logger
 
 from thinkback.domain.admission import DefaultAdmissionLayer
+from thinkback.domain.audit_anchor import parse_secret
 from thinkback.domain.engine import MemoryEngine
 from thinkback.domain.keys import DEFAULT_NAMESPACE
 from thinkback.domain.memory_types import (
@@ -255,7 +256,15 @@ def get_memory_service() -> MemoryService:
                 if namespace_warning:
                     logger.warning(namespace_warning)
                 repository = SqlAlchemyMemoryRepository(
-                    l1_cache_enabled=settings.memory_l1_cache_enabled
+                    l1_cache_enabled=settings.memory_l1_cache_enabled,
+                    # 审计链的库外锚（ADR-0036）。路径与密钥都空 = 不锚定，
+                    # 核验器会明确报「无锚 ⇒ unverifiable」，不会报通过。
+                    #
+                    # 密钥用**同一个解码函数**（``parse_secret``）—— 仓库里有
+                    # 两条路径读同一个密钥（这里与核验器），口径必须一致：
+                    # 两边算出不同的 HMAC ⇒ 链没动却报「锚被替换」。
+                    audit_anchor_path=settings.memory_audit_anchor_file,
+                    audit_anchor_secret=parse_secret(settings.memory_audit_anchor_secret),
                 )
                 backend = get_memory_backend(settings)
                 _memory_service = MemoryService(

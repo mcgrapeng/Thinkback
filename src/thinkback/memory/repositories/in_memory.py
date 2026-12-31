@@ -9,16 +9,26 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from threading import Lock
 from typing import Any
 from uuid import uuid4
+
+from loguru import logger
 
 from thinkback.domain.admission import (
     ACL_AUDIENCE_KEY,
     is_redact_marked,
     narrowest_audience,
 )
+from thinkback.domain.audit_anchor import append_anchor
+from thinkback.domain.audit_chain import (
+    GENESIS_PREV_HASH,
+    compute_entry_hash,
+    format_timestamp,
+)
 from thinkback.domain.entities import (
+    AdminAuditChainEntry,
     AdminAuditEntry,
     JournalEntry,
     MemoryIndexEntry,
@@ -67,12 +77,16 @@ class InMemoryMemoryRepository(L1CacheMixin):
     summaries: dict[str, SummaryEntry] = field(default_factory=dict)
     memories: dict[str, MemoryIndexEntry] = field(default_factory=dict)
     tasks: dict[str, TaskEntry] = field(default_factory=dict)
-    admin_audit: list[AdminAuditEntry] = field(default_factory=list)
+    admin_audit: list[AdminAuditChainEntry] = field(default_factory=list)
     # 与 SQL 版 updated_at 对应的墙钟时间戳，reclaim_stale_running_tasks 用
     task_updated_at: dict[str, float] = field(default_factory=dict)
     l1_cache: dict[str, list[JournalEntry]] = field(default_factory=dict)
     # 关掉后 L1 走读穿透（每次回源 PG）。多副本部署必须关。
     l1_cache_enabled: bool = True
+    # 审计链的库外锚（ADR-0036）。与 SQL 版**同名同类型** —— 测试会把
+    # ``SqlAlchemyMemoryRepository`` 猴补丁成这个类，构造参数必须一致。
+    audit_anchor_path: str = ""
+    audit_anchor_secret: bytes = b""
     task_lock: Lock = field(default_factory=Lock, repr=False)
     # N-5: 与 task_lock 同风格，作为 dataclass 字段提供，避免 dataclass __init__
     # 不调用 mixin __init__ 导致 _l1_lock 未初始化。
@@ -824,7 +838,67 @@ class InMemoryMemoryRepository(L1CacheMixin):
         return rounds
 
     def save_admin_audit(self, entry: AdminAuditEntry) -> None:
-        self.admin_audit.append(entry)
+        """写一条审计条目并接进哈希链（ADR-0036）。
+
+        内存实现与 SQL 实现**同一口径**：链头取最后一条有散列的记录，
+        散列用同一个函数算。契约测试对两个实现跑同一组断言 ——
+        口径不一致会让「SQL 上验过的链」在内存实现上不成立。
+        """
+        prev_hash = self._audit_chain_head()
+        timestamp = format_timestamp(entry.created_at)
+        entry_hash = compute_entry_hash(
+            audit_id=entry.audit_id,
+            created_at=timestamp,
+            operator=entry.operator,
+            action=entry.action,
+            target=entry.target,
+            detail=entry.detail,
+            prev_hash=prev_hash,
+        )
+        self.admin_audit.append(
+            AdminAuditChainEntry(
+                audit_id=entry.audit_id,
+                created_at=timestamp,
+                operator=entry.operator,
+                action=entry.action,
+                target=entry.target,
+                detail=deepcopy(entry.detail),
+                prev_hash=prev_hash,
+                entry_hash=entry_hash,
+            )
+        )
+        self._anchor_audit_chain()
+
+    def _anchor_audit_chain(self) -> None:
+        """把当前链头锚定到库外文件（ADR-0036）。与 SQL 版同口径。"""
+        if not self.audit_anchor_path or not self.audit_anchor_secret:
+            return
+        try:
+            chain = self.list_admin_audit_chain()
+            if not chain:
+                return
+            append_anchor(
+                Path(self.audit_anchor_path),
+                head_hash=chain[-1].entry_hash,
+                secret=self.audit_anchor_secret,
+                entry_count=len(chain),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.bind(path=self.audit_anchor_path).opt(exception=exc).warning(
+                "audit chain anchoring failed: this segment is unanchored"
+            )
+
+    def _audit_chain_head(self) -> str:
+        """链头：最后一条有散列的记录的 ``entry_hash``。
+
+        排序键与写链时一致（``created_at`` + ``audit_id``）—— 不一致会
+        让校验器算出的链序与写入时不同 ⇒ 误报断裂。
+        """
+        chained = [entry for entry in self.admin_audit if entry.entry_hash]
+        if not chained:
+            return GENESIS_PREV_HASH
+        latest = max(chained, key=lambda entry: (entry.created_at, entry.audit_id))
+        return latest.entry_hash
 
     def list_admin_audit(
         self,
@@ -834,11 +908,34 @@ class InMemoryMemoryRepository(L1CacheMixin):
         limit: int = 50,
         offset: int = 0,
     ) -> list[AdminAuditEntry]:
+        """按时间倒序返回审计条目（给治理台看）。
+
+        内部存的是链形态（``created_at`` 是字符串、带链的两环），这里
+        **还原成原始形态**（``created_at`` 是 ``datetime``、不带链字段）——
+        否则调用方拿到的类型与 SQL 实现不一致，契约测试会因两个实现
+        返回不同形状而失败。
+        """
         matched = [
-            deepcopy(entry)
+            entry
             for entry in self.admin_audit
             if (action is None or entry.action == action)
             and (operator is None or entry.operator == operator)
         ]
         matched.sort(key=lambda entry: entry.created_at, reverse=True)
-        return matched[offset : offset + limit]
+        return [
+            AdminAuditEntry(
+                audit_id=entry.audit_id,
+                created_at=datetime.fromisoformat(entry.created_at.replace("Z", "+00:00")),
+                operator=entry.operator,
+                action=entry.action,
+                target=entry.target,
+                detail=deepcopy(entry.detail),
+            )
+            for entry in matched[offset : offset + limit]
+        ]
+
+    def list_admin_audit_chain(self) -> list[AdminAuditChainEntry]:
+        """按**链序**读出审计链（首条在前）。见 SQL 实现的同名方法。"""
+        chained = [entry for entry in self.admin_audit if entry.entry_hash]
+        chained.sort(key=lambda entry: (entry.created_at, entry.audit_id))
+        return [deepcopy(entry) for entry in chained]

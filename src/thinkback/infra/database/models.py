@@ -233,3 +233,8 @@ class AdminAuditRecord(Base):
     action: Mapped[str] = mapped_column(String(64), index=True)
     target: Mapped[str] = mapped_column(String(256), default="")
     detail: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+
+    #: 上一条的 ``entry_hash``（首条为空串）。哈希链的一环（ADR-0036）。
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+    #: 本条内容的散列。见 ``domain/audit_chain.py``。
+    entry_hash: Mapped[str] = mapped_column(String(64), default="", index=True)

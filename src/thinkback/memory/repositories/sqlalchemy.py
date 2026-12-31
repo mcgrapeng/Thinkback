@@ -10,12 +10,13 @@ import asyncio
 from collections.abc import Coroutine
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event, Thread
 from typing import Any, TypeVar
 from uuid import uuid4
 
 from loguru import logger
-from sqlalchemy import and_, delete, func, literal, not_, or_, select, update
+from sqlalchemy import and_, delete, func, literal, not_, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,7 +25,14 @@ from thinkback.domain.admission import (
     is_redact_marked,
     narrowest_audience,
 )
+from thinkback.domain.audit_anchor import append_anchor
+from thinkback.domain.audit_chain import (
+    GENESIS_PREV_HASH,
+    compute_entry_hash,
+    format_timestamp,
+)
 from thinkback.domain.entities import (
+    AdminAuditChainEntry,
     AdminAuditEntry,
     JournalEntry,
     MemoryIndexEntry,
@@ -62,6 +70,13 @@ from thinkback.memory.schemas import AppendMemoryRequest
 
 T = TypeVar("T")
 
+#: 审计链推进用的 PG advisory lock 键。
+#:
+#: 固定常量，整个部署共用一把 —— 审计写入是低频操作（治理台操作 + 保留期
+#: 作业），串行化的代价可接受；而按 namespace 分锁会让核验器无法校验
+#: 一条跨 namespace 的完整链。
+_AUDIT_CHAIN_LOCK_KEY = 0x7B1AB_C0DE_2026_12_31 & 0x7FFFFFFFFFFFFFFF
+
 
 class SqlAlchemyMemoryRepository(L1CacheMixin):
     # 单次数据库操作的最大等待秒数。没有超时的话，数据库卡顿会把调用方的
@@ -75,12 +90,18 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         *,
         operation_timeout_seconds: float | None = None,
         l1_cache_enabled: bool = True,
+        audit_anchor_path: str = "",
+        audit_anchor_secret: bytes = b"",
     ) -> None:
         if operation_timeout_seconds is not None and operation_timeout_seconds <= 0:
             raise ValueError("operation_timeout_seconds must be > 0")
         self.session_factory = session_factory
         # 关掉后 L1 走读穿透（每次回源 PG）。多副本部署必须关。
         self.l1_cache_enabled = l1_cache_enabled
+        # 审计链的库外锚（ADR-0036）。两者都空 = 不锚定 —— 链仍能查单条
+        # 篡改，但核验器会报「无锚 ⇒ unverifiable」。
+        self.audit_anchor_path = audit_anchor_path
+        self.audit_anchor_secret = audit_anchor_secret
         self.operation_timeout_seconds = (
             operation_timeout_seconds
             if operation_timeout_seconds is not None
@@ -2013,20 +2034,121 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
 
     def save_admin_audit(self, entry: AdminAuditEntry) -> None:
         self._run(self._save_admin_audit(entry))
+        self._anchor_audit_chain()
+
+    def _anchor_audit_chain(self) -> None:
+        """把当前链头锚定到库外文件（ADR-0036）。
+
+        **锚定失败不抛异常** —— 审计写已经成功了，锚定失败只意味着
+        「这一段链暂时没有锚保护」。抛出去会让调用方的 best-effort 包装
+        把它记成「审计写失败」，而审计其实写进去了 —— 那是**误报**。
+
+        但也不能静默：记一条日志（``warning``），让运维知道「有一段链
+        没有锚」。
+        """
+        if not self.audit_anchor_path or not self.audit_anchor_secret:
+            return
+        try:
+            chain = self.list_admin_audit_chain()
+            if not chain:
+                return
+            append_anchor(
+                Path(self.audit_anchor_path),
+                head_hash=chain[-1].entry_hash,
+                secret=self.audit_anchor_secret,
+                entry_count=len(chain),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.bind(path=self.audit_anchor_path).opt(exception=exc).warning(
+                "audit chain anchoring failed: this segment is unanchored"
+            )
 
     async def _save_admin_audit(self, entry: AdminAuditEntry) -> None:
+        """写一条审计条目，并把它接进哈希链（ADR-0036）。
+
+        **链的推进必须在同一个事务里做完**：读链头 → 算本条散列 → 写行。
+        三步之间若被另一个写者插进来，两条记录会拿到**同一个** ``prev_hash``
+        —— 链分叉，两条之后的所有条目都对不上。
+
+        所以这里用**会话级 advisory lock**（PG 的 ``pg_advisory_xact_lock``）
+        把「读头 + 写行」串行化。锁在事务结束时自动释放，进程崩溃也不会
+        留下死锁。
+
+        SQLite 没有 advisory lock，但它的写事务本身就是串行的（整库写锁），
+        而测试是单线程的 —— 所以 SQLite 上这条路径同样安全。
+
+        拿不到锁时**不静默降级成无链写入**：那等于「审计写了但链断了」，
+        核验器会把它报成断裂，而运维看到的是「没报错」。这里让异常抛出去，
+        由调用方的 best-effort 包装处理（审计写失败不阻断治理操作）。
+        """
         async with self.session_factory() as session:
-            session.add(
-                AdminAuditRecord(
+            async with session.begin():
+                await self._lock_audit_chain(session)
+                prev_hash = await self._read_audit_chain_head(session)
+                timestamp = format_timestamp(entry.created_at)
+                entry_hash = compute_entry_hash(
                     audit_id=entry.audit_id,
-                    created_at=entry.created_at,
+                    created_at=timestamp,
                     operator=entry.operator,
                     action=entry.action,
                     target=entry.target,
                     detail=entry.detail,
+                    prev_hash=prev_hash,
                 )
-            )
+                session.add(
+                    AdminAuditRecord(
+                        audit_id=entry.audit_id,
+                        created_at=entry.created_at,
+                        operator=entry.operator,
+                        action=entry.action,
+                        target=entry.target,
+                        detail=entry.detail,
+                        prev_hash=prev_hash,
+                        entry_hash=entry_hash,
+                    )
+                )
             await session.commit()
+
+    async def _lock_audit_chain(self, session: AsyncSession) -> None:
+        """给审计链的推进加一把会话级排他锁。
+
+        用 PG 的 ``pg_advisory_xact_lock`` —— 事务级 advisory lock 在事务
+        结束时自动释放，不需要显式解锁，也不会有「进程崩了留下锁」的问题。
+
+        锁键是**固定常量**：整个部署共用一把锁。审计写入是低频操作
+        （治理台操作 + 保留期作业），串行化的代价可以接受；而用「按
+        namespace 分锁」会让核验器无法跨 namespace 校验一条完整的链。
+        """
+        dialect = session.bind.dialect.name if session.bind is not None else ""
+        if dialect != "postgresql":
+            # SQLite / 其它：写事务本身串行，且没有 advisory lock 概念。
+            return
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": _AUDIT_CHAIN_LOCK_KEY},
+        )
+
+    async def _read_audit_chain_head(self, session: AsyncSession) -> str:
+        """读当前链头（最后一条**有散列**的记录的 ``entry_hash``）。
+
+        跳过没有 ``entry_hash`` 的行 —— 那是升级前写入的历史记录
+        （ADR-0036 迁移不给历史行伪造散列）。
+
+        排序按 ``created_at`` **再按 ``audit_id``**：同一时刻写入的多条记录
+        时间戳可能相同，只按时间排序不稳定 ⇒ 链的顺序会随机 ⇒ 散列对不上。
+        ``audit_id`` 是 ``audit-<uuid4>``，唯一，用它做第二排序键是稳定的。
+
+        注意：这里取的是**当前最大**的一条，而不是「最近写入的那条」。
+        链是线性追加的，最大 ``created_at`` 的那条就是链尾。
+        """
+        stmt = (
+            select(AdminAuditRecord.entry_hash)
+            .where(AdminAuditRecord.entry_hash != "")
+            .order_by(AdminAuditRecord.created_at.desc(), AdminAuditRecord.audit_id.desc())
+            .limit(1)
+        )
+        head = (await session.execute(stmt)).scalars().first()
+        return head if head else GENESIS_PREV_HASH
 
     def list_admin_audit(
         self,
@@ -2064,6 +2186,43 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                     action=record.action,
                     target=record.target,
                     detail=dict(record.detail or {}),
+                )
+                for record in records
+            ]
+
+    def list_admin_audit_chain(self) -> list[AdminAuditChainEntry]:
+        """按**链序**读出审计链（首条在前）。
+
+        与 :meth:`list_admin_audit` 的区别有两个，都是为核验服务的：
+
+        1. **顺序相反**：那个是「最近的在前」（给治理台看），这个是
+           「链的起点在前」（给校验器走）。
+        2. **只含有散列的记录**：历史行（``entry_hash`` 为空）没有散列，
+           参与校验只会报出「hash_mismatch」这种无意义的断裂。
+
+        排序键与写链时**必须一致**（``created_at`` + ``audit_id``），
+        否则校验时算出的链序与写入时的不一样 ⇒ 误报断裂。
+        """
+        return self._run(self._list_admin_audit_chain())
+
+    async def _list_admin_audit_chain(self) -> list[AdminAuditChainEntry]:
+        stmt = (
+            select(AdminAuditRecord)
+            .where(AdminAuditRecord.entry_hash != "")
+            .order_by(AdminAuditRecord.created_at.asc(), AdminAuditRecord.audit_id.asc())
+        )
+        async with self.session_factory() as session:
+            records = (await session.execute(stmt)).scalars().all()
+            return [
+                AdminAuditChainEntry(
+                    audit_id=record.audit_id,
+                    created_at=format_timestamp(record.created_at),
+                    operator=record.operator,
+                    action=record.action,
+                    target=record.target,
+                    detail=dict(record.detail or {}),
+                    prev_hash=record.prev_hash,
+                    entry_hash=record.entry_hash,
                 )
                 for record in records
             ]
