@@ -11,8 +11,8 @@ Thinkback 的定位是「企业 AI 助手的可插拔记忆服务」：
   ``EngineFactory``，不需要改治理层。
 
 当前随包注册两个适配器：``mem0``（默认）与 ``hindsight``。两者声明的能力位不对等
-（hindsight 不声明 ``HISTORY_PURGE`` / ``CALLER_EXTRACTION`` /
-``RETRIEVE_FILTERS_BEFORE_TOPK``），换引擎即治理强度可见降级。``EngineFactory`` 把
+（B3 起 hindsight 已声明 ``RETRIEVE_FILTERS_BEFORE_TOPK``，但仍不声明
+``HISTORY_PURGE`` 与 ``CALLER_EXTRACTION``），换引擎即治理强度可见降级。``EngineFactory`` 把
 「构造后端实例」与「构造引擎适配器」分开，是因为既有 ``MemoryService`` 仍保留一个
 ``backend`` 引用（预热、兼容路径与测试观测），而 ``engine`` 是服务层真正调用的端口。
 """

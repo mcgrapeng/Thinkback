@@ -163,10 +163,12 @@ and the service says so out loud instead of pretending otherwise.
 | `HISTORY_PURGE` | The engine can clear its own extraction history and raw messages. | The erase tier is capped at `logical` and the residual location is named in the proof. `physical` is never claimed. |
 | `CALLER_EXTRACTION` | Thinkback can own the extraction step and run its attribution check on the result. | `extraction_mode=own` is refused at startup rather than silently handing caller-extracted facts to an engine that would re-extract them. |
 
-Two engines ship with the package, and they are **not** equivalent in strength: the default
-`mem0` adapter declares all three; the `hindsight` adapter declares none of them, so it
-degrades visibly on each. Check what a given deployment actually gets with
-`GET /v2/memory/l3/background-status` and the `degradation_reasons` on every recall.
+The two bundled engines are **not equivalent in strength**: the default `mem0` adapter
+declares all three; `hindsight` now supports `RETRIEVE_FILTERS_BEFORE_TOPK` (mapped through
+item-level tags and `tag_groups` in SQL before top-k, B3) but still lacks `HISTORY_PURGE`
+and `CALLER_EXTRACTION`, so erase tier and `extraction_mode=own` still degrade visibly. Check
+what a given deployment actually gets with `GET /v2/memory/l3/background-status` and the
+`degradation_reasons` on every recall.
 
 Also worth stating plainly: the vector store is still Milvus-bound in the default adapter
 (ADR-0019 is `partially implemented`), and `retention` and `decay` ship **off** — they are

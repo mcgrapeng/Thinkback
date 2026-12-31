@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：39 份 ADR（0001–0039）加 README 索引；`implemented` 31 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 3 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现），`proposed` 1 条（0038 抽取权收回为默认路径，尚未实现），`superseded` 0 条。
+**索引计数**：40 份 ADR（0001–0040）加 README 索引；`implemented` 31 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 4 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地），`proposed` 1 条（0038 抽取权收回为默认路径，尚未实现），`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -62,6 +62,7 @@
 | [0036](0036-admin-audit-hash-chain.md) | 治理审计账本加哈希链 + 库外 HMAC 锚定：链查「哪一条被改过」，锚查「整链有没有被换过」；无锚时核验结论是 `unverifiable` 不是 `verified` | 锚文件是新的运维对象（必须在库外，密钥在另一处）；锚随审计量线性增长且未做轮转；审计写入被串行化；历史行不参与链（那段历史仍无保护） |
 | [0037](0037-admission-default-bootstrap-policy.md) | 准入默认策略修订（ADR-0033 §1 不变、§2 修订）：**全新部署默认开、存量升级保持关**，判据用「业务表里有没有数据」（不引入部署档概念）；显式切换走 `thinkback-admin migrate-admission --yes` | 开关不再纯靠环境变量（三个来源要理解优先级）；新部署必须配可信头才能起来（内网自托管形态也要显式配）；引擎侧无法核对，只报告不门禁 |
 | [0039](0039-visual-constitution-dual-surface.md) | 视觉宪法改为「专业骨架 + 震撼舞台」：双面治理台（骨架面高密度零干扰 / 舞台面允许受控视觉预算）；解禁弹簧（限四类直接操作）、局部辉光（两个装饰 token）、多 GPU 场景（预算制）、入场编排与共享元素转场；三处视觉高潮写成可验收规格 | 宪法变长且新增「面」的概念；装饰 token 需审计；多画布成为需登记的负债；本条只定宪法，三处舞台的实现是 U3/U4/U5 |
+| [0040](0040-hindsight-admission-tag-mapping.md) | Hindsight 接入准入过滤：`acl_audience` → item-level `tags`，`recall` 用 `tag_groups`（`any_strict` + `resolve=exact`）让过滤进 SQL 的 `WHERE`（ANN 之前），然后**才**打开 `RETRIEVE_FILTERS_BEFORE_TOPK`；`acl_redact` 不映射，metadata 里照常保留 audience 供服务层兜底 | 存量 hindsight 数据没有 tags ⇒ `any_strict` 下不可见（fail-closed）⇒ 切准入前须回填，而端口仍缺「只改 tags」入口；token 生成与 tag 映射分处两文件，须保持同步 |
 | [0038](0038-extraction-ownership-default.md) | 抽取权收回为默认路径：own 抽取默认、mem0 降为嵌入与检索；判据是「可归因」不是「更强」；三步不可颠倒（先补 rerank → 建回归集与硬地板 → 切默认），保留 `MEMORY_ENGINE=mem0` 一键回退 | 短期可能多一次 LLM 调用；失去 mem0 实体链接（由 rerank 与回归集覆盖）；抽取指令与类型策略要自己维护 |
 
 ## 契约与存储
@@ -115,6 +116,7 @@
 | 0037 | implemented | `tests/unit/test_admission_policy_bootstrap.py`、`tests/unit/test_admission_default_policy.py`、`scripts/verify_b2_admission_policy_pg.py` |
 | 0038 | proposed | `tests/unit/test_own_extraction.py`（既有用例） |
 | 0039 | accepted | `web/src/design-constitution.test.ts`、`web/src/visual-determinism.test.ts` |
+| 0040 | accepted | `tests/unit/test_hindsight_admission_tags.py`、`tests/unit/test_hindsight_adapter.py` |
 
 ## 状态与证据映射说明
 
@@ -129,5 +131,6 @@
 - 0036 已定「审计链 + 库外锚」并实现（链计算、库外 HMAC 锚定、`thinkback-verify-audit`、`GET /admin/api/audit/verify`）。**未完成**：PG 真实库上的 advisory lock 并发写路径与 Alembic 迁移在真实 PG 上的应用未实测（测试覆盖 SQLite 与内存实现），故暂为 `accepted`。
 - 0037 已定「全新部署默认开准入、存量升级保持关」并实现（`ins_runtime_policy` 持久策略、「业务表有没有数据」判据、`thinkback-admin migrate-admission`）。真实 PostgreSQL 上三条路径已实测（全新库 ⇒ `bootstrap/True`、存量库 ⇒ `upgrade/False`、CLI 打开后重跑迁移不冲掉 `cli/True`），故为 `implemented`。
 - 0039 已定「专业骨架 + 震撼舞台」并改完宪法（`DESIGN.md` §1/§2/§4/§6/§7/§8 + 装饰 token + 契约测试）。**未完成**：三处 Signature Moment 的实现（总览 Hero 整舱化、记忆图谱搜索与问答、溯源光路）是 U3/U4/U5 三批独立工作，故为 `accepted`。
+- 0040 已定「hindsight 接入准入过滤」并实现（tags 映射、`tag_groups` 过滤、能力位打开、测试覆盖）。**未完成**：存量 hindsight 数据的引擎侧 tags 回填未落地（端口仍缺「只改 tags」入口，ADR-0033 §3.1 未决），故为 `accepted`。
 - 0038 已定「抽取权收回为默认路径」但**尚未实现**（实现是 B5 / B6 两批）。列在此处是为保持 ADR 编号连续（契约测试要求 0001 起的连续序列），并把「三步不可颠倒」写清楚，故为 `proposed`。
 - 这轮 GateMem 离线 stub 结果见 `docs/report/gatemem-offline-stub/medical/`；它是协议接线验证，不是 LLM-judge 榜单成绩。

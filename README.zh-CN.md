@@ -141,8 +141,10 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 | `HISTORY_PURGE` | 引擎能清掉自己的抽取历史与原始消息。 | 擦除档位封顶 `logical`，残留位置如实登记在证明里。**从不**宣称 `physical`。 |
 | `CALLER_EXTRACTION` | Thinkback 可以自己抽取，并对抽取结果做归属校验。 | `extraction_mode=own` 在启动期被拒，而不是把调用方已抽好的事实悄悄交给一个会再抽一遍的引擎。 |
 
-随包两个引擎的**强度并不对等**：默认的 `mem0` 适配器声明了上面三项；`hindsight`
-适配器一项都没声明，于是每项都可见地降级。某个部署实际拿到什么，用
+随包两个引擎的**强度仍不对等**：默认的 `mem0` 适配器声明了上面三项；`hindsight`
+适配器现在支持 `RETRIEVE_FILTERS_BEFORE_TOPK`（通过 item-level `tags` 与 `tag_groups`
+在 SQL 内 pre-top-k 过滤，B3），但仍缺 `HISTORY_PURGE` 与 `CALLER_EXTRACTION` ——
+擦除档位与 `extraction_mode=own` 仍会可见降级。某个部署实际拿到什么，用
 `GET /v2/memory/l3/background-status` 与每次召回的 `degradation_reasons` 查。
 
 还有两件要说清楚的：默认适配器的向量库**仍绑定 Milvus**（ADR-0019 标的是

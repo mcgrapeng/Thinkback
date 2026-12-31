@@ -45,12 +45,21 @@ documents），Thinkback 的隔离单元是 ``(user_id, memory_scope_id)``。映
 - ``CALLER_EXTRACTION`` —— **没有**。Hindsight 的 retain 永远走自己的
   LLM 抽取（``infer=False`` 那种「调用方已抽好事实」的形态它不支持），
   声明了就是在骗端口契约。
-- ``RETRIEVE_FILTERS_BEFORE_TOPK`` —— **没有**。Hindsight 的召回过滤
-  条件只认 **tags**（顶层标量数组），不认 metadata 里的键值对；而
-  Thinkback 的准入条件落在 metadata 的 ``acl_audience`` 上。所以 Hindsight
-  走的是「取回后裁剪」：服务层仍然逐条做权威判定（纵深防御），但 top-k
-  名额会被越权记录占掉 —— 这是**真实的后端差异**（ADR-0022 §2 明确说
-  「不支持的后端在越权泄漏率上先天吃亏」），服务层据此把召回标成降级。
+- ``RETRIEVE_FILTERS_BEFORE_TOPK`` —— **有**（B3 接入，ADR-0040）。Hindsight
+  的 ``/memories/recall`` 支持 ``tags`` / ``tag_groups`` 过滤，上游 SQL
+  （``engine/memories/pg/recall.py`` 的 ``build_tag_groups_where_clause``）
+  把条件拼进 ``WHERE``，位置在 ``ORDER BY ... LIMIT`` **之前** ⇒ 过滤发生在
+  ANN 之前。适配器在 ``retain`` 时把 ``metadata['acl_audience']`` 写成
+  item-level ``tags``，``recall`` 时把 ``AdmissionFilter`` 映射成
+  ``tag_groups``（``any_strict`` 排除 untagged、``resolve='exact'`` 禁止模糊
+  匹配），**并把 audience 令牌作为 tag 值原样使用**，与服务层准入令牌
+  （``domain/admission.py::audience_token``）完全一致 —— 两侧用同一个函数
+  生成，不会出现「写进去的标签读不出来」。
+  ``acl_redact`` **不映射成 tag**（tags 是集合语义，没有「可见但脱敏」第三态，
+  映射错了要么泄露要么漏召）；``acl_redact`` 的判定仍由服务层做。
+  ``metadata['acl_audience']`` 同时照常保留在 ``metadata`` 里：服务层的
+  逐条兜底判定（``admit_metadata``）读的是 ``metadata``，必须两边都有。
+  ``HISTORY_PURGE`` 与 ``CALLER_EXTRACTION`` **仍然没有**，两项降级照旧可见。
 - ``NATIVE_REFLECT`` —— 有（``POST /reflect``）。
 
 擦除档位
@@ -85,7 +94,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
 
-from thinkback.domain.admission import AdmissionFilter
+from thinkback.domain.admission import ACL_AUDIENCE_KEY, AdmissionFilter
 from thinkback.domain.engine import (
     EngineCapabilities,
     EngineScope,
@@ -106,6 +115,94 @@ from thinkback.memory.backends.hindsight_client import (
     source_refs_from_metadata,
 )
 from thinkback.memory.backends.hindsight_erase import HindsightEraseMixin
+
+#: 映射到 Hindsight item-level ``tags`` 的 metadata 键（仅 ``acl_audience``）。
+#: ``acl_redact`` **刻意不映射**（见类 docstring）。
+_TAG_METADATA_KEYS = frozenset({ACL_AUDIENCE_KEY})
+
+
+def tags_from_metadata(metadata: Mapping[str, Any]) -> list[str]:
+    """把 Thinkback 的 metadata 转成 Hindsight 的 ``tags`` 列表。
+
+    规则：
+    - 只映射 ``acl_audience``；``acl_redact`` 不映射（第三态在集合语义里表达不了）。
+    - 值原样作 tag（与服务层准入令牌用同一个 ``audience_token`` 生成，不重写、不加前缀）。
+    - 列表值逐个展开（多受众场景）；去重并保持顺序，便于回放对账。
+    """
+
+    tags: list[str] = []
+    for key in _TAG_METADATA_KEYS:
+        raw = metadata.get(key)
+        values: Sequence[Any]
+        if isinstance(raw, Sequence) and not isinstance(raw, str):
+            values = raw
+        elif raw is not None:
+            values = (raw,)
+        else:
+            values = ()
+        for value in values:
+            text = str(value).strip()
+            if text and text not in tags:
+                tags.append(text)
+    return tags
+
+
+def tag_groups_from_admission_filter(
+    admission_filter: AdmissionFilter | None,
+) -> list[dict[str, Any]]:
+    """把 ``AdmissionFilter`` 转成 Hindsight ``tag_groups``（SQL 内 pre-top-k）。
+
+    语义对齐（**错了就是越权或误拒**）：
+
+    - ``AdmissionFilter.groups`` 是「标量组的**并集**」：组内 AND、组间 OR。
+    - Hindsight ``tag_groups`` 列表顶层是 **AND**（上游
+      ``build_tag_groups_where_clause`` 的注释与实现：`" AND ".join(all_clauses)`）。
+      所以多个组**不能**直接放进列表（那会变成交集 AND，把只属某一组的记忆漏掉），
+      必须包成 **一个** ``{"or": [...]}`` 节点。
+    - 每个组转成叶节点：``{"tags": [...], "match": "any_strict", "resolve": "exact"}``。
+      - ``any_strict``：**必须有 tag 且命中其中之一**，排除 untagged —— 与 Thinkback
+        「无标签即 fail-closed」一致；默认的 ``any`` 会把无标签记录放进来（越权）。
+      - ``resolve: "exact"``：禁止上游默认的 fuzzy（trigram 相似度）把 `user:alice`
+        匹配到 `user:alicia` —— 模糊匹配在权限场景是越权后门。
+    - ``acl_redact`` 不在 ``AdmissionFilter`` 里（服务层逐条判定），这里只处理
+      ``ACL_AUDIENCE_KEY``；非该键的条件**不映射**（未知条件交给服务层兜底）。
+
+    ``admission_filter`` 为空 ⇒ 返回 ``[]``（不限制，由服务层决定是否调用）。
+    ``groups`` 非空但没有任何可映射的条件 ⇒ 返回 ``[{"tags": [], "match": "any_strict"}]``
+    —— **fail-closed 空结果**：绝不因为「翻译不了」就返回「无限制」。
+    """
+
+    if admission_filter is None or admission_filter.is_empty():
+        return []
+
+    or_clauses: list[dict[str, Any]] = []
+    for group in admission_filter.groups:
+        if not group:
+            # 无条件组 = 准入放行一切：不限制 tag。
+            return []
+        tokens: list[str] = []
+        for key, value in group:
+            if key != ACL_AUDIENCE_KEY:
+                continue
+            text = str(value).strip()
+            if text and text not in tokens:
+                tokens.append(text)
+        if tokens:
+            or_clauses.append({"tags": tokens, "match": "any_strict", "resolve": "exact"})
+
+    if not or_clauses:
+        # 非空过滤条件却一个都翻译不出来 ⇒ 收窄到空集（fail-closed），不放大权限。
+        return [
+            {
+                "tags": ["__thinkback_unmapped_admission__"],
+                "match": "any_strict",
+                "resolve": "exact",
+            }
+        ]
+
+    if len(or_clauses) == 1:
+        return [or_clauses[0]]
+    return [{"or": or_clauses}]
 
 
 class HindsightEngineAdapter(HindsightEraseMixin):
@@ -134,6 +231,7 @@ class HindsightEngineAdapter(HindsightEraseMixin):
             | EngineCapabilities.SOURCE_REF_LOOKUP
             | EngineCapabilities.SCORE_BREAKDOWN
             | EngineCapabilities.HYBRID_KEYWORD_SEARCH
+            | EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK
             | EngineCapabilities.NATIVE_REFLECT
         )
 
@@ -182,16 +280,18 @@ class HindsightEngineAdapter(HindsightEraseMixin):
             key: value for key, value in payload_metadata.items() if isinstance(value, str)
         }
         item_metadata["thinkback_source_refs"] = encode_source_refs(source_refs)
+        tags = tags_from_metadata(payload_metadata)
+        item: dict[str, Any] = {
+            "content": text,
+            "document_id": document_id,
+            "metadata": item_metadata,
+        }
+        if tags:
+            item["tags"] = tags
         self._client.post(
             self._client.bank_path(bank_id, "/memories"),
             json_body={
-                "items": [
-                    {
-                        "content": text,
-                        "document_id": document_id,
-                        "metadata": item_metadata,
-                    }
-                ],
+                "items": [item],
                 "async": False,
             },
         )
@@ -229,11 +329,11 @@ class HindsightEngineAdapter(HindsightEraseMixin):
     ) -> list[RecallHit]:
         """语义 + 关键词混合检索。
 
-        ``admission_filter`` **不传给引擎**：Hindsight 的召回过滤只认
-        tags，不认 metadata 里的键值对（Thinkback 的准入条件落在
-        ``acl_audience`` 这个 metadata 键上）。因此本适配器**不声明**
-        ``RETRIEVE_FILTERS_BEFORE_TOPK`` —— 声明了就是在骗「过滤发生在
-        ANN 之前」这条契约。
+        ``admission_filter`` **传给引擎**（B3 接入）：``acl_audience`` 在 retain
+        时已写成 item-level ``tags``，这里用 ``tag_groups``（``any_strict`` +
+        ``resolve='exact'``）让 Hindsight 在 SQL 的 ``WHERE`` 里过滤（ANN 之前）。
+        服务层仍会对每条返回结果再判一次 ``admit_metadata``（纵深防御，判定读的
+        是 ``metadata['acl_audience']``，它同样被写进了 ``metadata``）。
 
         分数映射：``RecallScores.semantic`` 是余弦相似度（0-1），
         ``keyword`` 是 BM25 分（无上界），``final`` 是最终排序分。端口的
@@ -241,13 +341,15 @@ class HindsightEngineAdapter(HindsightEraseMixin):
         ``semantic_score`` 放语义分 —— 服务层按「语义分达标**或**综合分
         达标」放行（ADR-0004），语义分必须落在 ``semantic_score`` 这个键上。
         """
-        _ = admission_filter  # Hindsight 不支持 metadata 级过滤（见 docstring）
+        tag_groups = tag_groups_from_admission_filter(admission_filter)
         bank_id = bank_id_for(scope.user_id, scope.memory_scope_id or scope.namespace)
         payload: dict[str, Any] = {
             "query": query,
             "budget": "mid",
             "max_tokens": 4096,
         }
+        if tag_groups:
+            payload["tag_groups"] = tag_groups
         try:
             response = self._client.post(
                 self._client.bank_path(bank_id, "/memories/recall"),
@@ -285,6 +387,18 @@ class HindsightEngineAdapter(HindsightEraseMixin):
             if isinstance(reranker, int | float):
                 breakdown["reranker_score"] = float(reranker)
             final = scores.get("final")
+            metadata = metadata_from_unit(item)
+            if not metadata.get(ACL_AUDIENCE_KEY):
+                # 兜底：若引擎侧 metadata 没带 audience 但 tags 里有合法受众令牌，
+                # 回填给服务层逐条判定（服务层 ``admit_metadata`` 读的是 metadata）。
+                # 只认 ``user:`` / ``group:`` / ``public`` 前缀 —— 普通业务标签不是权限令牌。
+                raw_tags = item.get("tags")
+                if isinstance(raw_tags, list):
+                    for candidate in raw_tags:
+                        text_tag = str(candidate)
+                        if text_tag == "public" or text_tag.startswith(("user:", "group:")):
+                            metadata[ACL_AUDIENCE_KEY] = text_tag
+                            break
             hits.append(
                 RecallHit(
                     memory_id=str(item.get("id", "")),
@@ -293,7 +407,7 @@ class HindsightEngineAdapter(HindsightEraseMixin):
                     text=fact_sentence(str(item.get("text", ""))),
                     score=float(final) if isinstance(final, int | float) else None,
                     breakdown=breakdown or None,
-                    metadata=metadata_from_unit(item),
+                    metadata=metadata,
                 )
             )
         return hits

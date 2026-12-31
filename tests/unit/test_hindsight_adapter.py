@@ -6,8 +6,9 @@
 1. **作用域映射稳定**：``(user_id, memory_scope_id)`` → ``bank_id`` 是确定性
    哈希 —— 重试对账要靠它找到同一批记录，且它不能含 ``/``（会劈开 URL 路径）。
 2. **能力声明如实**：声明了 ``POINT_LOOKUP`` 就必须真能点查；**没声明**
-   ``HISTORY_PURGE`` / ``CALLER_EXTRACTION`` / ``RETRIEVE_FILTERS_BEFORE_TOPK``
-   的引擎不许假装支持 —— 声明了就是在骗端口契约。
+   ``HISTORY_PURGE`` / ``CALLER_EXTRACTION`` 的引擎不许假装支持 —— 声明了就是在骗端口契约。
+   ``RETRIEVE_FILTERS_BEFORE_TOPK`` 自 B3 起**有**：它落在 Hindsight 的
+   item-level ``tags`` / ``tag_groups`` 上（上游 SQL 在 ``WHERE`` 里过滤，ANN 之前）。
 3. **擦除档位不被适配器判定**：适配器填 ``logical``，不是 ``physical``。
 4. **扫不了就说扫不了**：引擎侧历史没有 HTTP 读入口时，扫描返回
    ``not_scannable``，**不是** ``not_found``（谎报干净 = 合规事故）。
@@ -203,15 +204,15 @@ def test_the_declared_capabilities_cover_the_mandatory_three() -> None:
 def test_the_capabilities_are_not_declared_when_they_are_not_implemented() -> None:
     """**没实现的就不声明** —— 声明了就是在骗端口契约。
 
-    - ``HISTORY_PURGE``：Hindsight 的引擎侧历史没有 HTTP 删除入口；
-    - ``CALLER_EXTRACTION``：没有「原样存调用方抽好的事实」这条路；
-    - ``RETRIEVE_FILTERS_BEFORE_TOPK``：过滤只认 tags，不认 metadata 键值对。
+    - ``HISTORY_PURGE``：Hindsight 的引擎侧历史没有 HTTP 删除入口（仍缺）；
+    - ``CALLER_EXTRACTION``：没有「原样存调用方抽好的事实」这条路（仍缺）；
+    - ``RETRIEVE_FILTERS_BEFORE_TOPK``：B3 已接入 ``tag_groups`` 过滤，**有**。
     """
     capabilities = _adapter(_FakeHindsight()).capabilities
 
     assert EngineCapabilities.HISTORY_PURGE not in capabilities
     assert EngineCapabilities.CALLER_EXTRACTION not in capabilities
-    assert EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK not in capabilities
+    assert EngineCapabilities.RETRIEVE_FILTERS_BEFORE_TOPK in capabilities
 
 
 def test_the_adapter_satisfies_the_engine_port() -> None:
