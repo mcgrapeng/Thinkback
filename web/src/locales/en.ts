@@ -713,6 +713,27 @@ const en: Record<string, string> = {
   "去治理台": "Open in governance",
   "取消选中": "Clear selection",
   "全部节点": "All nodes",
+  // 图谱的搜索 / 问答 / 路径面板（ADR-0039 §8.2）
+  "搜记忆正文 / 槽位 / 会话 / 用户": "Search memory text / slot / session / user",
+  "在图谱里搜索": "Search in the graph",
+  "图里没有匹配「{{query}}」的节点。": "No node in the graph matches “{{query}}”.",
+  "这些问题都能从图里直接算出来 —— 答案不是生成的，是结构事实。":
+    "These questions are computed from the graph — the answers are structural facts, not generated text.",
+  "起点": "From",
+  "取消起点": "Clear start",
+  "把当前选中设为路径起点": "Use the current selection as the path start",
+  "取消路径": "Clear path",
+  "取消路径起点": "Clear path start",
+  "这两个节点在图里没有连起来的路径（图只覆盖一页记忆，不连通不代表没有关系）。":
+    "These two nodes have no connecting path in the graph (the graph covers one page of memories — no path does not mean no relation).",
+  "正文匹配": "text match",
+  "槽位匹配": "slot match",
+  "会话匹配": "session match",
+  "用户匹配": "user match",
+  "谁的记忆最多？": "Who has the most memories?",
+  "哪些槽位有多条记忆？": "Which slots hold more than one memory?",
+  "哪些会话贡献了多条记忆？": "Which sessions contributed more than one memory?",
+  "哪些记忆没有槽位也没有来源？": "Which memories have neither slot nor source?",
   "点击图上或下面列表里的节点，查看它连着哪些用户、槽位与会话。":
     "Select a node on the graph or in the list below to see which users, slots and sessions it connects to.",
 };

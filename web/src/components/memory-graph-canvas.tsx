@@ -85,6 +85,7 @@ export function MemoryGraphCanvas({
   graph,
   activeId,
   dimOthers,
+  highlightIds,
   onActivate,
   onHover,
   className,
@@ -94,6 +95,15 @@ export function MemoryGraphCanvas({
   activeId: string | null;
   /** 高亮时把不相邻的节点压暗（选中态的聚焦效果）。 */
   dimOthers: boolean;
+  /**
+   * 额外高亮的节点集合（路径高亮，ADR-0039 §8.2）。
+   *
+   * 为什么需要它：1-hop 高亮只能表达「这两个节点相邻」；而「这两条记忆
+   * 之间怎么连上的」要表达的是**一条路径**（可能隔着一个用户节点或一个
+   * 槽位节点）。路径上的节点与边都要点亮，其余压暗 —— 读者就看见了
+   * 「它们怎么连上的」。
+   */
+  highlightIds?: readonly string[] | null;
   onActivate?: (node: GraphNode | null) => void;
   onHover?: (node: GraphNode | null) => void;
   className?: string;
@@ -106,6 +116,9 @@ export function MemoryGraphCanvas({
   const paletteRef = useRef<Palette>(FALLBACK_PALETTE);
   const highlightRef = useRef<string | null>(activeId);
   const dimRef = useRef(dimOthers);
+  // 路径高亮的节点集合（ADR-0039 §8.2）。存成 ref：绘制回调是 rAF 里跑的，
+  // 不该因为它每帧重建而重跑模拟。
+  const highlightIdsRef = useRef<ReadonlySet<string>>(new Set());
   // 节点 / 边的缓存：结构没变（轮询拿回同一批条目）时直接用现成的，
   // 保留已收敛的 x / y —— 否则节点会从现位置重新抖一圈。
   const nodesRef = useRef<SimNode[]>([]);
@@ -113,6 +126,7 @@ export function MemoryGraphCanvas({
 
   highlightRef.current = activeId;
   dimRef.current = dimOthers;
+  highlightIdsRef.current = highlightIds ? new Set(highlightIds) : new Set();
 
   // 数据指纹：30s 轮询每次都会给一个新的 `MemoryGraph` 对象（哪怕内容一模一样），
   // 没有这道闸就会反复重建模拟、把布局重新抖一遍（实测逐像素相同得靠运气）。
@@ -235,6 +249,7 @@ export function MemoryGraphCanvas({
       const palette = paletteRef.current;
       const active = highlightRef.current;
       const dim = dimRef.current;
+      const pathIds = highlightIdsRef.current;
       const neighbors = new Set<string>();
       if (active) {
         neighbors.add(active);
@@ -245,7 +260,10 @@ export function MemoryGraphCanvas({
           else if (target.id === active) neighbors.add(source.id);
         }
       }
-      const faded = (id: string) => Boolean(active) && dim && !neighbors.has(id);
+      // 路径上的节点与边也参与「不压暗」的集合。
+      const faded = (id: string) =>
+        (Boolean(active) && dim && !neighbors.has(id)) ||
+        (pathIds.size > 0 && !pathIds.has(id) && !neighbors.has(id));
 
       ctx.clearRect(0, 0, size.w, size.h);
       // 网格底纹：48px 步进的极淡格线（与总览 hero 的格栅同一节奏）。
@@ -267,7 +285,9 @@ export function MemoryGraphCanvas({
       for (const edge of edges) {
         const source = edge.source as SimNode;
         const target = edge.target as SimNode;
-        const hot = Boolean(active) && (source.id === active || target.id === active);
+        const hot =
+          (Boolean(active) && (source.id === active || target.id === active)) ||
+          (pathIds.has(source.id) && pathIds.has(target.id));
         ctx.globalAlpha = hot ? 0.9 : faded(source.id) && faded(target.id) ? 0.12 : 0.32;
         ctx.strokeStyle = hot ? palette.edgeStrong : palette.edge;
         ctx.lineWidth = hot ? 1.6 : 1;
@@ -280,10 +300,11 @@ export function MemoryGraphCanvas({
       // 节点
       for (const node of nodes) {
         const isActive = node.id === active;
+        const onPath = pathIds.has(node.id);
         const alpha = faded(node.id) ? 0.22 : 1;
         const x = node.x ?? 0;
         const y = node.y ?? 0;
-        const r = isActive ? node.radius + 2 : node.radius;
+        const r = isActive || onPath ? node.radius + 2 : node.radius;
 
         ctx.globalAlpha = alpha;
         if (node.kind === "memory") {
@@ -317,8 +338,12 @@ export function MemoryGraphCanvas({
       const showHubLabels = size.w >= 480;
       for (const node of nodes) {
         const isActive = node.id === active;
+        const onPath = pathIds.has(node.id);
         const show =
-          isActive || node.id === hoverIdRef.current || (node.kind !== "memory" && showHubLabels);
+          isActive ||
+          onPath ||
+          node.id === hoverIdRef.current ||
+          (node.kind !== "memory" && showHubLabels);
         if (!show) continue;
         ctx.globalAlpha = faded(node.id) ? 0.3 : 1;
         const labelY = (node.y ?? 0) + node.radius + 5;

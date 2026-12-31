@@ -31,6 +31,8 @@ import { MEMORY_STATUS_ORDER } from "@/components/distribution-bars";
 import { useReturnFocus } from "@/lib/use-return-focus";
 import { useDocumentTitle } from "@/lib/document-title";
 import { buildMemoryGraph, neighborsOf, type GraphNode } from "@/lib/memory-graph";
+import { MemoryGraphPanels } from "@/components/memory-graph-panels";
+import { shortestPath } from "@/lib/memory-graph-queries";
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL: Record<GraphNode["kind"], string> = {
@@ -56,6 +58,8 @@ export function GraphPage() {
   const { data, isPending, isError, error, dataUpdatedAt, refetch } = useMemoryGraph();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  // 路径起点（ADR-0039 §8.2）：起点 + 当前选中 ⇒ 最短路径，画布高亮它。
+  const [pathFrom, setPathFrom] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminMemoryItem | null>(null);
   const returnFocus = useReturnFocus();
 
@@ -78,6 +82,16 @@ export function GraphPage() {
       .filter((node) => neighbors.has(node.id))
       .sort((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
   }, [graph, selectedNode]);
+
+  // 路径高亮：起点与当前选中之间的最短路径（图里连不上就是连不上）。
+  const pathNodes = useMemo(() => {
+    if (!pathFrom || !selectedId || pathFrom === selectedId) return null;
+    return shortestPath(graph, pathFrom, selectedId);
+  }, [graph, pathFrom, selectedId]);
+  const pathIds = useMemo(
+    () => (pathNodes ? pathNodes.map((node) => node.id) : null),
+    [pathNodes],
+  );
 
   // 有记忆节点才值得画：一条记忆只是一根连到用户的线，图上是空的结构。
   const hasGraph = graph.nodes.length > 0;
@@ -182,10 +196,36 @@ export function GraphPage() {
                 graph={graph}
                 activeId={activeId}
                 dimOthers={dimOthers}
+                highlightIds={pathIds}
                 onHover={(node) => setHoverId(node?.id ?? null)}
                 onActivate={(node) => setSelectedId(node?.id ?? null)}
                 className="h-[400px] w-full overflow-hidden rounded-xl border border-border-muted bg-background-subtle sm:h-[480px]"
               />
+            </section>
+
+            {/* 右栏：搜索 / 问答 / 路径面板 + 节点列表。
+                两者在**同一个栏**里（不是各自一个 grid item）—— 否则 grid 会把
+                节点列表挤到画布下面那一行，右栏下半截空着，页面看起来散了。 */}
+            <div className="space-y-6">
+            {/* 搜索 / 问答 / 路径面板（ADR-0039 §8.2）：把图变成「会教人的图谱」——
+                答案全是从图里算出来的结构事实，不引入 LLM。 */}
+            <section className="animate-editorial-fade-up rounded-2xl border border-border bg-card p-5">
+              <MemoryGraphPanels
+                graph={graph}
+                selectedId={selectedId}
+                pathFrom={pathFrom}
+                onSelect={setSelectedId}
+                onPathFromChange={setPathFrom}
+              />
+              {pathFrom ? (
+                <button
+                  type="button"
+                  onClick={() => setPathFrom(null)}
+                  className="mt-3 min-h-11 text-body text-foreground-muted underline decoration-border-emphasis underline-offset-2 hover:text-foreground-intense focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                >
+                  {t("取消路径起点")}
+                </button>
+              ) : null}
             </section>
 
             {/* 节点列表：canvas 的键盘与读屏等价物。每个节点是一个真按钮。 */}
@@ -289,6 +329,7 @@ export function GraphPage() {
                 </ul>
               </div>
             </section>
+            </div>
           </div>
         </>
       )}
