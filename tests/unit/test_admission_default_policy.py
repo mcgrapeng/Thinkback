@@ -31,16 +31,21 @@ def _settings(**overrides: object) -> Settings:
 
 
 def test_the_admission_layer_is_off_by_default() -> None:
-    """存量部署升级后行为不变 —— 默认关，且不要求任何可信头。"""
+    """环境变量未显式给出时为 ``None``（交给持久策略决定），构造期不强求可信头。
+
+    B2（规格 §3）：新库首次迁移把持久策略写 ``True``、存量升级写 ``False``。
+    显式设 ``False`` 时准入关闭、同样不要求可信头。
+    """
     settings = _settings()
 
-    assert settings.memory_admission_enabled is False
+    assert settings.memory_admission_enabled is None
+    assert _settings(memory_admission_enabled=False).memory_admission_enabled is False
     assert settings.trusted_requester_header == ""
     assert settings.trusted_groups_header == ""
 
 
 def test_the_default_configuration_is_valid() -> None:
-    """默认配置必须能构造出来（默认关 ⇒ 不触发可信源约束）。"""
+    """默认配置（未显式指定）必须能构造出来 —— 有效值与可信头约束在装配时判定。"""
     assert _settings() is not None
 
 

@@ -30,6 +30,7 @@ from thinkback.domain.memory_types import (
 )
 from thinkback.domain.policy_validation import conflict_policy_findings
 from thinkback.domain.summarization import SummaryComposer
+from thinkback.infra.admission_policy import resolve_admission_decision
 from thinkback.infra.config import Settings, settings
 from thinkback.infra.llm import OpenAICompatibleLLMClient
 from thinkback.memory.backends import MemoryBackend
@@ -288,7 +289,14 @@ def get_memory_service() -> MemoryService:
                     # 显式打开。开了之后请求必须带 requester —— 不带的请求
                     # 一律 fail-closed 拒绝。
                     admission_layer=(
-                        DefaultAdmissionLayer() if settings.memory_admission_enabled else None
+                        DefaultAdmissionLayer()
+                        if resolve_admission_decision(
+                            explicit_enabled=settings.memory_admission_enabled,
+                            trusted_requester_header=settings.trusted_requester_header,
+                            trusted_groups_header=settings.trusted_groups_header,
+                            database_url=settings.database_url,
+                        ).enabled
+                        else None
                     ),
                 )
                 service_log.info("memory service initialized")

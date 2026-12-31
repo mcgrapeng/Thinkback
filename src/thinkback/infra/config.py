@@ -177,13 +177,11 @@ class Settings(BaseSettings):
     # 开启后，服务层装上默认准入层：请求带 ``requester`` 时，可见性按
     # 写入时落的受众标签判定；不带的请求**一律拒绝**（fail-closed）。
     #
-    # 为什么默认关闭而不是默认开：
-    # - 开启后，**没有受众标签的历史数据一律不可见**（fail-closed）。
-    #   存量库直接打开会看起来像「记忆全丢了」。
-    # - 开启后，一次召回会变成 N 次引擎查询（N = 请求者受众数）。
-    #
-    # 所以默认关，由接入方在确认数据已带标签后显式打开。
-    memory_admission_enabled: bool = False
+    # 默认 ``None`` = 「未显式设置」：实际开关由数据库持久策略决定
+    # （新库首次迁移写 True，存量库首次迁移写 False，运维可用 CLI 切换）。
+    # 显式设为 True 时仍然强制要求可信身份源（下面校验器在构造期拦截）。
+    # 优先级与回落规则见 ``infra/admission_policy.py``。
+    memory_admission_enabled: bool | None = None
 
     # ── 写入调度 ──────────────────────────────────────────────────────
     memory_l3_write_mode: Literal["sync", "async"] = "async"
@@ -298,6 +296,15 @@ class Settings(BaseSettings):
     grpc_shutdown_grace_seconds: float = 5.0
 
     # ── 字段校验 ──────────────────────────────────────────────────────
+    @field_validator("memory_admission_enabled", mode="before")
+    @classmethod
+    def empty_admission_env_means_unset(cls, value: object) -> object:
+        """空字符串（常见 ConfigMap 占位写法）与 ``None`` 一样 = 未显式设置。"""
+
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("memory_engine")
     @classmethod
     def validate_memory_engine(cls, value: str) -> str:
@@ -346,28 +353,28 @@ class Settings(BaseSettings):
         不是运行期降级 —— 降级意味着服务起来了但隔离没生效，而没人会去看
         那条 warning（ADR-0033 §1）。
 
-        **存量部署不受影响**：``memory_admission_enabled`` 默认 ``false``，
-        关着时不要求任何可信头，既有部署升级后行为不变。
+        所以：有效开关为开 ⇒ 必须配可信 requester 与 groups 头。**启动期失败**，
+        不是运行期降级 —— 降级意味着服务起来了但隔离没生效，而没人会去看
+        那条 warning（ADR-0033 §1）。
+
+        **优先级**（B2）：``memory_admission_enabled`` 为 ``None`` 表示「未显式
+        设置」，此处不拦 —— 真正的有效值在 ``dependencies.get_memory_service()``
+        按 ``infra/admission_policy.py`` 解析（读数据库持久策略行），那时仍做
+        同一遍可信头校验，缺头照样让 lifespan 失败（服务起不来）。存量库由迁移
+        写入 ``False``，升级后行为不变。
         """
-        if not self.memory_admission_enabled:
+        if self.memory_admission_enabled is not True:
             return self
-        missing = [
-            name
-            for name, value in (
-                ("TRUSTED_REQUESTER_HEADER", self.trusted_requester_header),
-                ("TRUSTED_GROUPS_HEADER", self.trusted_groups_header),
+        from thinkback.infra.admission_policy import assert_trusted_identity_configured
+
+        try:
+            assert_trusted_identity_configured(
+                enabled=True,
+                trusted_requester_header=self.trusted_requester_header,
+                trusted_groups_header=self.trusted_groups_header,
             )
-            if not value.strip()
-        ]
-        if missing:
-            raise ValueError(
-                "MEMORY_ADMISSION_ENABLED=true requires a trusted identity source: "
-                f"missing {', '.join(missing)}. "
-                "Without it the requester identity comes from the request body — "
-                "any caller can claim another requester's identity and read their "
-                "private memories (ADR-0033). Either configure the trusted headers "
-                "or set MEMORY_ADMISSION_ENABLED=false."
-            )
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
         return self
 
     @field_validator("memory_l3_executor_workers")

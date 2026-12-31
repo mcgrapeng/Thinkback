@@ -3,6 +3,14 @@
 **Status:** implemented
 **验收测试:** `tests/unit/test_admission_default_policy.py`; `tests/unit/test_recall_admission_e2e.py`; `tests/unit/test_trusted_user_binding.py`; `tests/unit/test_access_grant_migration.py`
 
+> **本条已被 [ADR-0037](0037-admission-default-bootstrap-policy.md) 部分修订。**
+> 不变的是 §1 的约束（开准入 ⇒ 必须配可信身份源 ⇒ 启动失败）。
+> 被修订的是**默认取值与取值来源**：「准入默认关」改为
+> **「全新部署默认开、存量升级保持关，由运维显式切换」**，
+> 判据用 `alembic_version`（全新库 vs 存量库），不再依赖人工声明部署形态。
+> 下面 §1/§2 中「默认关」「判定不了存量 vs 新部署」的表述保留原样以便追溯，
+> 但**已不是现行口径** —— 现行口径见 ADR-0037 与 `infra/admission_policy.py`。
+
 本条裁决 spec §15 任务 3 的「两条路择一」：**A（新部署档默认开准入 + 插件形态必须配可信身份源）**
 与 **B（仅改文档不翻默认）**。结论是 **A 的收窄版**——采纳 A 的「默认开」与
 「插件形态必须配可信身份源」，但**不引入「部署档」这个新概念**（理由见 §3）。

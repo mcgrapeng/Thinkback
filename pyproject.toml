@@ -61,6 +61,7 @@ dev = [
 thinkback-mcp = "thinkback.mcp.__main__:main"
 thinkback-verify-erase = "thinkback.cli.verify_erase:main"
 thinkback-verify-audit = "thinkback.cli.verify_audit:main"
+thinkback-admin = "thinkback.cli.admin:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -238,3 +238,19 @@ class AdminAuditRecord(Base):
     prev_hash: Mapped[str] = mapped_column(String(64), default="")
     #: 本条内容的散列。见 ``domain/audit_chain.py``。
     entry_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+
+
+class RuntimePolicyRecord(Base):
+    """运行期持久策略（B2）：当前只有 ``policy_key='admission'`` 一行。
+
+    与 ``Settings`` 的分工：环境变量显式给了就用环境变量（最高优先）；
+    没给时读本表。Alembic 迁移负责在首次建表时区分「新库」与「存量库」
+    并写入初值；运维用 ``thinkback-admin migrate-admission`` 改它。
+    """
+
+    __tablename__ = "ins_runtime_policy"
+
+    policy_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

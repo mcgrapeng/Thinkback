@@ -169,9 +169,13 @@ degrades visibly on each. Check what a given deployment actually gets with
 `GET /v2/memory/l3/background-status` and the `degradation_reasons` on every recall.
 
 Also worth stating plainly: the vector store is still Milvus-bound in the default adapter
-(ADR-0019 is `partially implemented`), and `retention`, `decay` and `admission` all ship
-**off** — enabling admission also requires configuring a trusted identity source, otherwise
-the service refuses to start (ADR-0033).
+(ADR-0019 is `partially implemented`), and `retention` and `decay` ship **off** — they are
+policy decisions, and turning them on by default would delete enterprise data on someone
+else's schedule. The `admission` layer is different: a **fresh deployment turns it on by
+default** (pre-retrieval admission + no-identity rejection), while an **existing
+deployment keeps it off** until an operator explicitly opts in with
+`thinkback-admin migrate-admission --yes`. Either way, enabling it also requires a
+trusted identity source, otherwise the service refuses to start (ADR-0033, ADR-0037).
 
 ### We don't compete on agent-memory capability leaderboards
 

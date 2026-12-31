@@ -146,8 +146,11 @@ API 在 `:7002`，治理台在 `:7001`。端口被占用时自动顺延。
 `GET /v2/memory/l3/background-status` 与每次召回的 `degradation_reasons` 查。
 
 还有两件要说清楚的：默认适配器的向量库**仍绑定 Milvus**（ADR-0019 标的是
-`partially implemented`）；`retention`、`decay`、`admission` 三个开关**默认全关** ——
-而打开准入还必须同时配可信身份源，否则服务拒绝启动（ADR-0033）。
+`partially implemented`）；`retention`、`decay` 两个开关**默认关闭** —— 它们是策略
+决策，默认打开会按别人的时间表删企业数据。而 `admission` 不同：**全新部署默认开启**
+（检索前准入 + 无身份拒绝），**存量部署保持关闭**，直到运维显式跑
+`thinkback-admin migrate-admission --yes` 才打开。两种情况下打开准入都必须配可信身份源，
+否则服务拒绝启动（ADR-0033、ADR-0037）。
 
 ### 我们不参加代理记忆能力的排行榜
 
