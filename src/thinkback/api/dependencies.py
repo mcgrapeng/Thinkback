@@ -273,6 +273,7 @@ def get_memory_service() -> MemoryService:
                     backend=backend,
                     engine=get_memory_engine(backend, settings),
                     mem0_infer_facts=settings.memory_infer_facts,
+                    rerank_enabled=settings.memory_rerank_enabled,
                     registry_provider=build_registry_provider(settings),
                     l3_write_mode=settings.memory_l3_write_mode,
                     l3_executor_workers=settings.memory_l3_executor_workers,

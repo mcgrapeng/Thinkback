@@ -191,10 +191,13 @@ mutation-audit-ui:
 eval:
 	uv run --group dev python tests/script/run_self_contained_evaluation.py
 	uv run --group dev python tests/script/eval/check_baseline.py
-	uv run --group dev python tests/script/eval/run_semiconductor_evaluation.py
+	uv run --group dev python tests/script/run_semiconductor_evaluation.py
 	uv run --group dev python tests/script/eval/check_baseline.py \
 		--report-dir docs/memory/report/semiconductor \
 		--baseline tests/eval/baseline_semiconductor.json
+	# 确定性抽取回归集的地板（B5 第 2 步）：秒级、确定性，失败即红。
+	# 与上面几项的区别：那些测「评测结果」，这项测「Thinkback 自己的抽取链路」。
+	uv run --group dev python tests/script/eval/check_extraction_floor.py
 
 # 治理评测的**外部可复核性**：跑一遍，与入库的参考产物逐字比对。
 # 与 eval 的区别：eval 看的是「通过率有没有跌」，这条看的是「结果与参考

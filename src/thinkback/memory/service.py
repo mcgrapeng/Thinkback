@@ -39,6 +39,7 @@ from thinkback.domain.classification import (
     strictest_classification,
 )
 from thinkback.domain.engine import (
+    RERANK_SCORE_KEY,
     EngineCapabilities,
     EngineScope,
     EraseReceipt,
@@ -395,6 +396,22 @@ class _RebuildDeleteCutoffs:
         )
 
 
+def _rerank_score_of(item: RecallHit) -> float | None:
+    """引擎给出的重排分（ADR-0038）；没有就返回 ``None``。
+
+    **不猜**：只有引擎自己在分数分解里给了这个键，才认为它做了相关性判断。
+    服务层自己算一个「重排分」会是「看起来有排序、其实是我们编的」。
+    """
+
+    details = item.breakdown
+    if not isinstance(details, dict):
+        return None
+    value = details.get(RERANK_SCORE_KEY)
+    if isinstance(value, int | float):
+        return float(value)
+    return None
+
+
 class MemoryService:
     """三层记忆服务核心编排器
 
@@ -446,6 +463,7 @@ class MemoryService:
         engine: MemoryEngine | None = None,
         history_source: HistorySource | None = None,
         mem0_infer_facts: bool = True,
+        rerank_enabled: bool = False,
         registry_provider: Callable[[str], MemoryTypeRegistry] | None = None,
         l3_write_mode: Literal["sync", "async"] = "sync",
         l3_executor: ThreadPoolExecutor | None = None,
@@ -532,6 +550,8 @@ class MemoryService:
         # 后续如需热读缓存，加在仓库层（SQLite materialized view 或专用 KV），
         # 不放服务层。
         self.mem0_infer_facts = mem0_infer_facts
+        # 候选池内重排（B5 第 1 步）。默认关：重排会改变召回结果。
+        self.rerank_enabled = rerank_enabled
         # 写入后回读校验（P0）：引擎谎报成功时不得把未落盘的记忆当事实。
         # 口径与擦除复核 ``_present_backend_ids`` 同源 —— 宁可任务失败重试，
         # 也不谎报完成。
@@ -2479,6 +2499,14 @@ L2 更新 (缓存失效)
                     source=self.engine.engine_id,
                     memory_id=indexed_memory.memory_id,
                     score=item.score,
+                    # 引擎自己的重排分（ADR-0038）。**只有引擎给了才带** ——
+                    # 服务层不自己编相关性判断。没带时 L3 仍按引擎综合分排序。
+                    rerank_score=(
+                        float(rerank_score)
+                        if self.rerank_enabled
+                        and (rerank_score := _rerank_score_of(item)) is not None
+                        else None
+                    ),
                     metadata=l3_metadata,
                     recall_count=getattr(indexed_memory, "recall_count", 0) or 0,
                     last_recalled_at=getattr(indexed_memory, "last_recalled_at", None),

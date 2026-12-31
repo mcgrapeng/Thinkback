@@ -300,6 +300,13 @@ class WriteEvent(NamedTuple):
     metadata: Mapping[str, Any] = {}
 
 
+#: 引擎给出的**重排分**在 ``breakdown`` 里的键（ADR-0038）。
+#:
+#: 只有引擎自己给了这个键，才认为它做了「这个候选与本次查询更相关」的判断。
+#: 服务层不自己编相关性判断 —— 那会是「看起来有排序、其实是我们猜的」。
+RERANK_SCORE_KEY = "reranker_score"
+
+
 class RecallHit(NamedTuple):
     """一条召回结果。
 

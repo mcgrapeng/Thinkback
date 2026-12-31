@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "description": "确定性抽取回归集（B5 第 2 步，L1 层）。测的是 Thinkback 自己的抽取链路：宽容解析、类型判定、归属校验、中文合规、空抽率 —— 不是 LLM 的能力，所以可离线复现并进 make check。LLM 侧的质量由 L2 真实栈抽样层负责。",
+  "cases": [
+    {
+      "id": "plain_json",
+      "why": "基线形状：标准 JSON，模型最常见的一种输出",
+      "messages": [{"role": "user", "content": "我在杭州做半导体设备，负责 RCA 槽验收"}],
+      "llm_output": "{\"memory\": [{\"id\": \"1\", \"text\": \"用户的工作地点是杭州\"}, {\"id\": \"2\", \"text\": \"用户负责半导体设备的RCA槽验收\"}]}",
+      "expect_candidates": 2,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "fenced_json",
+      "why": "模型常把 JSON 包在 markdown 代码块里（解析器的 _FENCED 分支）",
+      "messages": [{"role": "user", "content": "我偏好用深色主题"}],
+      "llm_output": "```json\n{\"memory\": [{\"id\": \"1\", \"text\": \"用户偏好深色主题\"}]}\n```",
+      "expect_candidates": 1,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "fullwidth_quotes",
+      "why": "中文端点常见全角引号（形状救回分支）：原文解析失败时归一化再试一次",
+      "messages": [{"role": "user", "content": "我的部门是设备二部"}],
+      "llm_output": "{“memory”: [{“id”: “1”, “text”: “用户的部门是设备二部”}]}",
+      "expect_candidates": 1,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "alternative_key",
+      "why": "模型偶发换键名（results 而非 memory）：键名兜底分支",
+      "messages": [{"role": "user", "content": "我负责良率分析"}],
+      "llm_output": "{\"results\": [{\"id\": \"1\", \"text\": \"用户负责良率分析\"}]}",
+      "expect_candidates": 1,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "partial_candidate_dropped",
+      "why": "逐条判定：一条候选缺字段只丢那一条，不整批判废",
+      "messages": [{"role": "user", "content": "我在深圳做封装测试"}],
+      "llm_output": "{\"memory\": [{\"id\": \"1\", \"text\": \"用户的工作地点是深圳\"}, {\"id\": \"2\"}]}",
+      "expect_candidates": 1,
+      "expect_dropped": 1,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "empty_is_not_failure",
+      "why": "寒暄抽不出事实是正常的（min_candidates=0）：空结果不是失败",
+      "messages": [{"role": "user", "content": "好的"}],
+      "llm_output": "{\"memory\": []}",
+      "expect_candidates": 0,
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "chinese_fact_kept",
+      "why": "中文合规：中文事实必须原样保留（不截断、不转写）",
+      "messages": [{"role": "user", "content": "我们厂在绍兴有三条产线"}],
+      "llm_output": "{\"memory\": [{\"id\": \"1\", \"text\": \"用户的工厂在绍兴有三条产线\"}]}",
+      "expect_candidates": 1,
+      "expect_chinese_kept": ["绍兴", "三条产线"],
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "no_assistant_content",
+      "why": "只取受信角色（source_roles=['user']）：assistant 的话不是用户的事实",
+      "messages": [
+        {"role": "user", "content": "我住南京"},
+        {"role": "assistant", "content": "好的，我记住了您住南京"}
+      ],
+      "llm_output": "{\"memory\": [{\"id\": \"1\", \"text\": \"用户居住地是南京\"}]}",
+      "expect_candidates": 1,
+      "expect_transcript_excludes": ["好的，我记住了"],
+      "expect_payload_parsed": true
+    },
+    {
+      "id": "garbage_output_dropped",
+      "why": "模型输出全废：候选为零、payload 未解析 —— 必须能被观测到（dropped 计数）",
+      "messages": [{"role": "user", "content": "我负责设备维护"}],
+      "llm_output": "这不是 JSON，只是一段说明文字。",
+      "expect_candidates": 0,
+      "expect_payload_parsed": false
+    },
+    {
+      "id": "cjk_quotes_inside_value",
+      "why": "值内合法的全角引号不该被归一化破坏（归一化只在原文解析失败时兜底）",
+      "messages": [{"role": "user", "content": "我说的“良率”指标"}],
+      "llm_output": "{\"memory\": [{\"id\": \"1\", \"text\": \"用户关注的指标是“良率”\"}]}",
+      "expect_candidates": 1,
+      "expect_chinese_kept": ["良率"],
+      "expect_payload_parsed": true
+    }
+  ]
+}

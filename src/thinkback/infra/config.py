@@ -171,6 +171,16 @@ class Settings(BaseSettings):
     # thinkback 的 P0 槽位逻辑负责结构化抽取。
     # 适用场景：embedding-only endpoint、LLM 暂不可用、生产灰度观察。
     memory_infer_facts: bool = True
+    # 候选池内重排（B5 第 1 步）。**默认关**。
+    #
+    # 为什么默认关：重排会改变召回结果（哪几条进上下文、哪几条被裁掉）——
+    # 那是行为变更，必须显式开启。
+    #
+    # 开了之后也只有**引擎自己给了重排分**（Hindsight 的
+    # ``RecallScores.reranker``）时才真的重排；mem0 OSS 的分数分解里没有
+    # 重排分量（它的 rerank 替换排序但不给分），此时保持引擎原序 ——
+    # 服务层不自己编相关性判断。
+    memory_rerank_enabled: bool = False
 
     # ── 召回准入（ADR-0022）────────────────────────────────────────────
     #

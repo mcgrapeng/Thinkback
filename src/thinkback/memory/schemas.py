@@ -592,6 +592,13 @@ class MemoryItem(BaseModel):
         default=None, description="L3 记忆的业务记忆 ID；非 L3 可为空。"
     )
     score: float | None = Field(default=None, description="L3 语义检索分数；非 L3 可为空。")
+    rerank_score: float | None = Field(
+        default=None,
+        description=(
+            "L3 引擎给出的重排分（ADR-0038）。**只有引擎自己给了才非空** —— "
+            "服务层不自己编相关性判断。没有它时 L3 仍按引擎综合分排序。"
+        ),
+    )
     metadata: dict[str, Any] = Field(default_factory=dict, description="召回项附加元数据。")
     recall_count: int = Field(
         default=0,

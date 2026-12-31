@@ -373,3 +373,51 @@ def test_clip_keeps_newest_l1_turns_when_budget_is_tight() -> None:
     )
 
     assert [item.source for item in result] == ["r3"]
+
+
+def test_l3_ordering_prefers_the_engine_rerank_score_when_present() -> None:
+    """**引擎重排分主导 L3 排序**（ADR-0038）。
+
+    为什么它必须压过引擎综合分：综合分是「语义 + BM25 + entity」的融合分，
+    而重排分是「这个候选与**本次查询**更相关」的判断 —— 后者更具体。
+    """
+    now = _now()
+    # 语义分高但重排分低的那条，应该排在重排分高的后面。
+    semantically_strong = MemoryItem(
+        layer="L3",
+        content="fact A",
+        memory_id="m-semantic",
+        score=0.95,
+        rerank_score=0.10,
+    )
+    reranked_first = MemoryItem(
+        layer="L3",
+        content="fact B",
+        memory_id="m-rerank",
+        score=0.20,
+        rerank_score=0.90,
+    )
+    result = dedupe_and_clip(
+        [semantically_strong, reranked_first], token_budget=1200, now=now
+    )
+    assert [item.memory_id for item in result] == ["m-rerank", "m-semantic"]
+
+
+def test_l3_ordering_falls_back_to_the_engine_score_without_rerank_scores() -> None:
+    """没有重排分 ⇒ 保持原口径（引擎综合分主导），行为零变更。"""
+    now = _now()
+    high = MemoryItem(layer="L3", content="fact A", memory_id="m-high", score=0.9)
+    low = MemoryItem(layer="L3", content="fact B", memory_id="m-low", score=0.2)
+    result = dedupe_and_clip([low, high], token_budget=1200, now=now)
+    assert [item.memory_id for item in result] == ["m-high", "m-low"]
+
+
+def test_l3_items_without_a_rerank_score_rank_after_those_with_one() -> None:
+    """「没有这个判断」≠「判断为零」—— 缺失的重排分排在最后。"""
+    now = _now()
+    without = MemoryItem(layer="L3", content="fact A", memory_id="m-none", score=0.99)
+    with_low = MemoryItem(
+        layer="L3", content="fact B", memory_id="m-low", score=0.10, rerank_score=0.01
+    )
+    result = dedupe_and_clip([without, with_low], token_budget=1200, now=now)
+    assert [item.memory_id for item in result] == ["m-low", "m-none"]

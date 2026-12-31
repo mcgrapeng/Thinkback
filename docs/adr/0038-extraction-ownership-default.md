@@ -1,11 +1,29 @@
 # 抽取权收回为默认路径：own 抽取默认、mem0 降为嵌入与检索
 
-**Status:** proposed
-**验收测试:** `tests/unit/test_own_extraction.py`（既有用例，默认切换待落地）；`tests/script/eval_extraction_mode_ab.py`（既有 A/B 脚本）
+**Status:** partially implemented
+**验收测试:** `tests/unit/test_rerank_wiring.py`; `tests/unit/test_recall_policy.py`; `tests/unit/test_extraction_regression.py`; `tests/script/eval/check_extraction_floor.py`
 
-本条是执行规格 §2.3 的落定，**尚未实现** —— 实现是 B5 / B6 两批工作。
-列在这里是为了让 ADR 编号保持连续（契约测试要求 0001 起的连续序列），
-并把「为什么是三步、顺序不可颠倒」写清楚，免得后面的人把它压成一步。
+本条是执行规格 §2.3 的落定。**第 1、2 步已实现（B5），第 3 步（切 own 为默认）
+未实现（B6）** —— 所以状态是 `partially implemented`。
+
+**进度**
+
+| 步 | 状态 | 落地物 |
+| --- | --- | --- |
+| 1 · 补 rerank | ✅ 已落地 | 引擎重排分进 L3 排序键（`domain/recall_policy.py` + `memory/schemas.py` 的 `rerank_score`）；开关 `MEMORY_RERANK_ENABLED`（**默认关**） |
+| 2 · 确定性回归集与硬地板 | ✅ 已落地 | `tests/eval/extraction_cases.json`（10 个用例）+ `tests/eval/extraction_floor.json`（地板）+ `tests/script/eval/check_extraction_floor.py`（接进 `make eval`） |
+| 3 · own 抽取切默认 | ⏳ 未实现 | B6 |
+
+**顺序的修正**：规格原写「1 → 2 → 3」，实际依赖是 **2 → 1 → 3** ——
+第 1 步的门槛（「rerank 后排序质量不得低于当前排序」）**需要第 2 步的测量**才能判。
+先做第 2 步（回归集与地板），再在它的测量下做第 1 步，最后切第 3 步。
+
+**第 1 步的一个实测结论**：候选列表重排**无效** —— 服务层在
+`domain/recall_policy.py::_order_items` 里有一层自己的 L3 排序（按引擎综合分
+`score`），会把候选列表的重排**覆盖掉**。所以重排必须作用在**排序键**上：
+`MemoryItem.rerank_score`（引擎自己的重排分）作为 L3 排序的**第一键**，
+没有它时保持原口径（引擎综合分），缺失重排分排在**最后**（「没有这个判断」
+不等于「判断为零」）。
 
 ## 背景
 

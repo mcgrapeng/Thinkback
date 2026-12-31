@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "description": "确定性抽取回归集的地板（B5 第 2 步）。数值由 tests/eval/extraction_regression.py 实测基线后设定，不是拍脑袋的。低于地板 = 缺陷（红），不是 warning。",
+  "measured_at": "2026-12-31",
+  "measured_baseline": {
+    "total_cases": 10,
+    "candidate_match_rate": 1.0,
+    "payload_parse_rate": 0.9,
+    "empty_rate": 0.2,
+    "chinese_retention_rate": 1.0,
+    "role_filter_rate": 1.0,
+    "dropped_total": 3
+  },
+  "floors": {
+    "candidate_match_rate": 1.0,
+    "payload_parse_rate": 0.8,
+    "empty_rate": 0.3,
+    "chinese_retention_rate": 1.0,
+    "role_filter_rate": 1.0,
+    "dropped_total_max": 4
+  },
+  "why": {
+    "candidate_match_rate": "1.0：候选数与期望完全一致是这条链路该做到的（宽容解析的每一类分支都被用例钉住）。允许回撤会让解析器的静默丢事实重新变成绿的。",
+    "payload_parse_rate": "0.8：实测 0.9（10 个用例里 1 个故意是全废输出）。留 0.1 的余量给将来新增的『预期解析失败』用例。",
+    "empty_rate": "0.3：实测 0.2（寒暄 + 全废输出各一个）。这是**上限** —— 空抽率涨说明该抽的没抽出来（ADR-0004 记的历史教训：精简指令时空抽率 1.00）。",
+    "chinese_retention_rate": "1.0：中文片段丢失是硬缺陷（ADR-0004：中文 BM25 与分词问题都是历史教训）。不给余量。",
+    "role_filter_rate": "1.0：受信角色过滤失效 = assistant 的话被当成用户事实记下来 = 污染。不给余量。",
+    "dropped_total_max": "4：实测 3（一条缺字段的候选 + 全废输出的丢弃）。可观测的丢弃本身是**好**的（模型给了但没吃下要能看见），所以它是上限不是下限。"
+  }
+}
