@@ -47,6 +47,7 @@ Thinkback 的 L3 事实是**扁平**的：一行 `ins_memory`，一个 `memory_t
 ```python
 class MemoryEntityEdgeRecord(Base):
     """实体-事实边：一条事实讲哪个实体。"""
+
     __tablename__ = "ins_memory_entity_edge"
 ```
 
