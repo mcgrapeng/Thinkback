@@ -27,6 +27,7 @@ from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.entities import (
     AdminAuditEntry,
     JournalEntry,
+    MemoryEntityEdge,
     MemoryIndexEntry,
     RecallInputs,
     SummaryEntry,
@@ -220,6 +221,37 @@ class MemoryRepository(Protocol):
         ...
 
     def list_memories(self, user_id: str, memory_scope_id: str) -> list[MemoryIndexEntry]: ...
+
+    # ── 实体-事实边（B7(a) / ADR-0042）──────────────────────────────────
+    #
+    # 边是**派生数据**（可重建）：它不参与删除的权威判据（权威是
+    # ``ins_memory``），但必须跟着删除一起消失 —— 否则图上留下悬空边。
+
+    def add_entity_edges(
+        self,
+        *,
+        memory_id: str,
+        user_id: str,
+        memory_scope_id: str = "thinkback",
+        entity_names: tuple[str, ...] | list[str],
+        entity_kind: str = "attribute",
+    ) -> list[MemoryEntityEdge]:
+        """落这条事实的边（**幂等**：同一目标只留一条）。"""
+        ...
+
+    def list_entity_edges(
+        self,
+        *,
+        user_id: str | None,
+        memory_scope_id: str = "thinkback",
+        entity_name: str | None = None,
+    ) -> list[MemoryEntityEdge]:
+        """列作用域内的边（``user_id=None`` = 全部用户）。"""
+        ...
+
+    def delete_entity_edges_for_memories(self, memory_ids: list[str]) -> int:
+        """删掉这些事实的边（事实删除时调用；事实本身不在这里删）。"""
+        ...
 
     def get_active_memory_by_backend_id(
         self, user_id: str, memory_scope_id: str, backend_memory_id: str
