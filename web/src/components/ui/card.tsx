@@ -49,7 +49,10 @@ function CardTitle({ className, ...props }: React.ComponentProps<"h2">) {
   return (
     <h2
       data-slot="card-title"
-      className={cn("text-lg font-semibold leading-snug", className)}
+      // 卡片标题统一 16px（text-base）：旧实现默认 18px 而 8/11 处调用点手写
+      // text-base 覆盖、1 处写 text-sm、接入协议另有 6 处裸 h2 写 text-lg ——
+      // 同一层级实测并存 14/16/18 三档。默认定在 16，调用点不再逐处覆盖。
+      className={cn("text-base font-semibold leading-snug", className)}
       {...props}
     />
   );

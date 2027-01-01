@@ -105,7 +105,7 @@ export function DistributionBars({
         <CardHeader className="border-b border-border-muted pb-3">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <div>
-              <CardTitle className="text-base">{t(title)}</CardTitle>
+              <CardTitle>{t(title)}</CardTitle>
               <CardDescription className="text-body">{t(description)}</CardDescription>
             </div>
             {/* hero 的总数用展示字号：这是整页最大的分布，数字应该撑得起那块宽度。 */}
@@ -160,7 +160,7 @@ export function DistributionBars({
     <Card className={className}>
       <CardHeader className="pb-2">
         <div className="flex items-baseline justify-between gap-3">
-          <CardTitle className="text-sm">{t(title)}</CardTitle>
+          <CardTitle>{t(title)}</CardTitle>
           <p className="text-2xl font-semibold tabular-nums text-foreground-intense">
             {total.toLocaleString()}
           </p>

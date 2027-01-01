@@ -446,7 +446,7 @@ export function OverviewPage() {
       {/* 服务身份 */}
       <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "140ms" }}>
         <CardHeader className="border-b border-border-muted pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2">
             <Server aria-hidden="true" className="size-4" /> {t("服务身份")}
           </CardTitle>
           <CardDescription className="text-body">
@@ -548,7 +548,7 @@ export function OverviewPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "200ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2">
               <ListTodo aria-hidden="true" className="size-4" /> {t("L3 后台写")}
             </CardTitle>
             <CardDescription className="text-body">{t("执行器与队列")}</CardDescription>
@@ -569,7 +569,7 @@ export function OverviewPage() {
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-start justify-between">
               <div>
-                <CardTitle className="flex items-center gap-2 text-base">
+                <CardTitle className="flex items-center gap-2">
                   <Activity aria-hidden="true" className="size-4" /> {t("5min 吞吐")}
                 </CardTitle>
                 <CardDescription className="text-body">
@@ -670,7 +670,7 @@ export function OverviewPage() {
         <Card variant="elevated" className="animate-editorial-fade-up" style={{ animationDelay: "280ms" }}>
           <CardHeader className="border-b border-border-muted pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base">{t("最近治理动作")}</CardTitle>
+              <CardTitle>{t("最近治理动作")}</CardTitle>
               {/* min-h-11：旧实现是纯文本链接，实测 60.7×16px，触屏上点不准。 */}
               <AppLink
                 to="/audit"

@@ -597,7 +597,10 @@ export function MemoriesPage() {
                           </strong>
                         </span>
                       </span>
-                      <span className="block text-lg leading-snug text-foreground-intense mb-2 line-clamp-2">
+                      {/* 正文 15px（text-body）：旧实现 text-lg(18px)，50 条列表正文全部
+                          超出 DESIGN.md §3 的正文档，且与 15px 的元信息行、页头描述
+                          形成三档近距离混排。 */}
+                      <span className="block text-body leading-snug text-foreground-intense mb-2 line-clamp-2">
                         {memory.memory_text}
                       </span>
                       <span className="flex w-full flex-wrap items-center gap-3 text-body text-foreground-muted">

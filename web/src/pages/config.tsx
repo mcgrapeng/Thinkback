@@ -298,7 +298,7 @@ export function ConfigPage() {
                     className={cn("size-2 rounded-full", GROUP_COLORS[group] ?? "bg-neutral")}
                     aria-hidden="true"
                   />
-                  <CardTitle className="text-base">
+                  <CardTitle>
                     {GROUP_LABELS[group] ? t(GROUP_LABELS[group]) : t("其他")}
                   </CardTitle>
                 </div>

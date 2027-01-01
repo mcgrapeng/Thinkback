@@ -267,7 +267,7 @@ export function IntegrationPage() {
           不用卡片：三段连续叙述属于同一段内容，卡片边框不传达层级，只增加视觉噪声
           （DESIGN.md：卡片只在「浮起」表达层级时用）。 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <ShieldCheck className="size-4" /> {t("信任边界")}
         </h2>
         <div className="space-y-3 text-sm leading-relaxed text-foreground-muted">
@@ -317,7 +317,7 @@ export function IntegrationPage() {
 
       {/* 业务端点 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <BookOpen className="size-4" /> {t("业务端点")}
           <span className="text-sm font-normal text-foreground-muted">
             ({BUSINESS_ENDPOINTS.length})
@@ -336,7 +336,7 @@ export function IntegrationPage() {
 
       {/* 管理端点 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <ListChecks className="size-4" /> {t("管理端点")}
           <span className="text-sm font-normal text-foreground-muted">
             ({ADMIN_ENDPOINTS.length})
@@ -356,7 +356,7 @@ export function IntegrationPage() {
           卡片边框不传达层级，只增视觉噪声（DESIGN.md：卡片只在「浮起」表达层级时用）。
           单列比 2 列更能表达「清单」而非「并列模块」，长文本也好读。 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <Zap className="size-4" /> {t("写入语义与幂等")}
         </h2>
         <dl className="divide-y divide-border-muted border-y border-border-muted">
@@ -438,7 +438,7 @@ export function IntegrationPage() {
 
       {/* Quick Start */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <Code2 className="size-4" /> Quick Start
         </h2>
         <div className="space-y-3">
@@ -465,7 +465,7 @@ export function IntegrationPage() {
 
       {/* 错误码 */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
           <AlertTriangle className="size-4" /> {t("错误码")}
         </h2>
         <Card className="border-border-muted overflow-hidden p-0">

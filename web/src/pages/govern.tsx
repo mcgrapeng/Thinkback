@@ -326,7 +326,7 @@ export function GovernPage() {
       {activeTab === "delete" ? (
         <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-error">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2">
               <Trash2 aria-hidden="true" className="size-4 text-error" />
               {t("删除记忆")}
             </CardTitle>
@@ -509,7 +509,7 @@ export function GovernPage() {
       {activeTab === "update" ? (
         <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-info">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2">
               <Wrench aria-hidden="true" className="size-4 text-info" />
               {t("更新记忆正文")}
             </CardTitle>
@@ -620,7 +620,7 @@ export function GovernPage() {
       {activeTab === "rebuild" ? (
         <Card variant="elevated" className="max-w-2xl animate-editorial-fade-up border-l-[3px] border-l-neutral">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2">
               <RefreshCw aria-hidden="true" className="size-4 text-neutral" />
               {t("重建记忆索引")}
             </CardTitle>

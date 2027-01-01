@@ -197,7 +197,7 @@ export function GraphPage() {
                 <div className="space-y-4">
                   <div>
                     <p className="text-xs text-foreground-muted">{t(KIND_LABEL[selectedNode.kind])}</p>
-                    <p className="mt-1 break-words text-lg font-medium text-foreground-intense">
+                    <p className="mt-1 break-words text-body font-medium text-foreground-intense">
                       {selectedNode.fullLabel}
                     </p>
                   </div>
