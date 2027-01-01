@@ -722,7 +722,12 @@ def case_concurrent_appends_no_data_loss() -> Result:
 
 
 def case_concurrent_same_round_id_is_idempotent() -> Result:
-    """并发：同一 round_id 5 个并发请求 → 只有一个真正入库，其余返回 already_done。"""
+    """并发：同一 round_id 5 个并发请求 → 只有一个真正入库，其余返回 already_done。
+
+    接手者（第一个创建 round 的那个）返回 ``running`` 或 ``completed`` ——
+    取决于它的异步 L3 写入是否已及时完成；两者都合法。幂等的断言是
+    **只有一条 round 入库**。
+    """
     service, _, repo = _new_service()
     t0 = time.perf_counter()
     n = 5
@@ -758,12 +763,23 @@ def case_concurrent_same_round_id_is_idempotent() -> Result:
     elapsed = (time.perf_counter() - t0) * 1000
     completed = sum(1 for r in results if r == "completed")
     already_done = sum(1 for r in results if r == "already_done")
-    passed = len(rounds) == 1 and completed + already_done == n
+    # **接手者合法地返回 ``running``**：5 个并发里，第一个创建 round 后继续
+    # 执行（异步 L3 写入已入队 ⇒ 返回 running），其余 4 个看到任务在跑 ⇒
+    # 返回 already_done。L3 写入若已及时完成，接手者返回的是 completed。
+    #
+    # 两种都合法 —— 判据只该断言**幂等本身**：「只有一条 round 入库」且
+    # 「每个请求都得到了一个终态或 running 的应答，没有谁失败」。
+    # 旧判据（``completed + already_done == n``）把 running 当失败 ⇒
+    # CPU 竞争下接手者的 L3 写入来不及完成时就偶发红 —— 那是**测试的时序
+    # 假设**在现实里不成立，不是幂等被破坏。
+    running = sum(1 for r in results if r == "running")
+    passed = len(rounds) == 1 and completed + already_done + running == n
     return Result(
         "case_concurrent_same_round_id_is_idempotent",
         "并发压力",
         passed,
-        f"statuses={results} rounds_in_db={len(rounds)} completed={completed} already_done={already_done}",
+        f"statuses={results} rounds_in_db={len(rounds)} completed={completed} "
+        f"already_done={already_done} running={running}",
         elapsed,
     )
 
