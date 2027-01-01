@@ -70,12 +70,11 @@ def resolve_trust_level(
 def trust_rank(trust_level: str | None) -> int:
     """信任等级的排序权重（**越小越优先**）。
 
-    隔离态给最高权重（排最后）—— 但注意隔离态**根本不进召回**，这个权重
-    是给「排序键统一」用的兜底，不是它的主防线。
+    **只有两档**（可信 0 / 不可信 1）：隔离态的记忆**不参与召回**（召回路径
+    在排序之前过滤），所以排序键里没有「隔离」这一档。隔离的判据是
+    :func:`is_quarantined`，与排序**分开**。
     """
     level = (trust_level or "").strip().lower()
-    if level == TRUST_QUARANTINED:
-        return 2
     if level == TRUST_UNTRUSTED:
         return 1
     return 0

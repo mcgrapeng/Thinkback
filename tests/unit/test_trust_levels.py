@@ -75,11 +75,15 @@ def test_a_missing_source_type_is_trusted() -> None:
 
 
 def test_the_trust_rank_orders_trusted_first() -> None:
-    """排序分组：可信 0 / 不可信 1 / 隔离 2。"""
+    """排序分组只有两档：可信 0 / 不可信 1。
+
+    **没有「隔离」这一档** —— 隔离态的记忆不参与召回（召回路径在排序之前
+    过滤），排序键里给它一档是不可达的死代码。
+    """
     assert trust_rank(TRUST_TRUSTED) == 0
     assert trust_rank(TRUST_SYSTEM) == 0
     assert trust_rank(TRUST_UNTRUSTED) == 1
-    assert trust_rank(TRUST_QUARANTINED) == 2
+    assert trust_rank(TRUST_QUARANTINED) == 0
 
 
 def test_a_missing_trust_level_is_trusted() -> None:

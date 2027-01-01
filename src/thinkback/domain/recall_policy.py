@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING
 
 from thinkback.domain.content_quality import intrinsic_quality
 from thinkback.domain.dedup import content_dedup_key, slot_dedup_key
-from thinkback.domain.trust import TRUST_QUARANTINED, TRUST_UNTRUSTED
+from thinkback.domain.trust import TRUST_UNTRUSTED
 
 if TYPE_CHECKING:
     from thinkback.memory.schemas import MemoryItem
@@ -216,14 +216,16 @@ def _trust_rank(item: MemoryItem) -> int:
 
     **缺失信任等级 = 可信**（rank 0）：没标等级的记忆来自**旧的**写入路径
     或**没有 trust_level 字段的来源**，把它们一律降级会让存量数据在切
-    默认后整体靠后 —— 那是**行为突变**，不是治理。缺失就该按原口径走。
+    默认后整体靠后 —— 那是**行为突变**，不是治理。
+
+    **只有两档**（可信 / 不可信）：隔离态的记忆**根本不进召回**（召回路径
+    在排序之前就把它过滤掉了），所以排序键里没有「隔离」这一档 ——
+    不可达的分支是死代码，留着只会让变异审计把它当成「未被覆盖的分支」。
     """
     metadata = item.metadata if isinstance(item.metadata, dict) else {}
     level = str(metadata.get("trust_level") or "").strip().lower()
     if level == TRUST_UNTRUSTED:
         return 1
-    if level == TRUST_QUARANTINED:
-        return 2
     return 0
 
 

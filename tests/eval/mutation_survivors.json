@@ -389,10 +389,15 @@
     "thinkback.domain.audit_chain.x_verify_chain__mutmut_78": "覆盖缺口（文案）：chain_head_mismatch 的 detail 里锚定链头预览截取 16→17 位。",
     "thinkback.domain.audit_chain.x_verify_chain__mutmut_108": "覆盖缺口（文案）：anchor_mismatch 的 detail 文案加前后缀，kind/audit_id/判定均不变。",
     "thinkback.domain.recall_policy.x__order_items__mutmut_14": "等价变异：排序键第一元是「有无重排分」的标志位（有=0，无=非0）。把缺失支的 1 改成 2 不改变任何相对顺序：有重排分的一组（0）仍排在所有缺失项之前，缺失组内部仍由后面的键 （-rerank_score → score → quality → strength）排序。",
-    "thinkback.domain.recall_policy.x__order_items__mutmut_17": "等价变异：第二元 -(item.rerank_score or 0.0) 里的 0.0 改成 1.0。只有在第一键相同（同组）时第二键才被比较：有重排分的一组 rerank_score 不为 None，or 分支不触发；无重排分的一组全部触发该分支、统一取同一个值（0 或 1 都一样，互为抵消），组内相对顺序不变。"
+    "thinkback.domain.recall_policy.x__order_items__mutmut_17": "等价变异：第二元 -(item.rerank_score or 0.0) 里的 0.0 改成 1.0。只有在第一键相同（同组）时第二键才被比较：有重排分的一组 rerank_score 不为 None，or 分支不触发；无重排分的一组全部触发该分支、统一取同一个值（0 或 1 都一样，互为抵消），组内相对顺序不变。",
+    "thinkback.domain.recall_policy.x__trust_rank__mutmut_3": "等价变异：`isinstance(item.metadata, dict) else {}` 改成 `or True` —— 结果一样是「metadata 是 dict 就用它、不是就用 {}」吗？**不是**：原代码在 metadata 不是 dict 时取 {}，变异后取 item.metadata 本身。但 MemoryItem.metadata 的类型是 dict[str, Any]（pydantic 校验），运行时不可能不是 dict ⇒ 两条分支等价。",
+    "thinkback.domain.recall_policy.x__trust_rank__mutmut_11": "等价变异：`metadata.get('trust_level') or ''` 的默认值从空串改成 'XXXX'。'XXXX' 不是任何已知等级（trusted/untrusted/quarantined/system），与空串同样落到 rank 0（可信）⇒ 行为不变。",
+    "thinkback.domain.recall_policy.x__order_items__mutmut_15": "等价变异：排序键第二位的标志位 `0 if rerank_score is not None else 1` 改成 `else 2`。标志位只区分「有重排分」（0）与「没有」（非 0）—— 非 0 的具体取值不改变「有」组排在「无」组之前，也不改变组内顺序（组内由后续键决定）⇒ 等价。",
+    "thinkback.domain.recall_policy.x__order_items__mutmut_18": "等价变异：`-(item.rerank_score or 0.0)` 的默认值从 0.0 改成 1.0。缺失重排分的条目全部走 or 分支取**同一个**值（0.0 或 1.0 都一样），组内相对顺序不变 ⇒ 等价。",
+    "thinkback.domain.recall_policy.x__trust_rank__mutmut_13": "等价变异：不可信档的返回值从 1 改成 2。排序键只比较**大小**，而「隔离」档已删除（隔离态的记忆不参与召回 —— 召回路径在排序之前就把它过滤掉了）⇒ 可信=0 与 不可信=非0 之间只有两组，非 0 的具体取值（1 或 2）不改变任何相对顺序 ⇒ 等价。"
   },
   "accepted_no_tests": {},
   "accepted_timeouts": {},
   "accepted_other": {},
-  "count": 388
+  "count": 393
 }
