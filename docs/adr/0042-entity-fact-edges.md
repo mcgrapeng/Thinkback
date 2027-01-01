@@ -139,8 +139,8 @@ class MemoryEntityEdgeRecord(Base):
 | 擦除接线 | `SqlAlchemyMemoryRepository._delete_memory_rows` 在**同一事务**里先删边再删事实 |
 | API | `GET /admin/api/entity-edges`（跨用户读留痕） |
 
-**图谱页接入第四类边**（`attribute`）是 U 线的活：后端端点已就绪
-（`/admin/api/entity-edges`），前端在 `feat/console-visual-stage` 分支接入。
+**图谱页接入第四类边**（`attribute`）已在 `feat/console-visual-stage` 分支落地
+（`a23a243`）：前端经 `GET /admin/api/entity-edges` 取边，只连本页取样内的记忆。
 
 ## 真实 PG 验证（2027-01-01）
 

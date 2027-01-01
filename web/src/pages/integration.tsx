@@ -60,6 +60,7 @@ const ADMIN_ENDPOINTS: EndpointRow[] = [
   { method: "GET", path: "/admin/api/tasks", desc: "任务列表：按状态 / 年龄过滤，分页" },
   { method: "GET", path: "/admin/api/memories", desc: "记忆检索：本地索引的多用户只读视图" },
   { method: "GET", path: "/admin/api/memories/{memory_id}/source", desc: "来源反链：记忆条目 + 指向的回合原文" },
+  { method: "GET", path: "/admin/api/entity-edges", desc: "实体边：这条事实讲哪个实体（ADR-0042）" },
   { method: "POST", path: "/admin/api/delete", desc: "受控删除（幂等语义同业务路由）+ 审计留痕" },
   { method: "POST", path: "/admin/api/update", desc: "受控更新单条记忆 + 审计留痕（只记长度与指纹，不记正文）" },
   { method: "POST", path: "/admin/api/rebuild", desc: "触发 L2 / L3 重建 + 审计留痕" },

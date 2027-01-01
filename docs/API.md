@@ -156,6 +156,7 @@ No authentication; reachable from the internal network only.
 | `GET` | `/admin/api/tasks` | Task list |
 | `GET` | `/admin/api/memories` | Memory list |
 | `GET` | `/admin/api/memories/{memory_id}/source` | Source back-link of a memory |
+| `GET` | `/admin/api/entity-edges` | Entity-fact edges: which entity each fact is about (ADR-0042) |
 | `GET` | `/admin/api/audit` | Audit log |
 | `GET` | `/admin/api/audit/verify` | Verify the audit hash chain (ADR-0036) |
 | `POST` | `/admin/api/delete` | Governance action: delete |
