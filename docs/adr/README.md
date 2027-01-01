@@ -6,7 +6,7 @@
 
 **状态口径**：`proposed`（提案）/ `accepted`（已采纳但未完全落地）/ `implemented`（已实现并有验收测试）/ `partially implemented`（关键路径已落地，仍有明确缺口）/ `superseded`（被后续 ADR 取代）。每条 ADR 的元信息表里写 `状态` 与 `验收测试`。
 
-**索引计数**：44 份 ADR（0001–0044）加 README 索引；`implemented` 35 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 0 条，`superseded` 0 条。
+**索引计数**：45 份 ADR（0001–0045）加 README 索引；`implemented` 36 条，`partially implemented` 4 条（0018/0019/0026/0031），`accepted` 5 条（0021 分档判据已采纳，跨后端实测未完成；0036 审计哈希链已定口径，核验器与锚定已落地；0039 视觉宪法已改双面治理台，三处视觉舞台尚未实现；0040 hindsight 接入准入过滤，存量引擎侧回填未落地；0041 向量库运维端口已立，默认后端未换），`proposed` 0 条，`superseded` 0 条。
 
 ## 记忆与擦除
 
@@ -122,6 +122,7 @@
 | 0042 | implemented | `tests/unit/test_entity_edge_extraction.py`、`tests/unit/test_memory_entity_edge_repository.py`、`tests/unit/test_memory_entity_edge_schema.py`、`tests/unit/test_entity_edge_service_wiring.py`、`tests/unit/test_entity_edge_api.py`、`scripts/verify_b7a_entity_edge_pg.py` |
 | 0043 | implemented | `tests/unit/test_trust_levels.py`、`tests/unit/test_trust_recall_contract.py`、`tests/unit/test_recall_policy.py` |
 | 0044 | implemented | `tests/unit/test_consolidation.py`、`tests/unit/test_memory_consolidator.py` |
+| 0045 | implemented | `tests/unit/test_graphiti_feasibility_contract.py` |
 
 ## 状态与证据映射说明
 
@@ -138,6 +139,7 @@
 - 0039 已定「专业骨架 + 震撼舞台」并改完宪法（`DESIGN.md` §1/§2/§4/§6/§7/§8 + 装饰 token + 契约测试）。**未完成**：三处 Signature Moment 的实现（总览 Hero 整舱化、记忆图谱搜索与问答、溯源光路）是 U3/U4/U5 三批独立工作，故为 `accepted`。
 - 0040 已定「hindsight 接入准入过滤」并实现（tags 映射、`tag_groups` 过滤、能力位打开、测试覆盖）。**未完成**：存量 hindsight 数据的引擎侧 tags 回填未落地（端口仍缺「只改 tags」入口，ADR-0033 §3.1 未决），故为 `accepted`。
 - 0041 已定「向量库运维端口 + 核验器按后端分派」并实现（`VectorStoreAdmin` 端口、Milvus 实现、能力声明含中文全文检索、核验器不再写死 pymilvus、mem0 scope 收成一份定义）。**未完成**：端口实现目前只有 Milvus、运维动作尚未接进服务启动路径、默认后端未换（沿用既有实测评估的「现在不是切换时机」），故为 `accepted`。
+- 0045「Graphiti 可行性验证」**已完成**（规格 §2.2 A6 / B8）：**不接为适配器**。ADR-0015 的 group_id 理由**确已过期**（#2254 于 2026-12-08 关闭，1.0 起必填），但该理由过期 ≠ 结论被推翻 —— 重查后的四条否决理由：强制图数据库、无改单条 API、按 episode 删而非按 ID 擦除、图结构无法在扁平端口下无损表达。**同时撤回** spec §15「明确不做：接入第三个引擎」的笼统表述，改为按端口契约逐项验证。
 - 0044「L3 后台巩固」**已实现**（规格 §4 c，B7(c)）：多条原子事实 → 一条更高层观察。**后台**整理（照 decay sweeper 模式：时间门控 + 单并发）；触发判据是**确定性**的（同一 `memory_type` + 同一冲突键达阈值，不是「LLM 觉得像」）；观察是普通 L3 记忆（能召回、能删除），但**不再参与下一轮巩固**（防「观察叠观察」）；构成关系落在`ins_memory_entity_edge`（`entity_kind='observation_of'`，复用 B7(a) 的表，不新增表）。**开关 `MEMORY_CONSOLIDATION_ENABLED` 默认 `false`** —— 后台调 LLM 并产生新记忆是行为变更，默认关，显式开启。
 - 0043「信任分层传播」**已实现**（规格 §4 b，B7(b)）：等级词表收在 `domain/trust.py`（trusted / untrusted / quarantined / system，单一真相）；**信任作为排序分组**（第一键，可信优先，组内相关性不变 —— 不用乘性降权，降权会编造分数语义）；隔离态**不进召回**、不可信仍召回但靠后；召回项带上 `trust_level` 标注（治理信息不透明等于没有治理）。存量数据缺等级按可信处理（不做行为突变）。
 - 0042「实体-事实边」**已实现**（规格 §4 a，B7(a)）：实体从**属性名**起步（per-type 抽取指令已保证的 `属性名：值` 格式，零新增抽取成本），边落 PG 新表 `ins_memory_entity_edge`（不引图数据库），边是**派生数据**（不参与删除的权威判据、事实删除时同一事务里一起消失、写失败不阻断事实写入）。**未完成**：图谱页接入第四类边（`attribute`）是 U 线的活（后端端点 `/admin/api/entity-edges` 已就绪）。
