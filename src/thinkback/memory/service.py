@@ -105,6 +105,7 @@ from thinkback.domain.summarization import SummaryComposer
 from thinkback.domain.trust import TRUST_SYSTEM, TRUST_TRUSTED, TRUST_UNTRUSTED
 from thinkback.infra.structured_logging import LOGGER_MEMORY
 from thinkback.memory.backends.legacy_bridge import LegacyBackendEngine
+from thinkback.memory.consolidator import ENTITY_KIND_OBSERVATION_OF, MemoryConsolidator
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.erase_scanner import scan_local_index_repository
 from thinkback.memory.l2_refresh import L2BackgroundRefresher
@@ -475,6 +476,7 @@ class MemoryService:
         l2_summary_composer: SummaryComposer | None = None,
         l2_refresh_interval_rounds: int = 5,
         decay_sweeper: MemoryDecaySweeper | None = None,
+        consolidator: MemoryConsolidator | None = None,
         task_heartbeat_seconds: float = 60.0,
         verify_l3_writes: bool = True,
         verify_l3_write_retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0),
@@ -606,6 +608,8 @@ class MemoryService:
         # L2 保持拼接式降级实现；启用时复用 L3 后台线程池。
         # P2#7 遗忘 decay：默认不构造（开关在 dependencies 侧按配置注入）。
         self._decay_sweeper = decay_sweeper
+        # L3 后台巩固（执行规格 §4 c）：None = 不启用（默认）。
+        self._consolidator = consolidator
 
         def _reserve_l2_capacity(wait_seconds: float | None = None) -> None:
             """L2 与 L3 共用同一个队列预算。
@@ -1369,6 +1373,9 @@ L2 更新 (缓存失效)
         if self._decay_sweeper is not None:
             # P2#7：遗忘清扫（进程级时间门控，默认 1 小时至多一次）。
             self._decay_sweeper.maybe_submit(request.user_id, l3_scope_id)
+        if self._consolidator is not None:
+            # L3 巩固（执行规格 §4 c）：同样由自己的时间门控与并发保护决定。
+            self._consolidator.maybe_submit(request.user_id, l3_scope_id)
         pending_backend_writes = self._backfill_p0_slots_from_round_source(
             source_text=" ".join(
                 message.content.strip()
@@ -7390,6 +7397,71 @@ L2 更新 (缓存失效)
             )
         index_log.bind(index_action="created").info("memory l3 event indexed")
         return pending_backend_writes
+
+    def _write_consolidated_observation(
+        self,
+        *,
+        user_id: str,
+        memory_scope_id: str,
+        observation: str,
+        source_memory_ids: tuple[str, ...],
+        memory_type: str,
+    ) -> None:
+        """把一条巩固出来的观察写进系统（L3 后台巩固，执行规格 §4 c）。
+
+        **观察是普通 L3 记忆**：能召回、能删除、能溯源 —— 只是它的依据是
+        **构成它的原子事实**（那些已经通过归属校验），而不是直接来自对话。
+
+        **不走 ``append``**：走 ``append`` 会重新触发抽取、归属校验与
+        **下一轮巩固**（观察叠观察，最后只剩一层空壳）。这里走写入后端 +
+        索引 + 构成关系的直接路径。
+        """
+        # 引擎写入：``caller_extracted=True`` —— 观察已经是一段完整陈述，
+        # 让引擎再抽一遍只会把它拆散。
+        written = self.engine.retain(
+            [{"role": "user", "content": observation}],
+            scope=self._scope(user_id, memory_scope_id),
+            metadata={
+                "source_type": SourceType.CHAT_ROUND.value,
+                "memory_type": memory_type or None,
+            },
+            caller_extracted=True,
+        )
+        now = datetime.now(UTC)
+        for event in written:
+            # ``engine.retain`` 返回 ``WriteEvent``（NamedTuple）——
+            # 属性访问，不是字典的 ``.get``。
+            event_id = str(getattr(event, "memory_id", "") or "")
+            if not event_id:
+                continue
+            indexed = self.repository.add_memory_index(
+                backend_memory_id=event_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                source_refs=[{"observation_source": source_id} for source_id in source_memory_ids],
+                memory_text=str(getattr(event, "text", "") or observation),
+                memory_type=memory_type or None,
+                metadata={
+                    "trust_level": TRUST_TRUSTED,
+                    "consolidated": True,
+                    # 构成来源：观察的依据是这些原子事实（可溯源）。
+                    "observation_source_ids": list(source_memory_ids),
+                    "source_type": SourceType.CHAT_ROUND.value,
+                },
+                recorded_at=now,
+            )
+            # 构成关系：``memory_id`` 是观察，``entity_name`` 存**原子事实的 ID**，
+            # 种类是 ``observation_of``。
+            #
+            # 为什么不写进 ``entity_name`` 用语义名：构成关系要的是**指向具体
+            # 事实**，而实体名只是给人看的标签。事实 ID 才是唯一标识。
+            self.repository.add_entity_edges(
+                memory_id=indexed.memory_id,
+                user_id=user_id,
+                memory_scope_id=memory_scope_id,
+                entity_names=list(source_memory_ids),
+                entity_kind=ENTITY_KIND_OBSERVATION_OF,
+            )
 
     def _attach_entity_edges(
         self,

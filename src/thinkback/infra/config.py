@@ -264,6 +264,22 @@ class Settings(BaseSettings):
     # 全局清扫最小间隔（秒）：append 触发的时间门控，防止清扫风暴。
     memory_decay_sweep_interval_seconds: float = 3600.0
 
+    # ── L3 后台巩固（执行规格 §4 c；默认关闭）──────────────────────────
+    #
+    # 巩固 = 「多条原子事实 → 一条更高层观察」。它是**后台**的整理（要调 LLM），
+    # 不是写入的同步环节。
+    #
+    # 为什么默认关闭：巩固会在后台**产生新的记忆并调 LLM** —— 那是行为变更，
+    # 与 decay 同一口径（默认关，显式开启）。观察本身仍是普通的 L3 记忆
+    # （能召回、能删除），所以关掉它**不会让已有的观察消失**。
+    memory_consolidation_enabled: bool = False
+    # 触发巩固的最少事实条数（同一类型 + 同一冲突键的 ACTIVE 事实）。
+    memory_consolidation_min_facts: int = 3
+    # 单次巩固最多合并多少条事实（超出的留给下一轮）。
+    memory_consolidation_max_facts: int = 8
+    # 巩固的最小间隔（秒）。
+    memory_consolidation_interval_seconds: float = 3600.0
+
     # ── API 网关 ──────────────────────────────────────────────────────
     memory_api_worker_limit: int = 8
     # 单客户端 IP 的限流（业务面 /memory/*）。按 IP 分桶是因为内网免鉴权，

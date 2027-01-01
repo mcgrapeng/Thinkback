@@ -35,6 +35,7 @@ from thinkback.infra.config import Settings, settings
 from thinkback.infra.llm import OpenAICompatibleLLMClient
 from thinkback.memory.backends import MemoryBackend
 from thinkback.memory.backends.registry import resolve_engine_factory
+from thinkback.memory.consolidator import MemoryConsolidator
 from thinkback.memory.decay import MemoryDecaySweeper
 from thinkback.memory.l2_refresh import build_default_composer_with
 from thinkback.memory.own_extraction import OwnExtractionResult, extract_with_own_llm
@@ -259,6 +260,51 @@ def _warn_inert_conflict_policies(
         )
 
 
+def build_consolidator(
+    config: Settings | None,
+    service: MemoryService,
+    repository: Any,
+) -> MemoryConsolidator | None:
+    """构造 L3 巩固器（执行规格 §4 c）；``memory_consolidation_enabled=false`` 返回 None。
+
+    巩固器需要三个「只有服务层才给得出」的能力，所以由这里**延迟绑定**到
+    已构造好的 service 上，而不是在 service 构造里 new 出来：
+    - ``complete``：LLM 调用（巩固要调 LLM）；
+    - ``conflict_key_of``：冲突键（需要类型注册表）；
+    - ``write_observation``：把观察写成一条 L3 记忆（走服务层的写入与索引）。
+    """
+    current_settings = config or settings
+    if not current_settings.memory_consolidation_enabled:
+        return None
+    client = OpenAICompatibleLLMClient(
+        base_url=current_settings.memory_llm_base_url,
+        api_key=current_settings.llm_api_key or "not-required",
+        model=current_settings.memory_llm_model,
+        timeout_seconds=current_settings.memory_extraction_llm_timeout_seconds,
+        max_tokens=current_settings.memory_extraction_llm_max_tokens,
+    )
+
+    def _conflict_key(memory_text: str, memory_type: str, memory_scope_id: str) -> str | None:
+        """冲突键由服务层算 —— 与写入路径**同一个函数**。
+
+        为什么必须同一个：巩固把「同一冲突键的事实」合并成观察。如果巩固
+        这里算的键和写入路径算的键不一样，会出现「写入时判它们不冲突、
+        巩固时却把它们当成同一件事」—— 一条观察合并了两件不同的事。
+        """
+        return service._conflict_key(memory_text, memory_type or None, memory_scope_id)
+
+    return MemoryConsolidator(
+        repository=repository,
+        executor=_build_shared_executor(current_settings),
+        complete=client.complete,
+        write_observation=service._write_consolidated_observation,
+        conflict_key_of=_conflict_key,
+        min_facts=current_settings.memory_consolidation_min_facts,
+        max_facts=current_settings.memory_consolidation_max_facts,
+        sweep_interval_seconds=current_settings.memory_consolidation_interval_seconds,
+    )
+
+
 def get_memory_service() -> MemoryService:
     """懒加载 ``MemoryService`` 单例。
 
@@ -340,6 +386,9 @@ def get_memory_service() -> MemoryService:
                         ).enabled
                         else None
                     ),
+                )
+                _memory_service._consolidator = build_consolidator(
+                    settings, _memory_service, repository
                 )
                 service_log.info("memory service initialized")
     return _memory_service
