@@ -146,9 +146,7 @@ def test_the_consolidator_can_be_switched_off_by_config() -> None:
     from thinkback.infra.config import Settings
 
     settings = Settings(environment="development", memory_consolidation_enabled=False)
-    service = MemoryService(
-        repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend()
-    )
+    service = MemoryService(repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend())
 
     assert dependencies.build_consolidator(settings, service, service.repository) is None
 
@@ -159,9 +157,7 @@ def test_the_consolidator_is_built_when_enabled() -> None:
     from thinkback.infra.config import Settings
 
     settings = Settings(environment="development", memory_consolidation_enabled=True)
-    service = MemoryService(
-        repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend()
-    )
+    service = MemoryService(repository=InMemoryMemoryRepository(), backend=FakeMemoryBackend())
 
     consolidator = dependencies.build_consolidator(settings, service, service.repository)
 
@@ -186,7 +182,6 @@ def test_consolidation_failure_does_not_break_the_background_job() -> None:
 
 def test_write_consolidated_observation_stores_the_fact_and_its_provenance() -> None:
     """服务层写观察：落一条 L3 记忆 + 构成关系（可溯源）。"""
-    from thinkback.domain.enums import SourceType
 
     service = MemoryService(
         repository=InMemoryMemoryRepository(),
@@ -194,7 +189,9 @@ def test_write_consolidated_observation_stores_the_fact_and_its_provenance() -> 
     )
     repository = service.repository
     assert isinstance(repository, InMemoryMemoryRepository)
-    source_ids = _seed_memories(repository, ["居住城市：上海", "居住城市：浦东", "居住城市：陆家嘴"])
+    source_ids = _seed_memories(
+        repository, ["居住城市：上海", "居住城市：浦东", "居住城市：陆家嘴"]
+    )
 
     service._write_consolidated_observation(
         user_id="u-1",
