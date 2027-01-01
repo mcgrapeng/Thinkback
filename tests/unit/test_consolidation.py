@@ -100,9 +100,7 @@ def test_group_order_is_deterministic_across_insertion_order() -> None:
 
     巩固结果不可复现的话，「这条观察凭什么这么说」就没法核对。
     """
-    forward = _facts(
-        ("m3", "city", "c"), ("m1", "city", "a"), ("m2", "city", "b")
-    )
+    forward = _facts(("m3", "city", "c"), ("m1", "city", "a"), ("m2", "city", "b"))
     reversed_order = list(reversed(forward))
 
     g1 = group_consolidation_candidates(forward)[0]
