@@ -144,7 +144,7 @@ def test_the_pr_path_can_reach_the_base_branch_cache() -> None:
     # PR 事件的上下文：base_ref（base 分支名）+ base.sha（base 的提交）。
     assert "github.base_ref" in key, "key 没有用 PR 的 base 分支上下文"
     assert "github.event.pull_request.base.sha" in key, (
-        "key 没有用 PR 的 base 提交 SHA：PR 只能恢复到 base 在那个提交上的状态。"
+        "key 没有用 base 提交 SHA：PR 只能恢复到 base 在那个提交上的状态。"
     )
     assert "github.base_ref" in restore_keys, (
         "restore-keys 没有按 base 分支收敛：PR 会跨分支捞到 sibling 的状态。"
