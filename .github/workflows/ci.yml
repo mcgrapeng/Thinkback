@@ -441,12 +441,11 @@ jobs:
     # - 仓库 19 个 PR 全部是 dependabot 的依赖升级（不碰 `src/`），其中只有
     #   #14 / #15 / #19 三个在 2026-12-25 触发过 CI —— 那 4 次 PR run 是
     #   **至今唯一**的 PR 路径实测数据，此后 PR 路径再没被触发过。
-    # - PR 的缓存命名空间（`refs/pull/*`）下**一条 mutants 缓存都没有**
-    #   （缓存 API 的 ref 字段实测：mutants 缓存全在 `refs/heads/master`
-    #   与 `refs/heads/dev`）。但这**不等于** PR 拿不到缓存：GitHub 官方
-    #   文档写明「a run for a pull request can also restore caches from the
-    #   pull request's base branch」（actions/cache 的分支作用域规则），
-    #   所以 PR 能恢复 base 分支（master）的 mutants 缓存。
+    #   ⇒ **「改 `src/` 的 PR」这条路径至今零实测**。
+    # - PR 能恢复 base 分支的缓存（GitHub 官方：「a run for a pull request
+    #   can also restore caches from the pull request's base branch」）。
+    #   要恢复的是**精确**的那条，不是「最近创建的那条」—— 所以缓存 key 里
+    #   带 base 分支名与 base 的提交 SHA（见下面的 Restore 步骤）。
     # - **真增量在 PR 路径上是生效的**（前提是 base 分支有缓存）：
     #   增量判据要的是「上一轮记下的测试文件哈希」，那份哈希在 ``mutants/``
     #   里 ⇒ PR 恢复 base 的缓存 ⇒ 哈希表在（旧哈希 68 条）⇒ PR 改了一个
@@ -464,8 +463,14 @@ jobs:
     #   **辅助层**（conftest / 本地 helper）且让单个变异体的 killer 集合
     #   变重时，PR 的这步会被 timeout 砍成 cancelled ⇒ survivor 门禁与
     #   后面的评测全被 skip ⇒ **PR 上最需要门禁的那条路径，恰恰是门禁
-    #   形同虚设的那条**。已知缺口，尚未修（按改动范围分级：只改
-    #   ``src/`` 之外的 PR 不要求全量审计）。
+    #   形同虚设的那条**。
+    #
+    #   缓存 key 修好之后，PR 的**常见**路径已经快了（改 `src/` 或改被选中
+    #   的测试 ⇒ 分钟级），剩下的缺口收窄成「改辅助层」这一条 —— 而这一条
+    #   **不能靠分级免掉**：改 conftest 影响所有用例，影响面无法静态判定，
+    #   只能整棵重审（fail-closed 是这里的正确选择）。要根治得从「让改辅助层
+    #   时的重审变便宜」入手（例如按函数粒度作废 + 辅助层变更单独标注），
+    #   不是从「跳过审计」入手。
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -498,14 +503,29 @@ jobs:
         # 影响面无法静态判定，整棵重审。源码变了但测试树没变 ⇒ mutmut 按
         # 函数哈希只重测改过的那个函数。
         #
-        # restore-keys 的前缀匹配 = 拿「本分支最近一轮」的缓存；save 用
-        # 本次 SHA 做 key ⇒ 每一轮存一份新的，可继续往后累积。
+        # **key 的设计：分支名 + 该分支上的审计状态 SHA**。
+        #
+        # 为什么不用 `github.sha` 当 key 的最后一段：PR 事件下 `github.sha` 是
+        # **merge commit 的 SHA**（官方文档：「GITHUB_SHA for this event is the
+        # last merge commit of the pull request merge branch」）—— 它既不属于
+        # base 也不属于 head，**base 分支永远没有这个 SHA 的缓存** ⇒ PR 上精确
+        # key 必然 miss，只能靠 restore-keys 的宽前缀去捞「最近创建的那条」，
+        # 捞到的可能是 sibling 分支（dev）的状态，而不是 base（master）的。
+        #
+        # PR 要的是「base 分支在那个提交上的审计状态」，所以 PR 用
+        # `github.base_ref`（base 分支名）+ `github.event.pull_request.base.sha`
+        # （base 分支的提交 SHA）。于是 **PR 与 base 分支落在同一条缓存命名
+        # 空间里**：PR 恢复 base 的精确状态，base 的下一轮 push 也用同一个 key
+        # 前缀 ⇒ 状态在两条路径之间真正共享。
+        #
+        # push 事件下 `github.base_ref` 为空 ⇒ 用 `github.ref_name`（分支名）
+        # 和 `github.sha`（该提交 SHA）—— 仍是「本分支本提交」这一状态。
         uses: actions/cache/restore@v4
         with:
           path: mutants
-          key: mutants-${{ runner.os }}-${{ github.sha }}
+          key: mutants-${{ runner.os }}-${{ github.base_ref || github.ref_name }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
-            mutants-${{ runner.os }}-
+            mutants-${{ runner.os }}-${{ github.base_ref || github.ref_name }}-
       - name: Install dependencies
         run: uv sync --frozen
       - name: Mutation scope self-heal
@@ -526,11 +546,16 @@ jobs:
         # 结论过期不由缓存负责：改被选中的测试由 refresh_mutation_stats.py 作废
         # 受影响的变异体结论（增量）；改辅助层由它整棵重审；源码变了但测试树
         # 没变由 mutmut 按函数哈希只重测改过的函数。
+        #
+        # **key 必须与 Restore 那一步逐字一致** —— 存的和取的不是同一个 key
+        # 就等于没缓存（PR 上尤其致命：PR 存的 key 若带 merge SHA，base 分支
+        # 永远读不到）。表达式与 Restore 相同 ⇒ PR 与 base 分支共用同一条
+        # 命名空间。
         if: always()
         uses: actions/cache/save@v4
         with:
           path: mutants
-          key: mutants-${{ runner.os }}-${{ github.sha }}
+          key: mutants-${{ runner.os }}-${{ github.base_ref || github.ref_name }}-${{ github.event.pull_request.base.sha || github.sha }}
       - name: Mutation survivor baseline
         # 输出发到三个地方，缺一不可：
         # - stdout：CI 日志（但 mutmut 的 loguru 噪音 + GitHub 的日志截断
