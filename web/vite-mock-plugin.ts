@@ -150,45 +150,73 @@ const HEALTH = {
 };
 
 /**
- * 造 50 条记忆。
+ * 造 200 条记忆（= 后端 `/admin/api/memories` 的 limit 上限，也是图谱页的
+ * 取样上限）。
  *
- * 为什么是 50 条而不是原来的 2 条：渲染层回归测试要验证「列表里第 6 行按 j
- * 落到第 7 行」「焦点在第 9 行按 x 选中第 9 行」这类**跨行**行为 ——
- * 2 条数据让这些断言永远无法成立，等于没有护栏。
- * 真实后端一页也是 50 条，条数对齐才能让测试反映真实布局。
+ * 为什么是 200 而不是 50（2027-01-02 改）：
+ *   - 记忆浏览器页的列表回归需要 50 条（跨行行为：按 j 落到第 7 行、
+ *     焦点在第 9 行按 x 选中第 9 行）—— 2 条数据让这些断言永远无法成立。
+ *   - 但**图谱页的真实密度是 200 条 + 几十个用户 / 会话**。mock 只给 50 条
+ *     时，图谱的像素基线只覆盖了「稀疏图」，而生产上「稠密图」才是常态 ——
+ *     200 条记忆 + 73 个用户 + 73 个会话会挤成一团毛球（用户实测截图）。
+ *     基线没覆盖稠密图，等于这页的视觉回归形同虚设。
+ *   - 所以 mock 给满 200 条，且**用户 / 会话 / 槽位都按真实规模铺开**
+ *     （几十个用户、几十个会话），让基线钉住的是真会出现的画面。
+ *
+ * 记忆正文用可复现的序号模板而不是有限的几个种子 —— 200 条记忆如果只
+ * 用 5 个种子轮流，会有 195 条一模一样的文本，图上标签全是重复串。
  */
 function buildMemories(count: number) {
-  const seeds = [
-    { text: "用户偏好使用极简暗色主题的代码编辑器。", cls: "personal", type: "preference" },
-    { text: "用户对海鲜过敏，特别是贝类。", cls: "sensitive", type: "fact" },
-    { text: "用户每周三下午三点有固定的团队同步会。", cls: "normal", type: "event" },
-    { text: "用户使用 pnpm 作为包管理器，不用 npm。", cls: "normal", type: "preference" },
-    { text: "用户的通勤路线通常是地铁 2 号线转 11 号线。", cls: "personal", type: "fact" },
+  const subjects = [
+    "极简暗色主题的代码编辑器",
+    "海鲜类食物（尤其是贝类）过敏",
+    "每周三下午三点的团队同步会",
+    "pnpm 作为包管理器",
+    "地铁 2 号线转 11 号线的通勤路线",
+    "对深色模式与浅色模式的偏好",
+    "常去的咖啡馆与手冲豆单",
+    "写作时的段落长度偏好",
+    "出差时偏好的酒店品牌",
+    "家里的宠物与照护安排",
   ];
+  const cls = ["normal", "personal", "sensitive", "normal", "personal"];
+  const type = ["preference", "fact", "event", "preference", "fact"];
   const statuses = ["ACTIVE", "ACTIVE", "ACTIVE", "SUPERSEDED", "DELETED", "SUPPRESSED"];
   // 用户 / 槽位 / 来源会话都聚成几簇（不是一人一条、一会话一条）：
   // 记忆图谱页要能看出「同一槽位的记忆互相排斥」「一批记忆共享来源」这类
   // 结构，一人一条的 mock 只会画成一圈互不相连的辐条。
-  const users = ["u_8421", "u_8422", "u_8423", "u_8424", "u_8425", "u_8426"];
+  //
+  // 规模按**真实部署**来：几十个用户、几十个会话 —— 少于此，图谱的密度
+  // 就不像生产（见上）。
+  const users = Array.from({ length: 48 }, (_, i) => `u_${8421 + i}`);
   // 槽位名保持短（不超过 12 字符）：记忆浏览器在 390px + 200% 根字号下，
   // flex-wrap 里的长 token（不含空格的字符串）会把容器撑破视口。
-  const slots = ["dietary", "city", "nickname", "tone"];
-  const sessions = ["sess_a1", "sess_a2", "sess_b1", "sess_c1", "sess_c2", "sess_d1"];
+  const slots = ["dietary", "city", "nickname", "tone", "editor", "commute"];
+  // 会话 id 模拟真实形态：领域前缀 + episode + 序号（长度 20+）——
+  // 旧 mock 的 `sess_a1` 只有 7 字符，掩盖了「长会话 id 撑爆标签」的问题。
+  const domains = ["education", "office", "household", "medical"];
+  const sessions = Array.from(
+    { length: 56 },
+    (_, i) =>
+      `${domains[i % domains.length]}_episode_rewrite_en_${String(i).padStart(3, "0")}`,
+  );
   return Array.from({ length: count }, (_, i) => {
-    const seed = seeds[i % seeds.length]!;
     const status = statuses[i % statuses.length]!;
     const day = String((i % 28) + 1).padStart(2, "0");
+    const subject = subjects[i % subjects.length]!;
     return {
       memory_id: `mem_${String(i + 1).padStart(3, "0")}`,
       backend_memory_id: `be_${String(i + 1).padStart(3, "0")}`,
       user_id: users[i % users.length]!,
       memory_scope_id: i % 3 === 0 ? "scope_b" : "scope_a",
       memory_status: status,
-      memory_type: seed.type,
-      data_classification: seed.cls,
-      memory_text: seed.text,
+      memory_type: type[i % type.length]!,
+      data_classification: cls[i % cls.length]!,
+      // 每条记忆的正文带序号：200 条里若只有 5 个种子，图上标签会全是
+      // 重复串，读起来像 bug。
+      memory_text: `用户事实 ${i + 1}：${subject}。`,
       source_refs:
-        i % 4 === 0
+        i % 3 === 0
           ? [{ session_id: sessions[i % sessions.length]!, round_id: `round_${i}` }]
           : [],
       valid_at: `2026-09-${day}T10:20:33`,
@@ -202,8 +230,8 @@ function buildMemories(count: number) {
 }
 
 const MEMORIES = {
-  items: buildMemories(50),
-  total: 8247, limit: 50, offset: 0,
+  items: buildMemories(200),
+  total: 8247, limit: 200, offset: 0,
 };
 
 /** 实体边（B7(a) / ADR-0042）：mock 数据。
@@ -319,7 +347,25 @@ function route(req: IncomingMessage, res: ServerResponse, next: () => void) {
   if (url.includes("/source"))
     return json(res, 200, MEMORY_SOURCE);
   if (url.startsWith("/admin/api/entity-edges"))  return json(res, 200, ENTITY_EDGES);
-  if (url.startsWith("/admin/api/memories"))      return json(res, 200, MEMORIES);
+  if (url.startsWith("/admin/api/memories")) {
+    // mock **尊重 limit / offset**：真实后端就是这么做的（列表页要 50 条
+    // 一页，图谱页要 200 条一整页）。
+    //
+    // 为什么必须这样：mock 原来无视 limit、固定返回全部条目，于是图谱页
+    // 想看 200 条却只拿到 50 条 —— **稠密图从来没进过视觉基线**，这页的
+    // 像素回归形同虚设（而稠密图才是生产的常态）。
+    const params = new URL(req.url ?? "", "http://localhost").searchParams;
+    const limit = Number.parseInt(params.get("limit") ?? "50", 10);
+    const offset = Number.parseInt(params.get("offset") ?? "0", 10);
+    const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(limit, 0), 200) : 50;
+    const safeOffset = Number.isFinite(offset) ? Math.max(offset, 0) : 0;
+    return json(res, 200, {
+      items: MEMORIES.items.slice(safeOffset, safeOffset + safeLimit),
+      total: MEMORIES.total,
+      limit: safeLimit,
+      offset: safeOffset,
+    });
+  }
   if (url.startsWith("/admin/api/audit"))         return json(res, 200, AUDIT);
   if (url.startsWith("/admin/api/config"))        return json(res, 200, CONFIG);
   if (url.startsWith("/admin/api/integration/keys") && req.method === "GET")
