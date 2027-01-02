@@ -420,6 +420,21 @@ jobs:
         run: uv run --group dev python tests/eval/refresh_mutation_stats.py
       - name: Mutation audit (no new survivors allowed)
         run: uv run --group dev mutmut run --max-children 8
+      - name: Save mutants (incremental audit)
+        # 把本轮结论存下来，供下一轮增量复用。
+        #
+        # 放在 survivor baseline **之前**且无条件执行：审计结论本身是可复用的
+        # 资产，门禁红只说明「有新增存活体要处理」，不代表这轮的结论无效。
+        # 之前用 `if: success()` 时门禁红就不存 ⇒ 第一轮永远产不出缓存 ⇒
+        # 每轮都从零跑 5659 个变异体（CI runner 上跑不完）—— 缓存等于没有。
+        #
+        # 结论过期不由缓存负责：测试树变了由 refresh_mutation_stats.py 整棵
+        # 重审；源码变了但测试树没变由 mutmut 按函数哈希只重测改过的函数。
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: mutants
+          key: mutants-${{ runner.os }}-${{ github.sha }}
       - name: Mutation survivor baseline
         # 输出同时进 stdout 与 step summary：mutmut 跑测试时的 loguru 噪音会
         # 把 stdout 淹掉（CI 日志里往往只看到几行 spinner），而门禁说的
@@ -437,15 +452,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
-      - name: Save mutants (incremental audit)
-        # 把本轮结论存下来，供下一轮增量复用。放在 survivor baseline **之后**：
-        # 门禁红了就不该把这一轮的结论存成「可信的下一轮起点」——
-        # 虽然下一轮仍会按测试树/函数哈希重新判定，但不让红轮次污染缓存更干净。
-        if: success()
-        uses: actions/cache/save@v4
-        with:
-          path: mutants
-          key: mutants-${{ runner.os }}-${{ github.sha }}
       - name: Self-contained evaluation + baseline
         run: uv run --group dev python tests/script/run_self_contained_evaluation.py
       - name: Evaluation baseline
