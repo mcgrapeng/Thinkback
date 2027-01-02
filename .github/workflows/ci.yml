@@ -442,26 +442,30 @@ jobs:
     #   #14 / #15 / #19 三个在 2026-12-25 触发过 CI —— 那 4 次 PR run 是
     #   **至今唯一**的 PR 路径实测数据，此后 PR 路径再没被触发过。
     # - PR 的缓存命名空间（`refs/pull/*`）下**一条 mutants 缓存都没有**
-    #   （缓存 API 的 ref 字段实测：36 条 mutants 缓存全在 `refs/heads/master`
-    #   与 `refs/heads/dev`）。而 `restore-keys` 的前缀匹配只在同一 ref 内
-    #   进行 ⇒ **PR 上永远拿不到缓存**。
-    # - **真增量（`33d6250`）对 PR 路径完全不生效**：增量判据依赖上一轮记下
-    #   的测试文件哈希，那份哈希在 `mutants/` 里 ⇒ PR 没有缓存 ⇒ 旧哈希为空
-    #   ⇒ 辅助层全部判为「变了」（`old.get(rel) != digest`，None 也算变）
-    #   ⇒ `requires_full_reaudit = True` ⇒ **整棵重审**。实测确认
-    #   （`diff_test_tree({}, new_hashes, helpers)` → requires_full_reaudit）。
-    #   有缓存的 push 路径则是 False（实测：旧哈希 68 条）。
-    # - 于是 PR 的耗时完全由「这轮要跑哪些测试」决定：上面那 12 分 06 秒是
-    #   唯一一次 PR 实测（依赖升级，不改 `src/`）；一个把慢用例拖进 killer
-    #   集合的改动，在 PR 上就是「从零跑 + 慢组合」—— 即上面 dev push 那
-    #   50 分钟跑不完的同一件事，而 PR 上连缓存兜底都没有。
+    #   （缓存 API 的 ref 字段实测：mutants 缓存全在 `refs/heads/master`
+    #   与 `refs/heads/dev`）。但这**不等于** PR 拿不到缓存：GitHub 官方
+    #   文档写明「a run for a pull request can also restore caches from the
+    #   pull request's base branch」（actions/cache 的分支作用域规则），
+    #   所以 PR 能恢复 base 分支（master）的 mutants 缓存。
+    # - **真增量在 PR 路径上是生效的**（前提是 base 分支有缓存）：
+    #   增量判据要的是「上一轮记下的测试文件哈希」，那份哈希在 ``mutants/``
+    #   里 ⇒ PR 恢复 base 的缓存 ⇒ 哈希表在（旧哈希 68 条）⇒ PR 改了一个
+    #   被选中的测试 ⇒ 只作废它覆盖的那些变异体。实测：
+    #   `diff_test_tree(base_hashes, pr_hashes, helpers)` →
+    #   touched={被改的那个}、requires_full_reaudit=False。
+    # - **例外是辅助层**：PR 改了 ``conftest.py`` 或被选中测试 import 的
+    #   本地 helper ⇒ 影响面无法静态判定 ⇒ 整棵重审（实测
+    #   requires_full_reaudit=True）。这是真增量唯一会退化成全量的情形。
+    # - 于是 PR 的耗时由「这轮要重审哪些变异体」决定：改一个被选中的测试
+    #   ⇒ 只重审它覆盖的那部分（分钟级）；改辅助层 ⇒ 从零跑全套 —— 即
+    #   上面 dev push 那 50 分钟跑不完的同一件事。
     #
     # ⇒ **PR 路径的变异审计在最坏情况下跑不完，且这不是假想**：改动触及
-    #   测试选择列表且让单个变异体的 killer 集合变重时，PR 的这步会被
-    #   timeout 砍成 cancelled ⇒ survivor 门禁与后面的评测全被 skip ⇒
-    #   **PR 上最需要门禁的那条路径，恰恰是门禁形同虚设的那条**。
-    #   已知缺口，尚未修（要么给 PR 路径开缓存命名空间，要么按改动范围
-    #   分级：只改 `src/` 之外的 PR 不要求全量审计）。
+    #   **辅助层**（conftest / 本地 helper）且让单个变异体的 killer 集合
+    #   变重时，PR 的这步会被 timeout 砍成 cancelled ⇒ survivor 门禁与
+    #   后面的评测全被 skip ⇒ **PR 上最需要门禁的那条路径，恰恰是门禁
+    #   形同虚设的那条**。已知缺口，尚未修（按改动范围分级：只改
+    #   ``src/`` 之外的 PR 不要求全量审计）。
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
