@@ -390,7 +390,15 @@ jobs:
     # 这里给一个**明确**的上限：超时 ⇒ 这一步红 ⇒ 门禁看得见，而不是
     # 「跑一半、悄悄取消」。上限之外的真实缺口（CI 上跑不完）由
     # mutants/ 目录缓存解决，见下面的 Cache mutants 步骤。
-    timeout-minutes: 50
+    #
+    # 上限的取值：**测试树一变就是全量重审**（refresh_mutation_stats.py 的
+    # fail-closed 路径：某个变异体可能已经没人杀了 ⇒ 旧结论全部作废）。
+    # CI runner（4 核 / 8 worker）上全量重审明显慢于开发机（14 核约 7 分钟）：
+    # 实测 50 分钟仍没跑完，job 在 50 分 15 秒时被这个上限砍掉（conclusion
+    # = cancelled，门禁那步压根没跑到）。上限给到 90 分钟：既留够余量，又远低于
+    # GitHub 的 6 小时默认上限，挂了也能在 1.5 小时内看到红灯而不是
+    # 「跑一半、悄悄取消」。
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
