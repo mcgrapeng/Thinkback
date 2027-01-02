@@ -136,18 +136,35 @@ def local_imports_of(test_file: Path) -> set[str]:
 
 
 def helper_modules_of(selected: list[str], repo_root: Path | None = None) -> set[str]:
-    """被选中测试依赖的本地 helper 模块（``tests.unit.test_memory_service`` 这种）。
+    """被选中测试**传递地**依赖的本地 helper 模块（``tests.unit.test_memory_service`` 这种）。
 
     这些模块不在选择清单里，但它们被 import ⇒ 改了会影响那些测试。
     返回**模块名**集合。
+
+    **传递**：helper 自己也会 import 别的 helper（``helper_a`` import
+    ``helper_b``）。只看一层的话，改 ``helper_b`` 不会触发全量重审 ⇒
+    依赖它的测试的杀伤力变了，旧结论被留下 ⇒ 漏门。所以这里顺着 import
+    链往下走，直到没有新的本地依赖。
     """
     root = repo_root or REPO_ROOT
     modules: set[str] = set()
-    for rel in selected:
+    queue = list(selected)
+    seen_files: set[str] = set()
+    while queue:
+        rel = queue.pop()
+        if rel in seen_files:
+            continue
+        seen_files.add(rel)
         path = root / rel
         if not path.is_file():
             continue
-        modules.update(local_imports_of(path))
+        for module in local_imports_of(path):
+            if module in modules:
+                continue
+            modules.add(module)
+            dependency = module_to_path(module, root)
+            if dependency:
+                queue.append(dependency)
     return modules
 
 

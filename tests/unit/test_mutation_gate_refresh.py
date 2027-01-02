@@ -219,17 +219,32 @@ def _tests_tree(tmp_path: Path) -> Path:
     return root
 
 
-def test_the_suite_fingerprint_is_stable_when_nothing_changes(tmp_path: Path) -> None:
+def _only_test_a_is_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """让「被选中的测试」只有 ``tests/unit/test_a.py``。
+
+    指纹的范围 = 被 mutmut 选中的测试 + 它们的辅助层。这套用例要测的是
+    「范围内的文件改了 ⇒ 指纹变」，所以得先把选择清单钉住。
+    """
+    monkeypatch.setattr(refresh, "selected_test_files", lambda *a, **k: ["tests/unit/test_a.py"])
+
+
+def test_the_suite_fingerprint_is_stable_when_nothing_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _only_test_a_is_selected(monkeypatch)
     root = _tests_tree(tmp_path)
     assert refresh.compute_suite_fingerprint(root) == refresh.compute_suite_fingerprint(root)
 
 
-def test_editing_a_test_file_changes_the_suite_fingerprint(tmp_path: Path) -> None:
+def test_editing_a_test_file_changes_the_suite_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """改一条用例的内容 → 指纹必须变。
 
     mutmut 的配置指纹只哈希「测试选择列表」，不哈希内容；它对已有结论的
     变异体又不重跑。所以用例内容一改，旧结论就可能不再成立。
     """
+    _only_test_a_is_selected(monkeypatch)
     root = _tests_tree(tmp_path)
     before = refresh.compute_suite_fingerprint(root)
 
@@ -238,12 +253,15 @@ def test_editing_a_test_file_changes_the_suite_fingerprint(tmp_path: Path) -> No
     assert refresh.compute_suite_fingerprint(root) != before
 
 
-def test_deleting_a_test_file_changes_the_suite_fingerprint(tmp_path: Path) -> None:
+def test_deleting_a_test_file_changes_the_suite_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """删掉一条用例 → 指纹必须变。
 
     这正是「同一模块只留一份测试文件」那种去重会做的事：被删的那条用例
     原来杀掉的变异体，从此没人杀了 —— 而旧结论仍写着「killed」。
     """
+    _only_test_a_is_selected(monkeypatch)
     root = _tests_tree(tmp_path)
     before = refresh.compute_suite_fingerprint(root)
 
@@ -252,18 +270,39 @@ def test_deleting_a_test_file_changes_the_suite_fingerprint(tmp_path: Path) -> N
     assert refresh.compute_suite_fingerprint(root) != before
 
 
-def test_changing_a_helper_module_changes_the_suite_fingerprint(tmp_path: Path) -> None:
+def test_changing_a_helper_module_changes_the_suite_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """辅助模块也要算进去。
 
     一条用例的杀伤力不只取决于它自己：它 import 的辅助模块改了、
     ``conftest.py`` 里的 fixture 改了，同样能让它不再杀掉某个变异体。
     """
+    _only_test_a_is_selected(monkeypatch)
     root = _tests_tree(tmp_path)
     before = refresh.compute_suite_fingerprint(root)
 
     (root / "conftest.py").write_text("# fixture 改了\n", encoding="utf-8")
 
     assert refresh.compute_suite_fingerprint(root) != before
+
+
+def test_an_unselected_test_file_does_not_change_the_suite_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """**没被选中**的测试改了 ⇒ 指纹不变。
+
+    mutmut 只跑选中的那些文件，所以没被选中的测试改了，对任何变异体的
+    生死都无影响。把它算进指纹 = 每次改它都要赔一次全量重审。
+    """
+    _only_test_a_is_selected(monkeypatch)
+    root = _tests_tree(tmp_path)
+    (root / "unit" / "test_unselected.py").write_text("def test_u():\n    pass\n")
+    before = refresh.compute_suite_fingerprint(root)
+
+    (root / "unit" / "test_unselected.py").write_text("def test_u():\n    assert True\n")
+
+    assert refresh.compute_suite_fingerprint(root) == before
 
 
 def _redirect_paths(monkeypatch: pytest.MonkeyPatch, mutants: Path) -> None:

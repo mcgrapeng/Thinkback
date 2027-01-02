@@ -99,7 +99,21 @@ def selected_test_files(pyproject: Path | None = None) -> list[str]:
 
 
 def compute_suite_fingerprint(tests_root: Path | None = None) -> str:
-    """测试树（``tests/`` 下所有 ``.py``）的**内容**指纹。
+    """**参与变异判定的**测试文件的内容指纹。
+
+    范围 = mutmut 实际会跑的测试文件（``pytest_add_cli_args_test_selection``）
+    + 它们的**传递**辅助层（``conftest.py``、被它们 import 的本地 helper）。
+
+    为什么不是整个测试树：mutmut 只跑选中的那些文件（它把选择列表当作
+    pytest 的位置参数传进去，见 mutmut ``runners/harness.py``）。``tests/``
+    下 266 个 ``.py`` 里只有 65 个参与判定 —— 其余 201 个（``tests/script/``
+    的评测脚本、没被选中的测试）改了，对任何变异体的生死都毫无影响，却要
+    赔上一次 25 分钟的全量重审。
+
+    **但这个范围必须完整**，否则会留一个静默的洞：一条用例的杀伤力不只
+    取决于它自己，还取决于它 import 的辅助模块和 ``conftest.py`` 里的
+    fixture。所以辅助层要**传递地**算进去（``helper_a`` import
+    ``helper_b`` 时，``helper_b`` 同样在范围内）。
 
     mutmut 自己的配置指纹（``Config.config_fingerprint``）只哈希「测试选择
     列表」，不哈希文件内容：列表变了它能发现，**内容变了它发现不了**。
@@ -110,22 +124,9 @@ def compute_suite_fingerprint(tests_root: Path | None = None) -> str:
     那个变异体会从「被杀」悄悄变成「没人杀」，而门禁照样绿：
     结论是旧测试套件算出来的，不是现在这套算出来的。
 
-    所以这里对整个测试树取内容指纹：变了就说明已有结论作废，整棵
-    ``mutants/`` 重审（它是可再生的构建产物）。
+    ``src/`` 那边不用管 —— 源码变了 mutmut 自己会按 mtime 重跑。
 
-    取整个测试树而不是只有被选中的那几个文件：一条用例的杀伤力不只取决于
-    它自己，还取决于它 import 的辅助模块和 ``conftest.py`` 里的 fixture。
-    少算一样就留一个洞，而洞是静默的。``src/`` 那边不用管 —— 源码变了
-    mutmut 自己会按 mtime 重跑。
-
-    **``tests/eval/`` 不算进去**：那里放的是门禁脚本本身
-    （``check_mutation_survivors.py`` / ``refresh_mutation_stats.py`` /
-    ``check_pytest_baseline.py``），pytest 收集不到它们，也没有任何**被选中**
-    的用例 import 它们。改门禁脚本不会改变任何变异体的生死，却会让指纹变 →
-    整棵 ``mutants/`` 重审 —— 一次白跑 25 分钟。把「审计工具」算进「被审计的
-    测试」是这个指纹唯一会误伤的地方。
-
-    **哈希的是相对路径**：指纹要回答的是「测试树的内容变了吗」，
+    **哈希的是相对路径**：指纹要回答的是「参与判定的测试变了吗」，
     不是「它在哪个目录」。用绝对路径的话，同一份测试树在仓库里和在
     ``/tmp`` 的隔离副本里算出两个指纹 —— 而审计**本来就该**在隔离副本里跑
     （共享 worktree 里的 ``mutants/`` 树会被别的 agent 的审计写坏），
@@ -134,15 +135,28 @@ def compute_suite_fingerprint(tests_root: Path | None = None) -> str:
     """
 
     root = tests_root or (REPO_ROOT / "tests")
-    eval_dir = root / "eval"
     digest = hashlib.sha256()
-    for path in sorted(root.rglob("*.py")):
-        if eval_dir in path.parents:
+    for rel in sorted(_verdict_relevant_test_files(root)):
+        path = root.parent / rel if tests_root else REPO_ROOT / rel
+        if not path.is_file():
             continue
-        digest.update(str(path.relative_to(root)).encode("utf-8"))
+        digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def _verdict_relevant_test_files(tests_root: Path) -> list[str]:
+    """参与变异判定的测试文件（相对仓库根的路径）。
+
+    = 被 mutmut 选中的测试 + 它们的传递辅助层。
+    """
+    repo_root = tests_root.parent
+    selected = selected_test_files()
+    files = set(selected)
+    for rel in incremental.global_helper_paths(selected, repo_root):
+        files.add(rel)
+    return sorted(files)
 
 
 def suite_changed(fingerprint: str) -> bool:

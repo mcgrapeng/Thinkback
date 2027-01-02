@@ -315,6 +315,26 @@ def test_the_helper_paths_include_conftest_and_local_imports(tmp_path: Path) -> 
     assert "tests/unit/test_memory_service.py" in paths
 
 
+def test_a_transitive_helper_dependency_is_also_a_helper(tmp_path: Path) -> None:
+    """helper 自己 import 的 helper 也是辅助层（传递）。
+
+    ``helper_a`` import ``helper_b`` 时，改 ``helper_b`` 同样会改变依赖它的
+    测试的杀伤力。只看一层的话，``helper_b`` 变了却不触发全量重审 ⇒
+    旧结论被留下 ⇒ 漏门。
+    """
+    repo = _repo(tmp_path)
+    (repo / "tests" / "unit" / "test_a.py").write_text(
+        "from tests.unit.helper_a import f\n", encoding="utf-8"
+    )
+    (repo / "tests" / "unit" / "helper_a.py").write_text(
+        "from tests.unit.helper_b import g\ndef f():\n    return g()\n", encoding="utf-8"
+    )
+    (repo / "tests" / "unit" / "helper_b.py").write_text("def g():\n    return 1\n")
+    paths = inc.global_helper_paths(["tests/unit/test_a.py"], repo)
+    assert "tests/unit/helper_a.py" in paths
+    assert "tests/unit/helper_b.py" in paths, "传递依赖的 helper 必须是辅助层"
+
+
 def test_the_hash_file_round_trips(tmp_path: Path) -> None:
     """哈希表能存能读（跨进程：审计脚本与门禁脚本都要读它）。"""
     target = tmp_path / "mutants" / "mutmut-test-files.json"
