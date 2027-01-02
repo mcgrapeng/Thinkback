@@ -345,7 +345,10 @@ jobs:
               break
             fi
             if ! docker ps --filter name=tb-smoke --filter status=running -q | grep -q .; then
-              echo "::error::容器退出了 —— 镜像起不来"
+              # 退出码要打出来：137 = 被 OOM killer 杀的（内存超限），
+              # 139 = 段错误（原生扩展崩了），1 = Python 异常退出。
+              # 三者的修法完全不同，没有退出码就只能靠猜。
+              echo "::error::容器退出了 —— 镜像起不来（exit code: $(docker inspect -f '{{.State.ExitCode}}' tb-smoke 2>/dev/null || echo unknown)）"
               docker logs tb-smoke || true
               exit 1
             fi
@@ -365,6 +368,14 @@ jobs:
     name: mutation audit + self-contained evaluation
     needs: lint-and-typecheck
     runs-on: ubuntu-latest
+    # 一轮全量审计要跑 5659 个变异体。开发机（14 核）约 7 分钟，CI runner
+    # （4 核）实测跑不满 6 小时就被 GitHub 的默认上限砍掉 —— job 被标成
+    # cancelled，门禁那一步压根没跑到，PR 门禁形同虚设。
+    #
+    # 这里给一个**明确**的上限：超时 ⇒ 这一步红 ⇒ 门禁看得见，而不是
+    # 「跑一半、悄悄取消」。上限之外的真实缺口（CI 上跑不完）由
+    # mutants/ 目录缓存解决，见下面的 Cache mutants 步骤。
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -377,6 +388,29 @@ jobs:
         with:
           path: .venv
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: Restore mutants (incremental audit)
+        # mutmut 的结论存在 mutants/**/*.meta 里（exit_code_by_key），键是
+        # **相对路径**（函数名），不含 runner 的绝对路径 ⇒ 上一轮算出来的
+        # 结论可以直接复用。mutmut 本身就会沿用「源码没变」的变异体结论，
+        # 所以恢复 mutants/ = 把整轮审计从「每次从零」变成「只测变了的」。
+        #
+        # 没有它时，CI 上每一轮都从零跑 5659 个变异体：4 核 runner 实测
+        # 6 小时都跑不完（被 GitHub 的默认上限砍掉，job 标成 cancelled，
+        # 门禁那一步压根没跑到）。恢复之后，第二轮起只有真正改过的变异体
+        # 需要重测。
+        #
+        # 结论过期这件事不由 cache key 负责，由 tests/eval/refresh_mutation_stats.py
+        # 负责：测试树变了 ⇒ 整棵重审（它会先删掉 mutants/）；源码变了但
+        # 测试树没变 ⇒ mutmut 按函数哈希只重测改过的那个函数。
+        #
+        # restore-keys 的前缀匹配 = 拿「本分支最近一轮」的缓存；save 用
+        # 本次 SHA 做 key ⇒ 每一轮存一份新的，可继续往后累积。
+        uses: actions/cache/restore@v4
+        with:
+          path: mutants
+          key: mutants-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            mutants-${{ runner.os }}-
       - name: Install dependencies
         run: uv sync --frozen
       - name: Mutation scope self-heal
@@ -388,6 +422,15 @@ jobs:
         run: uv run --group dev mutmut run --max-children 8
       - name: Mutation survivor baseline
         run: uv run --group dev python tests/eval/check_mutation_survivors.py
+      - name: Save mutants (incremental audit)
+        # 把本轮结论存下来，供下一轮增量复用。放在 survivor baseline **之后**：
+        # 门禁红了就不该把这一轮的结论存成「可信的下一轮起点」——
+        # 虽然下一轮仍会按测试树/函数哈希重新判定，但不让红轮次污染缓存更干净。
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: mutants
+          key: mutants-${{ runner.os }}-${{ github.sha }}
       - name: Self-contained evaluation + baseline
         run: uv run --group dev python tests/script/run_self_contained_evaluation.py
       - name: Evaluation baseline
