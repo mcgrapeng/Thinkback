@@ -423,8 +423,10 @@ jobs:
         # 需要重测。
         #
         # 结论过期这件事不由 cache key 负责，由 tests/eval/refresh_mutation_stats.py
-        # 负责：测试树变了 ⇒ 整棵重审（它会先删掉 mutants/）；源码变了但
-        # 测试树没变 ⇒ mutmut 按函数哈希只重测改过的那个函数。
+        # 负责：改**被选中的**测试 ⇒ 只作废它覆盖的那些变异体的结论（增量，
+        # 分钟级）；改辅助层（conftest / 被选中测试 import 的本地 helper）⇒
+        # 影响面无法静态判定，整棵重审。源码变了但测试树没变 ⇒ mutmut 按
+        # 函数哈希只重测改过的那个函数。
         #
         # restore-keys 的前缀匹配 = 拿「本分支最近一轮」的缓存；save 用
         # 本次 SHA 做 key ⇒ 每一轮存一份新的，可继续往后累积。
@@ -451,8 +453,9 @@ jobs:
         # 之前用 `if: success()` 时门禁红就不存 ⇒ 第一轮永远产不出缓存 ⇒
         # 每轮都从零跑 5659 个变异体（CI runner 上跑不完）—— 缓存等于没有。
         #
-        # 结论过期不由缓存负责：测试树变了由 refresh_mutation_stats.py 整棵
-        # 重审；源码变了但测试树没变由 mutmut 按函数哈希只重测改过的函数。
+        # 结论过期不由缓存负责：改被选中的测试由 refresh_mutation_stats.py 作废
+        # 受影响的变异体结论（增量）；改辅助层由它整棵重审；源码变了但测试树
+        # 没变由 mutmut 按函数哈希只重测改过的函数。
         if: always()
         uses: actions/cache/save@v4
         with:

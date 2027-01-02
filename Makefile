@@ -301,8 +301,10 @@ load-smoke:
 # 3802/5083，进程直接消失）。机器内存不够时把 --max-children 调小
 # （本轮用 4），或者等另一个审计跑完再跑。
 #
-# 审计期间**不要改 tests/ 下的任何 .py**：门禁对整个测试树取内容指纹
-# （tests/eval/refresh_mutation_stats.py），改了就得重跑整棵审计。
+# 审计期间**不要改 tests/ 下的任何 .py**：改了会让已算出的变异体结论失效。
+# 改**被选中的**测试 ⇒ 只重审它覆盖的那些变异体（增量，分钟级）；改辅助层
+# （conftest / 被选中测试 import 的本地 helper）⇒ 影响面无法静态判定，整棵
+# 重审（25 分钟级）。判据见 tests/eval/mutation_incremental.py。
 MUTATION_AUDIT_DIR ?= .
 
 mutation-audit:

@@ -29,8 +29,19 @@ mutmut 把「哪个测试覆盖哪个函数」的映射缓存在 ``mutants/mutmu
 就直接沿用上次结论），而它的配置指纹只哈希「测试选择列表」，不哈希文件
 内容。于是删掉一条用例后，如果那条用例本来是某个变异体的唯一杀手，
 那个变异体会从「被杀」悄悄变成「没人杀」，门禁照样绿 —— 结论是旧测试
-套件算出来的。这里对整个测试树取**内容**指纹：变了就清空 ``mutants/``，
-让本次 ``mutmut run`` 全量重审。
+套件算出来的。
+
+现在这一层做的是**增量**（见 ``tests/eval/mutation_incremental.py``）：
+
+- 改**被选中的**测试 ⇒ 只作废它覆盖的那些函数的变异体结论（分钟级）。
+- 改**辅助层**（conftest / 被选中测试 import 的本地 helper）⇒ 影响面无法
+  静态判定 ⇒ 整棵重审（25 分钟级）。
+- 改**没被选中的**测试（mutmut 根本不跑的那些）⇒ 对变异结论无影响 ⇒ 不重审。
+
+整棵测试树的内容指纹仍然留着，但它的角色从「主判据」降级成**兜底**：
+查不出受影响的被选中测试时（增量判据漏了某种依赖），宁可多跑一次整棵，
+也不放过旧结论。门禁那边也有一道同样的兜底（``check_mutation_survivors.py``
+先查整棵指纹），两道都 fail-closed。
 
 用法（``make mutation-audit`` 的第一步）::
 
@@ -49,6 +60,14 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# 这个脚本既可能被当脚本跑（sys.path[0] 是脚本所在目录，仓库根不在里面），
+# 也可能被 pytest 导入 —— 所以先把仓库根放进路径，再 import 同伴模块。
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.eval import mutation_incremental as incremental  # noqa: E402
+
 MUTANTS_DIR = REPO_ROOT / "mutants"
 STATS_PATH = MUTANTS_DIR / "mutmut-stats.json"
 SCOPE_FINGERPRINT_PATH = MUTANTS_DIR / "mutmut-scope.sha256"
@@ -302,14 +321,25 @@ def main() -> int:
     scope_fingerprint = compute_scope_fingerprint()
     suite_fingerprint = compute_suite_fingerprint()
 
-    if suite_changed(suite_fingerprint):
-        # 测试树变了 → 上次审计的结论全部作废（某个变异体可能已经没人杀了）
-        # → 整棵重审。mutants/ 是可再生的构建产物，删掉比逐个作废可靠。
+    selected = selected_test_files()
+    old_file_hashes = incremental.load_test_file_hashes()
+    new_file_hashes = incremental.compute_test_file_hashes(selected)
+    helper_paths = set(incremental.global_helper_paths(selected))
+    change = incremental.diff_test_tree(old_file_hashes, new_file_hashes, helper_paths)
+    # 覆盖图要在「范围变了清空它」**之前**取：清空后就是空的，事后没法回答
+    # 「哪些变异体受这次测试改动影响」。
+    coverage = incremental.load_coverage_map()
+
+    if change.requires_full_reaudit:
+        # 辅助层变了（conftest / 被选中测试 import 的本地 helper）：
+        # 影响面无法从覆盖图静态判定 ⇒ 整棵重审。
+        # mutants/ 是可再生的构建产物，删掉比逐个作废可靠。
         shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
         MUTANTS_DIR.mkdir(parents=True, exist_ok=True)
         SCOPE_FINGERPRINT_PATH.write_text(scope_fingerprint + "\n", encoding="utf-8")
         SUITE_FINGERPRINT_PATH.write_text(suite_fingerprint + "\n", encoding="utf-8")
-        print("测试树变了 → 清空 mutants/，本次 mutmut run 全量重审")
+        incremental.save_test_file_hashes(new_file_hashes)
+        print("辅助层变了（conftest / 本地 helper）→ 清空 mutants/，本次 mutmut run 全量重审")
         return 0
 
     if scope_changed(scope_fingerprint):
@@ -341,12 +371,52 @@ def main() -> int:
         # **不动 ``config_fingerprint``** —— 那是 mutmut 判断「用例选择变了没」的
         # 依据；用例没变，已有结论就仍然有效，不该作废（用例也变了的话走上面那条
         # wipe 路径，这里轮不到）。
+        #
+        # **先取覆盖图再清**：清空后覆盖图是空的，事后没法回答「哪些变异体受
+        # 这次范围变化影响」。范围变了意味着「哪些模块被变异」变了 ——
+        # 移出范围的模块的变异体不再需要结论（mutmut 会自己重新生成变异体
+        # 集合），进范围的模块本来就没有旧结论。所以**已有结论对范围变化是
+        # 不敏感的**：范围变化只影响「变异体集合」，不影响「某个变异体能不能
+        # 被杀死」。⇒ 不需要作废任何结论，让 mutmut 按新范围重新生成即可。
         if STATS_PATH.exists():
             stats = json.loads(STATS_PATH.read_text(encoding="utf-8"))
             stats["duration_by_test"] = {}
             stats["tests_by_mangled_function_name"] = {}
             STATS_PATH.write_text(json.dumps(stats), encoding="utf-8")
             print("mutation scope changed → cleared mutmut's coverage map so it rebuilds it")
+        incremental.save_test_file_hashes(new_file_hashes)
+        print("mutation scope changed → 范围变了（变异体集合变了），沿用已有结论")
+
+    if change.touched_selected_tests:
+        # 被选中的测试变了 ⇒ 它覆盖的那些函数的变异体结论作废。
+        # 覆盖图只到**函数**级，所以这是保守作废：多作废只是多跑，不会漏门。
+        functions = incremental.functions_covered_by(coverage, set(change.touched_selected_tests))
+        all_names = incremental.all_mutant_names()
+        invalidated = incremental.mutants_of_functions(all_names, functions)
+        count = incremental.invalidate_mutant_verdicts(invalidated)
+        print(
+            f"被选中的测试变了（{len(change.touched_selected_tests)} 个文件）"
+            f" → 作废 {count} 个变异体结论，只重审受影响的变异体"
+        )
+        incremental.save_test_file_hashes(new_file_hashes)
+        SUITE_FINGERPRINT_PATH.write_text(suite_fingerprint + "\n", encoding="utf-8")
+    elif suite_changed(suite_fingerprint):
+        # 整棵测试树的指纹变了，但**被选中的测试都没变** ⇒ 变的必然是 mutmut
+        # 根本不跑的文件（tests/script/ 下的脚本、没被选中的测试）。那些文件
+        # 对变异体的生死无影响 —— 但这是**推断**而不是证明，所以留一道兜底：
+        # 查不出受影响的被选中测试，说明增量判据漏了某种依赖（新的间接
+        # import、新的 fixture 层……）。这时宁可多跑：整棵重审。
+        shutil.rmtree(MUTANTS_DIR, ignore_errors=True)
+        MUTANTS_DIR.mkdir(parents=True, exist_ok=True)
+        SCOPE_FINGERPRINT_PATH.write_text(scope_fingerprint + "\n", encoding="utf-8")
+        SUITE_FINGERPRINT_PATH.write_text(suite_fingerprint + "\n", encoding="utf-8")
+        incremental.save_test_file_hashes(new_file_hashes)
+        print("测试树变了但查不出受影响的被选中测试 → 清空 mutants/，全量重审")
+        return 0
+    else:
+        # 被选中的测试没变，整棵指纹也没变 ⇒ 沿用已有结论。
+        incremental.save_test_file_hashes(new_file_hashes)
+        print("被选中的测试没变 → 沿用已有结论")
 
     # **不要删 mutmut-stats.json**：mutmut 自己的配置指纹（test_selection /
     # test_execution 两组）就存在里面，删了它 mutmut 就看不到「测试选择列表
