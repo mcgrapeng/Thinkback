@@ -421,7 +421,22 @@ jobs:
       - name: Mutation audit (no new survivors allowed)
         run: uv run --group dev mutmut run --max-children 8
       - name: Mutation survivor baseline
-        run: uv run --group dev python tests/eval/check_mutation_survivors.py
+        # 输出同时进 stdout 与 step summary：mutmut 跑测试时的 loguru 噪音会
+        # 把 stdout 淹掉（CI 日志里往往只看到几行 spinner），而门禁说的
+        # 「哪几个变异体新增了」「哪几个还没结论」是决定下一步的关键信息，
+        # 不能只存在于某个被截断的日志尾部。
+        run: |
+          uv run --group dev python tests/eval/check_mutation_survivors.py \
+            2>&1 | tee /tmp/survivors-gate.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Mutation survivor baseline"
+            echo
+            echo '```'
+            cat /tmp/survivors-gate.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: Save mutants (incremental audit)
         # 把本轮结论存下来，供下一轮增量复用。放在 survivor baseline **之后**：
         # 门禁红了就不该把这一轮的结论存成「可信的下一轮起点」——
