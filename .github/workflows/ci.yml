@@ -451,10 +451,15 @@ jobs:
           path: mutants
           key: mutants-${{ runner.os }}-${{ github.sha }}
       - name: Mutation survivor baseline
-        # 输出同时进 stdout 与 step summary：mutmut 跑测试时的 loguru 噪音会
-        # 把 stdout 淹掉（CI 日志里往往只看到几行 spinner），而门禁说的
-        # 「哪几个变异体新增了」「哪几个还没结论」是决定下一步的关键信息，
-        # 不能只存在于某个被截断的日志尾部。
+        # 输出发到三个地方，缺一不可：
+        # - stdout：CI 日志（但 mutmut 的 loguru 噪音 + GitHub 的日志截断
+        #   会把关键信息埋在后面，常常整段看不到）；
+        # - step summary：run 页面上的干净一段；
+        # - annotations：API 直接可读（`gh api .../annotations`），**不受日志
+        #   截断影响** —— 这是排障时唯一可靠的通道。
+        #
+        # 之前只写 stdout：门禁说的「哪几个变异体新增了」「哪几个还没结论」
+        # 是决定下一步的关键信息，却只能靠猜。
         run: |
           uv run --group dev python tests/eval/check_mutation_survivors.py \
             2>&1 | tee /tmp/survivors-gate.txt
@@ -466,6 +471,13 @@ jobs:
             cat /tmp/survivors-gate.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # 逐行发成 error annotation：门禁红了才发（绿的时候不需要噪音）。
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Mutation survivor baseline::门禁未通过，下面是完整判定输出"
+            while IFS= read -r line; do
+              echo "::error::${line}"
+            done < /tmp/survivors-gate.txt
+          fi
           exit $status
       - name: Self-contained evaluation + baseline
         run: uv run --group dev python tests/script/run_self_contained_evaluation.py
