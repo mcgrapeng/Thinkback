@@ -34,6 +34,7 @@ from thinkback.domain.audit_chain import (
 from thinkback.domain.entities import (
     AdminAuditChainEntry,
     AdminAuditEntry,
+    AdminAuditView,
     JournalEntry,
     MemoryEntityEdge,
     MemoryIndexEntry,
@@ -2233,8 +2234,13 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         async with self.session_factory() as session:
             async with session.begin():
                 await self._lock_audit_chain(session)
+                # 时间戳在**锁内**生成（ADR-0036）：调用方没给就现在取。
+                # 必须在这里取 —— 锁外取的时间戳反映的是「请求到达的时刻」，
+                # 并发写时它与「加锁写入顺序」会颠倒，于是按时间排的链头
+                # 会选错 ⇒ 链分叉 ⇒ 核验器误报篡改。
+                created_at = entry.created_at or datetime.now(UTC)
                 prev_hash = await self._read_audit_chain_head(session)
-                timestamp = format_timestamp(entry.created_at)
+                timestamp = format_timestamp(created_at)
                 entry_hash = compute_entry_hash(
                     audit_id=entry.audit_id,
                     created_at=timestamp,
@@ -2247,7 +2253,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
                 session.add(
                     AdminAuditRecord(
                         audit_id=entry.audit_id,
-                        created_at=entry.created_at,
+                        created_at=created_at,
                         operator=entry.operator,
                         action=entry.action,
                         target=entry.target,
@@ -2306,7 +2312,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         operator: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[AdminAuditEntry]:
+    ) -> list[AdminAuditView]:
         return self._run(
             self._list_admin_audit(action=action, operator=operator, limit=limit, offset=offset)
         )
@@ -2318,7 +2324,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         operator: str | None,
         limit: int,
         offset: int,
-    ) -> list[AdminAuditEntry]:
+    ) -> list[AdminAuditView]:
         stmt = select(AdminAuditRecord)
         if action is not None:
             stmt = stmt.where(AdminAuditRecord.action == action)
@@ -2328,7 +2334,7 @@ class SqlAlchemyMemoryRepository(L1CacheMixin):
         async with self.session_factory() as session:
             records = (await session.execute(stmt)).scalars().all()
             return [
-                AdminAuditEntry(
+                AdminAuditView(
                     audit_id=record.audit_id,
                     created_at=record.created_at,
                     operator=record.operator,

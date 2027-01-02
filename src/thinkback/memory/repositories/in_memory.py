@@ -30,6 +30,7 @@ from thinkback.domain.audit_chain import (
 from thinkback.domain.entities import (
     AdminAuditChainEntry,
     AdminAuditEntry,
+    AdminAuditView,
     JournalEntry,
     MemoryEntityEdge,
     MemoryIndexEntry,
@@ -918,9 +919,14 @@ class InMemoryMemoryRepository(L1CacheMixin):
         内存实现与 SQL 实现**同一口径**：链头取最后一条有散列的记录，
         散列用同一个函数算。契约测试对两个实现跑同一组断言 ——
         口径不一致会让「SQL 上验过的链」在内存实现上不成立。
+
+        时间戳与链头在**同一处**产生（同 SQL 版的锁内生成）：调用方
+        没给 ``created_at`` 就现在取。内存实现没有并发写，但口径一致
+        才能让契约测试对两个实现跑同一组断言。
         """
+        created_at = entry.created_at or datetime.now(UTC)
         prev_hash = self._audit_chain_head()
-        timestamp = format_timestamp(entry.created_at)
+        timestamp = format_timestamp(created_at)
         entry_hash = compute_entry_hash(
             audit_id=entry.audit_id,
             created_at=timestamp,
@@ -982,7 +988,7 @@ class InMemoryMemoryRepository(L1CacheMixin):
         operator: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[AdminAuditEntry]:
+    ) -> list[AdminAuditView]:
         """按时间倒序返回审计条目（给治理台看）。
 
         内部存的是链形态（``created_at`` 是字符串、带链的两环），这里
@@ -998,7 +1004,7 @@ class InMemoryMemoryRepository(L1CacheMixin):
         ]
         matched.sort(key=lambda entry: entry.created_at, reverse=True)
         return [
-            AdminAuditEntry(
+            AdminAuditView(
                 audit_id=entry.audit_id,
                 created_at=datetime.fromisoformat(entry.created_at.replace("Z", "+00:00")),
                 operator=entry.operator,

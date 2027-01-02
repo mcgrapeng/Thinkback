@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from tests.unit.test_memory_service import make_append
+from thinkback.domain.audit_chain import compute_entry_hash
 from thinkback.domain.entities import AdminAuditEntry, TaskEntry
 from thinkback.domain.enums import (
     DataClassification,
@@ -999,6 +1001,64 @@ def test_admin_audit_round_trip_orders_desc(repository) -> None:  # type: ignore
         "audit-1"
     ]
     assert repository.list_admin_audit(action="nope") == []
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="需要 POSIX tzset 才能切换进程时区")
+def test_admin_audit_generates_an_aware_utc_timestamp(
+    repository,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """调用方不传 ``created_at`` ⇒ 仓储自己生成，且链上用的是 UTC 规范串。
+
+    naive 时间会被当成本地时间解释 —— 那会让散列与库里的值对不上，
+    核验器误报「被篡改」。两个实现（SQL / 内存）都必须满足，所以这条
+    契约对两个实现跑同一组断言。
+
+    断言落在**链上的散列**而不是读回的 datetime：读回值在 SQLite 后端
+    本来就是 naive（本文件头部记为「已知无害差异」），而散列是正确性
+    所在 —— 它必须是「时间戳归一到 UTC 后」的规范串。
+
+    进程时区被换成一个非 UTC 偏移：在 UTC 机器上「按 UTC 解释」与
+    「按本地时区解释」输出相同，错误实现就杀不掉（``audit_chain``
+    那边有三个这样的存活体）。换掉时区，这两者才区分得开。
+    """
+    original_tz = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "Asia/Shanghai")
+    time.tzset()
+    try:
+        repository.save_admin_audit(
+            AdminAuditEntry(
+                audit_id="audit-generated-timestamp",
+                operator="admin",
+                action="delete_memory",
+                target="memory-1",
+            )
+        )
+
+        chain = repository.list_admin_audit_chain()
+        assert len(chain) == 1
+        created_at = chain[0].created_at
+        assert created_at.endswith("Z"), "链上的时间戳必须是 UTC（Z 结尾）"
+        assert (
+            compute_entry_hash(
+                audit_id=chain[0].audit_id,
+                created_at=created_at,
+                operator=chain[0].operator,
+                action=chain[0].action,
+                target=chain[0].target,
+                detail=chain[0].detail,
+                prev_hash=chain[0].prev_hash,
+            )
+            == chain[0].entry_hash
+        ), "散列必须与链上记录一致（时间戳参与散列）"
+    finally:
+        # tzset 改的是**进程全局**的时区 ⇒ 必须还原，否则后面的用例
+        # 在别的时区下跑（顺序不同 ⇒ 结果不同 ⇒ 偶发红）。
+        if original_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = original_tz
+        time.tzset()
 
 
 # ---------------------------------------------------------------------------

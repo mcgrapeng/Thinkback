@@ -634,16 +634,20 @@ def test_the_audit_id_carries_the_utc_timestamp() -> None:
     assert before - timedelta(seconds=1) <= parsed <= after + timedelta(seconds=1)
 
 
-def test_the_audit_created_at_is_timezone_aware() -> None:
-    """created_at 必须是 aware 的 UTC —— naive 时间会被当成本地时间。"""
+def test_the_retention_audit_leaves_the_timestamp_to_the_repository() -> None:
+    """retention **不自己**造时间戳 —— 交给仓储在写链的临界区内生成。
+
+    时间戳在锁外生成时，它反映的是「请求到达的时刻」，并发写时与
+    「加锁写入顺序」会颠倒 ⇒ 按时间排的链头选错 ⇒ 链分叉 ⇒ 核验器
+    误报篡改（ADR-0036）。「时间戳必须 aware UTC」这条不变，但它现在
+    由仓储保证（见 ``test_repository_contract.py``）。
+    """
     repository = _RecordingRepository([])
     cleaner = RetentionCleaner(repository=repository, engine=_RecordingEngine())
 
     cleaner.record_audit(PurgeReport())
 
-    created_at = repository.audits[0].created_at
-    assert created_at.tzinfo is not None
-    assert created_at.utcoffset() == timedelta(0)
+    assert repository.audits[0].created_at is None
 
 
 def test_the_audit_detail_carries_the_counters_only() -> None:

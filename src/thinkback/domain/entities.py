@@ -267,7 +267,51 @@ class TaskEntry:
 
 @dataclass
 class AdminAuditEntry:
-    """治理台操作审计条目（admin POST 动作留痕，只追加不修改）。"""
+    """治理台操作审计条目（admin POST 动作留痕，只追加不修改）。
+
+    ``created_at`` 可以是 ``None`` —— 那表示「**由仓储在写链的临界区内
+    生成**」。这不是可选的方便，是**正确性要求**（ADR-0036）：
+
+    审计链靠 ``prev_hash`` 串成一条线，而「上一条是谁」必须在**锁内**
+    判定。同时，时间戳若在锁外生成（调用方构造条目时），它反映的是
+    「请求到达的时刻」，不是「这条记录真正被写进链的时刻」——并发写
+    时两者顺序会颠倒。于是按时间戳选链头就会选错，链分叉，核验器误报
+    篡改（真实库实测：4 处分叉，死枝的时间戳都比它的前驱早）。
+
+    所以：**时间戳与链头必须在同一个临界区里产生**。调用方不传
+    ``created_at``（默认 ``None``）⇒ 仓储在持锁后生成 ⇒ 时间戳顺序
+    == 加锁写入顺序 == 链序。
+
+    显式传值仍被支持 —— 那用于**测试**（要构造确定的链）和**历史
+    兼容**（把已有条目按原时间戳重新接入链）。但生产写入路径应当
+    留空，让仓储生成。
+    """
+
+    audit_id: str
+    operator: str
+    action: str
+    target: str
+    detail: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class AdminAuditView:
+    """审计条目的**只读**形态（从库里读出来的样子）。
+
+    与 :class:`AdminAuditEntry` 分开是有意的：两者的 ``created_at``
+    语义不同。
+
+    - ``AdminAuditEntry`` 是**写入侧**的形态，``created_at`` 可以是
+      ``None`` —— 那表示「交给仓储在写链的临界区内生成」（ADR-0036）。
+    - ``AdminAuditView`` 是**读出侧**的形态，``created_at`` **一定
+      有值**（库里存着的那个时刻）。
+
+    把两者合成一个类型，就得让读路径做「万一为 None」的兜底 ——
+    而那种兜底是掩盖：读出来的值不可能为 None，兜底只会把一个类型
+    缺陷藏起来。分开建模，「读出来的条目一定有时间戳」就成了类型
+    层面的保证。
+    """
 
     audit_id: str
     created_at: datetime

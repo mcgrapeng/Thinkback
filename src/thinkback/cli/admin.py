@@ -127,7 +127,6 @@ def _audit_admin_change(action: str, detail: dict[str, object]) -> None:
         repository.save_admin_audit(
             AdminAuditEntry(
                 audit_id=f"audit_adm_{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}",
-                created_at=datetime.now(UTC),
                 operator="admin-cli",
                 action=action,
                 target="admission_policy",

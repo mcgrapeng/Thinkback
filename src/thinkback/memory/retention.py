@@ -180,7 +180,6 @@ class RetentionCleaner:
         self.repository.save_admin_audit(
             AdminAuditEntry(
                 audit_id=f"audit-retention-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}",
-                created_at=datetime.now(UTC),
                 operator=operator,
                 action="memory.retention.purge",
                 target=self.memory_scope_id or "*",

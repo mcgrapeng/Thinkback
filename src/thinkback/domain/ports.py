@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from thinkback.domain.engine import EngineCapabilities
 from thinkback.domain.entities import (
     AdminAuditEntry,
+    AdminAuditView,
     JournalEntry,
     MemoryEntityEdge,
     MemoryIndexEntry,
@@ -431,8 +432,14 @@ class MemoryRepository(Protocol):
         operator: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[AdminAuditEntry]:
-        """审计查询：created_at 倒序分页。"""
+    ) -> list[AdminAuditView]:
+        """审计查询：created_at 倒序分页。
+
+        返回**只读视图**（``AdminAuditView``）而不是写入形态
+        （``AdminAuditEntry``）：读出来的条目一定有时间戳，而写入形态
+        的 ``created_at`` 可以为空（交给仓储在锁内生成）。两者语义不同，
+        合成一个类型会让读路径不得不做掩盖式的兜底。
+        """
         ...
 
     def close(self, timeout: float = 5.0) -> None: ...

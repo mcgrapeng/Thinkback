@@ -4140,7 +4140,6 @@ L2 更新 (缓存失效)
         self.repository.save_admin_audit(
             AdminAuditEntry(
                 audit_id=f"audit-erase-{request.operation_id}",
-                created_at=datetime.now(UTC),
                 operator=request.user_id,
                 action="memory.erase",
                 target=f"{request.user_id}/{request.scope.value}",

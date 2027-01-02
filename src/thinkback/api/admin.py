@@ -350,12 +350,13 @@ async def _audit(service: MemoryService, action: str, target: str, detail: dict[
 
     写审计是同步的（repository 内部有独立的 worker loop），直接在协程里调
     会把事件循环卡住 —— 读路径尤其明显（治理台每 30 秒轮询一次）。
+
+    **不传** ``created_at`` —— 时间戳由仓储在写链的临界区内生成，否则
+    并发写时时间戳顺序会与加锁顺序颠倒，链头就选错了（ADR-0036）。
     """
-    from datetime import UTC, datetime
 
     entry = AdminAuditEntry(
         audit_id=f"audit-{uuid4()}",
-        created_at=datetime.now(UTC),
         operator="admin",
         action=action,
         target=target[:256],
@@ -469,6 +470,7 @@ async def admin_list_audit(
     return [
         {
             "audit_id": entry.audit_id,
+            # 读出来的是 ``AdminAuditView`` —— ``created_at`` 类型上保证非空。
             "created_at": entry.created_at,
             "operator": entry.operator,
             "action": entry.action,
