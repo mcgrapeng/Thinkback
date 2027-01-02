@@ -46,8 +46,13 @@ BEHAVIORAL_METADATA_KEYS = (
 )
 
 
+# canonical JSON 的分隔符：紧凑输出（无空格），保证同样的 payload
+# 永远序列化成同样的字符串 —— 指纹要靠它跨进程可比。
+_CANONICAL_SEPARATORS = (",", ":")
+
+
 def _canonical(payload: Any) -> str:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=_CANONICAL_SEPARATORS)
 
 
 def fingerprint(messages: list[dict[str, Any]]) -> str:
