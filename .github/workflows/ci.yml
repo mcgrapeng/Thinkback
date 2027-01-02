@@ -325,6 +325,18 @@ jobs:
           # （GitHub 的 ubuntu-latest 没有 Docker Desktop）也能解析到宿主机；
           # 不加这一行，容器会连不上宿主机上的 PG/Milvus 而在 lifespan
           # 里硬失败退出。
+          # 准入必须配可信身份源（ADR-0033 §1 / ADR-0037 §2）：新库的准入
+          # 默认**开**（迁移写入 enabled=True 的 bootstrap 行），开着却没有
+          # 可信身份头 ⇒ 启动即 fail-fast，容器退出码 3。
+          # 之前这个冒烟没配这三项 ⇒ 容器在 lifespan startup 阶段就死了，
+          # 而 uvicorn 的 startup 失败不把异常打进容器日志，只留一句
+          # 「容器退出了」—— 排查时只能靠猜。
+          #
+          # 这里配上真实形态的可信头：既让镜像起得来，也顺带验证了
+          # 「准入开着 + 可信头在位」这条部署路径本身是通的。
+          #
+          # （注释必须放在 docker run 之前：反斜杠续行后面的 # 会把后面
+          #  整行命令吞掉。）
           docker run -d --name tb-smoke -p 18099:8000 \
             --add-host host.docker.internal:host-gateway \
             -e DATABASE_URL=postgres://postgres:postgres@host.docker.internal:5432/thinkback \
@@ -338,6 +350,9 @@ jobs:
             -e MEMORY_LLM_MODEL="$LLM_MODEL" \
             -e MEMORY_EMBEDDING_MODEL="$EMBEDDING_MODEL" \
             -e MEM0_HISTORY_DB_PATH=/tmp/thinkback/mem0/history.db \
+            -e MEMORY_ADMISSION_ENABLED=true \
+            -e TRUSTED_REQUESTER_HEADER=X-Requester-Id \
+            -e TRUSTED_GROUPS_HEADER=X-Requester-Groups \
             thinkback:ci-${{ github.sha }}
           for i in $(seq 1 60); do
             if curl -sf http://127.0.0.1:18099/health > /tmp/health.json 2>/dev/null; then
