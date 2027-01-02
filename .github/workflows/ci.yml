@@ -441,7 +441,35 @@ jobs:
     # - 仓库 19 个 PR 全部是 dependabot 的依赖升级（不碰 `src/`），其中只有
     #   #14 / #15 / #19 三个在 2026-12-25 触发过 CI —— 那 4 次 PR run 是
     #   **至今唯一**的 PR 路径实测数据，此后 PR 路径再没被触发过。
-    #   ⇒ **「改 `src/` 的 PR」这条路径至今零实测**。
+    # - **「改 `src/` 的 PR」路径的首次实测（2027-01-03，PR #20）**：
+    #   改动是 `src/thinkback/domain/keys.py` 提取一个常量（行为等价），
+    #   **只改 `src/`、不改任何测试** —— 正是要测的那条路径。结果：
+    #
+    #       Restore mutants          1 秒    ← 命中 base 分支的精确缓存
+    #       Mutation scope self-heal 4 分 45 秒  ← 重跑 no-tests/survived/timed-out 那批
+    #       Mutation audit          55 秒   ← 只重测受影响函数的变异体
+    #       ─────────────────────────────
+    #       变异审计总计            5 分 41 秒
+    #
+    #   对照：PR 无缓存全量（2026-12-25）12 分 06 秒；push 全量 12 分 50 秒
+    #   ~ 50 分 07 秒；push 增量 35–55 秒。**55 秒的 audit 步说明 mutmut
+    #   没有整棵重审** —— 缓存 key 改成 base 分支的精确状态后，PR 确实走了
+    #   增量路径。PR 写的缓存条目实测形如
+    #   `mutants-Linux-master-<base sha>`、归属 `refs/pull/20/merge`
+    #   （base 分支读不到它 ⇒ 不污染 base）。
+    #
+    #   注意 4 分 45 秒的 self-heal 是**固定成本**，与本次改了什么无关：
+    #   它每次都强制重跑全部「no tests / survived / timed out」的变异体
+    #   （当前 389 个存活体）—— 因为 mutmut 不会重跑已有结论的变异体，
+    #   「昨天写的测试今天才杀掉某个存活体」这件事必须靠每次重跑才看得见
+    #   （refresh_mutation_stats.py 的模块 docstring 有完整论证）。
+    #   ⇒ **PR 路径的耗时下限就在这里**：即使一个变异体都不改，
+    #   这一步也要 4 分多钟。增量省下的是 audit 步，不是这一步。
+    #
+    #   audit 步 55 秒的证据：它的 mutmut 进度行只到 `5647/5657`（self-heal
+    #   步内的进度，17:05:44），而 audit 步（17:09:03 起）没有出现新的
+    #   「N/5657」计数 —— 说明它**只重测了受影响函数的变异体**，
+    #   没有把 5657 个从头再跑一遍。
     # - PR 能恢复 base 分支的缓存（GitHub 官方：「a run for a pull request
     #   can also restore caches from the pull request's base branch」）。
     #   要恢复的是**精确**的那条，不是「最近创建的那条」—— 所以缓存 key 里
