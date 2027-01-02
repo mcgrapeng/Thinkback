@@ -699,6 +699,12 @@ const en: Record<string, string> = {
   // 实体边（B7(a) / ADR-0042）：图谱的第四类节点 —— 这条事实讲哪个实体。
   "实体": "Entity",
   "用户 / 槽位 / 来源会话": "User / Slot / Source session",
+  // 图例分两行：NODES（形状 = 维度）与 EDGES（线型 = 关系类型）。
+  "归属": "Ownership",
+  "槽位冲突": "Slot conflict",
+  // 布局说明：读者需要知道簇与泳道各是什么，否则看不懂图的分区。
+  "左边每一格是一个用户，格内是它的记忆；右侧泳道是共享骨架（会话 / 槽位 / 实体）。标签按连接数排序，挤不下的不画 —— 完整列表在右侧。":
+    "Each box on the left is one user, with its memories inside; the lanes on the right are the shared skeleton (sessions / slots / entities). Labels are ranked by connection count and dropped when they would collide — the full list is on the right.",
   // 实体维度（B7(a) / ADR-0042）：这条事实讲哪个实体。
   "{{count}} 个实体": "{{count}} entities",
   "实体（这条事实讲什么）": "Entity (what this fact is about)",

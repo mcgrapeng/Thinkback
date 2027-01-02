@@ -188,33 +188,77 @@ export function GraphPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             {/* 画布容器用固定高度：flex / aspect 在 200% 根字号下会把图挤成一条线。 */}
             <section className="animate-editorial-fade-up rounded-2xl border border-border bg-card p-4">
-              <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="section-label label-latin" aria-hidden="true">
-                  GRAPH
-                </p>
-                <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-                  {MEMORY_STATUS_ORDER.map((status) => (
-                    <li
-                      key={status.key}
-                      className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted"
-                    >
-                      <span aria-hidden="true" className={cn("size-2.5 shrink-0 rounded-full", status.bar)} />
-                      <span className="min-w-0 break-words">{t(status.label)}</span>
-                    </li>
-                  ))}
-                  <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
-                    <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-2 border-foreground-soft" />
-                    <span className="min-w-0 break-words">{t("用户 / 槽位 / 来源会话")}</span>
-                  </li>
-                  {/* 实体维度（B7(a)）：有实体边时才出现在图例里 —— 图例是
-                      「图上有什么」的说明，没有的维度不该占一行。 */}
-                  {graph.counts.entity > 0 ? (
+              {/* 图例：两行 —— 第一行「节点是什么」（颜色 = 记忆状态，形状 = 维度），
+                  第二行「边是什么」（线型 = 关系类型）。
+
+                  为什么分两行：旧版把 4 个状态色 + 1 个 hub 说明挤在一行，
+                  读者要在一个扁平的列表里同时解码颜色与形状两套语义。
+                  分行后每行只解码一件事。 */}
+              <div className="mb-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <p className="section-label label-latin" aria-hidden="true">
+                    NODES
+                  </p>
+                  <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                    {MEMORY_STATUS_ORDER.map((status) => (
+                      <li
+                        key={status.key}
+                        className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted"
+                      >
+                        <span aria-hidden="true" className={cn("size-2.5 shrink-0 rounded-full", status.bar)} />
+                        <span className="min-w-0 break-words">{t(status.label)}</span>
+                      </li>
+                    ))}
+                    {/* hub 用**形状**区分维度（用户=方 / 槽位=菱 / 会话=三角 /
+                        实体=六边），颜色留空 —— 4 种 hub 全用同一种中性描边，
+                        形状是它们唯一的区分维度。 */}
                     <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
-                      <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full border-2 border-cat-4" />
-                      <span className="min-w-0 break-words">{t("实体（这条事实讲什么）")}</span>
+                      <span aria-hidden="true" className="size-2.5 shrink-0 rotate-45 border border-foreground-soft" />
+                      <span className="min-w-0 break-words">{t("用户")}</span>
                     </li>
-                  ) : null}
-                </ul>
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="size-2.5 shrink-0 rotate-45 border border-foreground-soft" />
+                      <span className="min-w-0 break-words">{t("槽位")}</span>
+                    </li>
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="size-2.5 shrink-0 border border-foreground-soft [clip-path:polygon(50%_0,100%_100%,0_100%)]" />
+                      <span className="min-w-0 break-words">{t("来源会话")}</span>
+                    </li>
+                    {/* 实体维度（B7(a)）：有实体边时才出现在图例里 —— 图例是
+                        「图上有什么」的说明，没有的维度不该占一行。 */}
+                    {graph.counts.entity > 0 ? (
+                      <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                        <span aria-hidden="true" className="size-2.5 shrink-0 border border-foreground-soft [clip-path:polygon(25%_0,75%_0,100%_50%,75%_100%,25%_100%,0_50%)]" />
+                        <span className="min-w-0 break-words">{t("实体")}</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <p className="section-label label-latin" aria-hidden="true">
+                    EDGES
+                  </p>
+                  <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="h-px w-4 shrink-0 bg-foreground-soft" />
+                      <span className="min-w-0 break-words">{t("归属")}</span>
+                    </li>
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="h-0.5 w-4 shrink-0 bg-foreground-emphasis" />
+                      <span className="min-w-0 break-words">{t("槽位冲突")}</span>
+                    </li>
+                    <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                      <span aria-hidden="true" className="h-px w-4 shrink-0 border-t border-dashed border-foreground-soft" />
+                      <span className="min-w-0 break-words">{t("来源会话")}</span>
+                    </li>
+                    {graph.counts.entity > 0 ? (
+                      <li className="flex min-w-0 items-center gap-1.5 text-xs text-foreground-muted">
+                        <span aria-hidden="true" className="h-px w-4 shrink-0 border-t border-dotted border-foreground-soft" />
+                        <span className="min-w-0 break-words">{t("实体")}</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
               </div>
               <MemoryGraphCanvas
                 graph={graph}
@@ -223,8 +267,14 @@ export function GraphPage() {
                 highlightIds={pathIds}
                 onHover={(node) => setHoverId(node?.id ?? null)}
                 onActivate={(node) => setSelectedId(node?.id ?? null)}
-                className="h-[400px] w-full overflow-hidden rounded-xl border border-border-muted bg-background-subtle sm:h-[480px]"
+                className="h-[480px] w-full overflow-hidden rounded-xl border border-border-muted bg-background-subtle sm:h-[560px]"
               />
+              {/* 布局说明：读者需要知道「图是怎么摆的」，否则簇与泳道无从理解。 */}
+              <p className="mt-3 text-xs text-foreground-muted">
+                {t(
+                  "左边每一格是一个用户，格内是它的记忆；右侧泳道是共享骨架（会话 / 槽位 / 实体）。标签按连接数排序，挤不下的不画 —— 完整列表在右侧。",
+                )}
+              </p>
             </section>
 
             {/* 右栏：搜索 / 问答 / 路径面板 + 节点列表。

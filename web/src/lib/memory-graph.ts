@@ -143,7 +143,13 @@ export function buildMemoryGraph(
     for (const ref of memory.source_refs ?? []) {
       const sessionId = ref.session_id?.trim();
       if (!sessionId) continue;
-      const sessionNode = ensure(`session:${sessionId}`, "session", shortLabel(sessionId));
+      // 会话 id **不截断**：渲染层要按「保留尾部」的方式缩写
+      // （`education_episode_rewrite_en_003` → `education_003`）。
+      //
+      // 为什么不在这里截断：通用的「取前 14 字符」会把 32 个字符的会话
+      // id 变成 `education_epis…` —— 十个会话的标签长得一模一样，
+      // 区分度归零（实测）。会话 id 的信息在**尾部**（领域 + 序号）。
+      const sessionNode = ensure(`session:${sessionId}`, "session", sessionId);
       link(memoryNode, sessionNode, "source");
       linked = true;
     }
