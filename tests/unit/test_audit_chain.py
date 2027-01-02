@@ -18,8 +18,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
+import os
 from pathlib import Path
+import time
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -456,6 +458,85 @@ def test_timestamp_formatting_keeps_microsecond_precision() -> None:
     """微秒精度固定 6 位 —— 少一位散列就对不上。"""
     value = datetime(2026, 12, 31, 2, 0, 0, 123456, tzinfo=UTC)
     assert format_timestamp(value) == "2026-12-31T02:00:00.123456Z"
+
+
+def test_timestamp_formatting_normalizes_a_non_utc_offset_to_utc() -> None:
+    """带非零时区偏移的 aware datetime 必须被归一到 UTC。
+
+    为什么这条不能省：上面那条用例拿的是 **UTC 的 aware** 与 **naive**。
+    在 **UTC 机器**（CI runner 就是 UTC）上，``astimezone(UTC)`` 是空操作，
+    于是「把 +08:00 的时刻换算成 UTC」这一步**根本没有被验证过** ——
+    少了 ``astimezone`` 的变异体在那台机器上照样存活。变异审计实测：
+    这条断言不在时，``audit_chain`` 有两个变异体只在 UTC 机器上存活。
+
+    用一个**非 UTC 的偏移**做断言 ⇒ 换算动作在任何机器上都是可观测的。
+    """
+    plus_eight = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+
+    # 10:00+08:00 就是 02:00Z —— 归一后必须落回 UTC 的那个时刻。
+    assert format_timestamp(plus_eight) == "2026-12-31T02:00:00.000000Z"
+
+
+def test_timestamp_formatting_treats_a_naive_value_as_utc() -> None:
+    """naive datetime 按 UTC 解释 —— 不受**运行机器的本地时区**影响。
+
+    ``replace(tzinfo=UTC)`` 与「按本地时区解释」在 UTC 机器上等价，在
+    UTC+8 机器上不等价。仓库里所有写入点都用 ``datetime.now(UTC)``，
+    naive 只可能来自测试或第三方调用方；把 naive 当 UTC 是通行约定，
+    这条断言把它钉死。
+    """
+    naive = datetime(2026, 12, 31, 2, 0, 0)
+
+    assert format_timestamp(naive) == "2026-12-31T02:00:00.000000Z"
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="需要 POSIX tzset 才能切换进程时区")
+def test_naive_timestamp_stays_utc_even_when_the_machine_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    """把进程时区换成一个非 UTC 的偏移，naive 的归一结果**不能变**。
+
+    为什么必须换时区：``format_timestamp`` 对 naive 的处理有三种可能的
+    错误实现 —— 按本地时区解释、剥掉时区、转成本地时区。在 **UTC 机器**
+    （CI runner 就是 UTC）上，这三者的输出与正确实现**逐字节相同** ⇒
+    任何只断言「输出字符串」的测试都杀不掉它们。变异审计实测：在 UTC
+    机器上 ``audit_chain`` 有三个这样的存活体，而本地开发机（UTC+8）上是
+    死的 —— 门禁因此在两台机器上给出不同结论。
+
+    换掉进程时区，「本地时区解释」这件事才变成可观测的。
+    """
+    naive = datetime(2026, 12, 31, 2, 0, 0)
+    plus_eight = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+    expected = "2026-12-31T02:00:00.000000Z"
+    original_tz = os.environ.get("TZ")
+
+    try:
+        monkeypatch.setenv("TZ", "Asia/Shanghai")
+        time.tzset()
+        assert (
+            format_timestamp(naive) == expected
+        ), "naive 必须按 UTC 解释，不能按本地时区解释"
+        # aware 输入：10:00+08:00 就是 02:00Z。归一必须是「换算到 UTC」，
+        # 不能是「转成本地时区」—— 后者在 UTC 机器上与前者输出相同，
+        # 只有换掉进程时区才区分得开。
+        assert (
+            format_timestamp(plus_eight) == expected
+        ), "aware 必须换算到 UTC，不能转成本地时区"
+
+        monkeypatch.setenv("TZ", "America/New_York")
+        time.tzset()
+        assert (
+            format_timestamp(naive) == expected
+        ), "naive 必须按 UTC 解释，不能按本地时区解释"
+        assert (
+            format_timestamp(plus_eight) == expected
+        ), "aware 必须换算到 UTC，不能转成本地时区"
+    finally:
+        # tzset 改的是**进程全局**的时区 ⇒ 必须还原，否则后面的用例
+        # 在别的时区下跑（顺序不同 ⇒ 结果不同 ⇒ 偶发红）。
+        if original_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = original_tz
+        time.tzset()
 
 
 # ── 密钥读取 ──────────────────────────────────────────────────────────
