@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 4366,
+  "count": 4369,
   "tests": [
     "tests/unit/test_access_grant_migration.py::test_downgrade_does_not_clear_the_labels",
     "tests/unit/test_access_grant_migration.py::test_the_audience_token_matches_the_domain_encoding",
@@ -4232,6 +4232,9 @@
     "tests/unit/test_temporal_validity.py::test_slot_backfill_returns_only_newest_valid_fact",
     "tests/unit/test_temporal_validity.py::test_supersede_on_write_stamps_invalid_at",
     "tests/unit/test_temporal_validity.py::test_update_memory_index_accepts_valid_at",
+    "tests/unit/test_timezone_assertion_policy.py::test_aware_to_utc_conversions_have_timezone_controlled_tests[audit_anchor]",
+    "tests/unit/test_timezone_assertion_policy.py::test_aware_to_utc_conversions_have_timezone_controlled_tests[audit_chain]",
+    "tests/unit/test_timezone_assertion_policy.py::test_naive_to_utc_sites_stay_deterministic",
     "tests/unit/test_token_bucket.py::test_a_new_bucket_starts_with_the_full_burst",
     "tests/unit/test_token_bucket.py::test_consuming_past_the_burst_is_refused",
     "tests/unit/test_token_bucket.py::test_different_keys_have_separate_buckets",

@@ -86,6 +86,43 @@ tests use in-memory repositories and a fake memory backend.
 - Prefer deterministic tests: no network, no real vector DB, no real LLM.
 - Cover edge cases that matter in production: idempotent writes, empty IDs,
   degradation paths (`degraded=True`), and background-task state transitions.
+- **Timezone assertions must not depend on the machine's timezone.** CI runners
+  are UTC; a developer machine usually is not. Any test that asserts on a
+  timestamp must therefore cover **both** a naive `datetime` (no `tzinfo`) and
+  an aware one, because the two are handled differently by design:
+  - A **naive** value is read as **UTC** (`value.replace(tzinfo=UTC)`). This is
+    a no-op on a UTC host, so a wrong implementation that reads it as local time
+    survives everywhere except a non-UTC host — the mutation audit sees it as a
+    live mutant on CI only.
+  - An **aware** value is converted with `astimezone(UTC)`. On a UTC host that
+    conversion is also a no-op, so the same class of bug hides there.
+  To catch both, switch the process timezone inside the test and restore it
+  afterwards — `TZ` is process-global state, so a test that changes it without
+  restoring it corrupts every test that runs after it. Prefer
+  `monkeypatch.setenv` over touching `os.environ` directly: pytest restores it
+  for you, so only the `tzset()` call needs a `finally`:
+
+  ```python
+  import time
+
+  def test_...(monkeypatch: pytest.MonkeyPatch) -> None:
+      original_tz = os.environ.get("TZ")
+      try:
+          monkeypatch.setenv("TZ", "Asia/Shanghai")
+          time.tzset()
+          # ... assert here ...
+      finally:
+          if original_tz is None:
+              os.environ.pop("TZ", None)
+          else:
+              os.environ["TZ"] = original_tz
+          time.tzset()
+  ```
+
+  Pick a zone with a **non-zero UTC offset** (`Asia/Shanghai`, `America/New_York`):
+  a UTC-offset zone makes `astimezone()` a real conversion, which is what the
+  assertion has to observe. See `tests/unit/test_audit_chain.py` for a worked
+  example.
 
 ## Reporting Security Issues
 
@@ -186,6 +223,38 @@ make fmt          # ruff 格式化
 
 - 优先确定性测试：不联网、不依赖真实向量库与 LLM。
 - 覆盖生产关键边界：幂等写入、空 ID、降级路径（`degraded=True`）、后台任务状态迁移。
+- **时间戳断言不得依赖机器所在时区。** CI runner 是 UTC，开发机通常不是。
+  任何断言在时间戳上的测试，必须同时覆盖 **naive** `datetime`（无 `tzinfo`）
+  与 **aware** `datetime` 两种输入 —— 两者的处理口径按设计是不同的：
+  - **naive** 按 **UTC** 解释（`value.replace(tzinfo=UTC)`）。在 UTC 机器上这是
+    空操作，所以「误按本地时间解释」的错误实现只在非 UTC 机器上暴露 ——
+    变异审计因此只在 CI 上把它算存活体，本地永远是绿的。
+  - **aware** 用 `astimezone(UTC)` 换算。在 UTC 机器上这个换算同样是空操作，
+    同一类错误会藏在那里。
+  要同时抓住两者，在测试里切换进程时区并在结束后还原 —— `TZ` 是**进程全局
+  状态**，改了不还原会污染其后所有测试。优先用 `monkeypatch.setenv` 而不是直接
+  改 `os.environ`：pytest 会替你还原，只有 `tzset()` 需要自己 `finally`：
+
+  ```python
+  import time
+
+  def test_...(monkeypatch: pytest.MonkeyPatch) -> None:
+      original_tz = os.environ.get("TZ")
+      try:
+          monkeypatch.setenv("TZ", "Asia/Shanghai")
+          time.tzset()
+          # ... 在此处断言 ...
+      finally:
+          if original_tz is None:
+              os.environ.pop("TZ", None)
+          else:
+              os.environ["TZ"] = original_tz
+          time.tzset()
+  ```
+
+  选**非零 UTC 偏移**的时区（`Asia/Shanghai`、`America/New_York`）：只有带偏移
+  的时区才让 `astimezone()` 成为真正的换算，而断言要观察的正是这个换算。
+  完整示例见 `tests/unit/test_audit_chain.py`。
 
 ## 安全问题
 
