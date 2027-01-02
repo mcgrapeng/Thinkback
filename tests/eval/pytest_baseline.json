@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 4403,
+  "count": 4405,
   "tests": [
     "tests/unit/test_access_grant_migration.py::test_downgrade_does_not_clear_the_labels",
     "tests/unit/test_access_grant_migration.py::test_the_audience_token_matches_the_domain_encoding",
@@ -3242,6 +3242,8 @@
     "tests/unit/test_repository_contract.py::test_add_memory_index_reuses_backend_id_after_delete[sqlalchemy]",
     "tests/unit/test_repository_contract.py::test_add_memory_index_upserts_by_backend_id[in_memory]",
     "tests/unit/test_repository_contract.py::test_add_memory_index_upserts_by_backend_id[sqlalchemy]",
+    "tests/unit/test_repository_contract.py::test_admin_audit_generates_an_aware_utc_timestamp[in_memory]",
+    "tests/unit/test_repository_contract.py::test_admin_audit_generates_an_aware_utc_timestamp[sqlalchemy]",
     "tests/unit/test_repository_contract.py::test_admin_audit_round_trip_orders_desc[in_memory]",
     "tests/unit/test_repository_contract.py::test_admin_audit_round_trip_orders_desc[sqlalchemy]",
     "tests/unit/test_repository_contract.py::test_admin_list_memories_filters_and_paginates[in_memory]",
@@ -3374,7 +3376,6 @@
     "tests/unit/test_retention_contract.py::test_run_never_purges_the_original_messages",
     "tests/unit/test_retention_contract.py::test_run_passes_the_entry_scope_and_user_to_the_history_purge",
     "tests/unit/test_retention_contract.py::test_run_without_an_explicit_now_uses_utc",
-    "tests/unit/test_retention_contract.py::test_the_audit_created_at_is_timezone_aware",
     "tests/unit/test_retention_contract.py::test_the_audit_detail_carries_the_counters_only",
     "tests/unit/test_retention_contract.py::test_the_audit_detail_does_not_leak_the_failed_memory_ids",
     "tests/unit/test_retention_contract.py::test_the_audit_detail_has_exactly_the_five_counters",
@@ -3389,6 +3390,7 @@
     "tests/unit/test_retention_contract.py::test_the_configured_user_id_is_kept",
     "tests/unit/test_retention_contract.py::test_the_failure_log_truncates_a_long_error",
     "tests/unit/test_retention_contract.py::test_the_grace_boundary_is_inclusive",
+    "tests/unit/test_retention_contract.py::test_the_retention_audit_leaves_the_timestamp_to_the_repository",
     "tests/unit/test_retention_three_stages_e2e.py::test_a_fact_past_the_grace_period_is_purged_everywhere",
     "tests/unit/test_retention_three_stages_e2e.py::test_a_fact_within_the_grace_period_is_not_purged",
     "tests/unit/test_retention_three_stages_e2e.py::test_a_not_yet_expired_fact_is_recalled",
