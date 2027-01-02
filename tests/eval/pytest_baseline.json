@@ -1,6 +1,6 @@
 {
   "note": "pytest 套件的防回血基线：删用例或跳过用例要连带更新本文件（显式动作）",
-  "count": 4363,
+  "count": 4366,
   "tests": [
     "tests/unit/test_access_grant_migration.py::test_downgrade_does_not_clear_the_labels",
     "tests/unit/test_access_grant_migration.py::test_the_audience_token_matches_the_domain_encoding",
@@ -298,6 +298,7 @@
     "tests/unit/test_audit_chain.py::test_hash_mismatch_break_is_a_chain_break_on_the_tampered_entry",
     "tests/unit/test_audit_chain.py::test_head_hash_is_last_entry_and_rewritten_chain_against_anchor_is_reported",
     "tests/unit/test_audit_chain.py::test_missing_anchor_file_reads_as_empty_not_error",
+    "tests/unit/test_audit_chain.py::test_naive_timestamp_stays_utc_even_when_the_machine_is_not",
     "tests/unit/test_audit_chain.py::test_non_json_native_values_are_distinct_in_hash_input",
     "tests/unit/test_audit_chain.py::test_non_json_native_values_in_detail_do_not_crash_hashing",
     "tests/unit/test_audit_chain.py::test_prev_mismatch_break_reports_the_offending_entry",
@@ -310,6 +311,8 @@
     "tests/unit/test_audit_chain.py::test_tampering_with_operator_is_detected[sqlalchemy]",
     "tests/unit/test_audit_chain.py::test_timestamp_formatting_is_stable_across_timezone_representations",
     "tests/unit/test_audit_chain.py::test_timestamp_formatting_keeps_microsecond_precision",
+    "tests/unit/test_audit_chain.py::test_timestamp_formatting_normalizes_a_non_utc_offset_to_utc",
+    "tests/unit/test_audit_chain.py::test_timestamp_formatting_treats_a_naive_value_as_utc",
     "tests/unit/test_audit_chain.py::test_verification_detects_tampered_entry[in_memory]",
     "tests/unit/test_audit_chain.py::test_verification_detects_tampered_entry[sqlalchemy]",
     "tests/unit/test_audit_chain.py::test_verification_with_matching_anchor_is_verified[in_memory]",
