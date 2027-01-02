@@ -17,11 +17,11 @@
 
 from __future__ import annotations
 
+import os
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
-import os
 from pathlib import Path
-import time
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -491,7 +491,9 @@ def test_timestamp_formatting_treats_a_naive_value_as_utc() -> None:
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="需要 POSIX tzset 才能切换进程时区")
-def test_naive_timestamp_stays_utc_even_when_the_machine_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_naive_timestamp_stays_utc_even_when_the_machine_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """把进程时区换成一个非 UTC 的偏移，naive 的归一结果**不能变**。
 
     为什么必须换时区：``format_timestamp`` 对 naive 的处理有三种可能的
@@ -511,24 +513,16 @@ def test_naive_timestamp_stays_utc_even_when_the_machine_is_not(monkeypatch: pyt
     try:
         monkeypatch.setenv("TZ", "Asia/Shanghai")
         time.tzset()
-        assert (
-            format_timestamp(naive) == expected
-        ), "naive 必须按 UTC 解释，不能按本地时区解释"
+        assert format_timestamp(naive) == expected, "naive 必须按 UTC 解释，不能按本地时区解释"
         # aware 输入：10:00+08:00 就是 02:00Z。归一必须是「换算到 UTC」，
         # 不能是「转成本地时区」—— 后者在 UTC 机器上与前者输出相同，
         # 只有换掉进程时区才区分得开。
-        assert (
-            format_timestamp(plus_eight) == expected
-        ), "aware 必须换算到 UTC，不能转成本地时区"
+        assert format_timestamp(plus_eight) == expected, "aware 必须换算到 UTC，不能转成本地时区"
 
         monkeypatch.setenv("TZ", "America/New_York")
         time.tzset()
-        assert (
-            format_timestamp(naive) == expected
-        ), "naive 必须按 UTC 解释，不能按本地时区解释"
-        assert (
-            format_timestamp(plus_eight) == expected
-        ), "aware 必须换算到 UTC，不能转成本地时区"
+        assert format_timestamp(naive) == expected, "naive 必须按 UTC 解释，不能按本地时区解释"
+        assert format_timestamp(plus_eight) == expected, "aware 必须换算到 UTC，不能转成本地时区"
     finally:
         # tzset 改的是**进程全局**的时区 ⇒ 必须还原，否则后面的用例
         # 在别的时区下跑（顺序不同 ⇒ 结果不同 ⇒ 偶发红）。
